@@ -81,10 +81,15 @@ export interface OrdersSession {
   confirmedCents: Record<string, number>
   /** 每只股票的涨跌停手工覆盖区间（只影响挂单页判断） */
   overrides: Record<string, { up: number; down: number }>
+  /**
+   * 自动获取填进来的昨收对应的交易日（V9.82）。有值 = 该昨收来自「前一交易日收盘」自动填入，
+   * 换交易日（日期变化）时可直接滚动更新并自动确认；没有该键 = 用户手工填的，自动获取不覆盖。
+   */
+  closeDates: Record<string, string>
 }
 
 const ORDERS_SESSION_KEY = 'grid-trading:orders-session'
-const EMPTY_ORDERS_SESSION: OrdersSession = { stockName: '', closes: {}, confirmedCents: {}, overrides: {} }
+const EMPTY_ORDERS_SESSION: OrdersSession = { stockName: '', closes: {}, confirmedCents: {}, overrides: {}, closeDates: {} }
 
 /**
  * 记成交 / 记卖出 / 撤销 / 回滚这类事务的表清单。
@@ -125,6 +130,7 @@ function loadOrdersSession(): OrdersSession {
       closes: p.closes && typeof p.closes === 'object' ? p.closes : {},
       confirmedCents: p.confirmedCents && typeof p.confirmedCents === 'object' ? p.confirmedCents : {},
       overrides: p.overrides && typeof p.overrides === 'object' ? p.overrides : {},
+      closeDates: p.closeDates && typeof p.closeDates === 'object' ? p.closeDates : {},
     }
   } catch {
     return EMPTY_ORDERS_SESSION

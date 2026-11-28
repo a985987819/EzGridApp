@@ -128,10 +128,14 @@ export function ManageMoney() {
     // 与挂单页「确认昨收」同一写法：closes 记输入、confirmedCents 记确认分、清该股涨跌幅覆盖
     const overrides = { ...ordersSession.overrides }
     delete overrides[name]
+    // 手工填的值标记为人工：删掉自动来源日期，之后自动获取不会再覆盖它
+    const closeDates = { ...ordersSession.closeDates }
+    delete closeDates[name]
     patchOrdersSession({
       closes: { ...ordersSession.closes, [name]: draft },
       confirmedCents: { ...ordersSession.confirmedCents, [name]: cents },
       overrides,
+      closeDates,
     })
   }
 

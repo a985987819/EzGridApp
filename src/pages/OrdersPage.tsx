@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { allocatePlan, bookingContributions } from '../domain/booking'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { Button, Card, Input, Modal, Tag, notificationOpen } from 'animal-island-ui'
@@ -32,6 +32,8 @@ import type { TradesQuery } from '../ui/nav'
 import type { BuySplit, RebuyOrder } from '../domain/types'
 import { HedgeSheet } from '../components/HedgeBinder'
 import { SplitModal } from '../components/SplitModal'
+import { fetchPreviousClose } from '../ui/stockQuote'
+import type { PreviousClose } from '../domain/prevClose'
 
 /** 当前推荐对应的原价原量，仅作改单前后的对照。 */
 function OriginalRecommendation({ shares, amountCents }: { shares: number; amountCents: number }) {
@@ -191,6 +193,80 @@ export function OrdersPage({
   const confirmed = confirmedCents != null ? { stock: effectiveStock, closeCents: confirmedCents } : null
   const ov = ordersSession.overrides[effectiveStock]
   const limitOverride = ov ? { stock: effectiveStock, up: ov.up, down: ov.down } : null
+
+  // —— 自动获取前一交易日收盘价（V9.82）——
+  // 只预填「昨收」输入框并记录来源交易日(closeDates)。首次见到的股票只填文本、不自动确认，
+  // 不打乱既有手工确认流程（也保证 e2e 不被“凭空确认”）；已“入册”的股票换交易日时顺带自动确认，日常免点击。
+  const ordersSessionRef = useRef(ordersSession)
+  ordersSessionRef.current = ordersSession
+  const autoReqRef = useRef(0)
+  const [autoLoading, setAutoLoading] = useState(false)
+  const [autoHint, setAutoHint] = useState('')
+
+  function applyAutoClose(
+    stock: string,
+    quote: PreviousClose,
+    opts: { force?: boolean; enroll?: boolean } = {},
+  ): { changed: boolean; confirmed: boolean; reason?: 'manual' | 'current' } {
+    const s = ordersSessionRef.current
+    const formatted = (quote.closeCents / 100).toFixed(2)
+    const curClose = s.closes[stock] ?? ''
+    const curDate = s.closeDates[stock]
+    if (!opts.force) {
+      // 没有自动来源日期却有值 = 手工填的，不覆盖
+      if (curDate === undefined && curClose !== '') return { changed: false, confirmed: false, reason: 'manual' }
+      if (curDate === quote.date && curClose === formatted) return { changed: false, confirmed: false, reason: 'current' }
+    }
+    const wasEnrolled = curDate !== undefined && curDate !== quote.date
+    const shouldConfirm = Boolean(opts.force || opts.enroll || wasEnrolled)
+    const base = {
+      closes: { ...s.closes, [stock]: formatted },
+      closeDates: { ...s.closeDates, [stock]: quote.date },
+      overrides: dropStock(s.overrides, stock),
+    }
+    patchOrdersSession(
+      shouldConfirm
+        ? { ...base, confirmedCents: { ...s.confirmedCents, [stock]: quote.closeCents } }
+        : { ...base, confirmedCents: dropStock(s.confirmedCents, stock) },
+    )
+    return { changed: true, confirmed: shouldConfirm }
+  }
+
+  async function loadAutoClose(stock: string, opts: { force?: boolean; enroll?: boolean } = {}) {
+    const target = stocks.find((s) => s.name === stock)
+    if (!target) return
+    const reqId = ++autoReqRef.current
+    setAutoLoading(true)
+    setAutoHint('正在获取前一交易日收盘价…')
+    try {
+      const quote = await fetchPreviousClose(target, todayIso())
+      if (reqId !== autoReqRef.current) return
+      if (!quote) {
+        setAutoHint('没取到该股前收数据（可能缺股票代码或非交易时段）')
+        return
+      }
+      const r = applyAutoClose(stock, quote, opts)
+      const tail = `（${quote.date} 收 ${(quote.closeCents / 100).toFixed(2)}）`
+      if (r.reason === 'manual') setAutoHint(`当前是手工昨收，未自动覆盖${tail}`)
+      else if (r.reason === 'current') setAutoHint(`昨收已是最新${tail}`)
+      else setAutoHint(`${r.confirmed ? '已自动确认' : '已填入，点「确认」生效'}${tail}`)
+      if (opts.force && r.changed) {
+        notificationOpen({ message: '已更新昨收', description: `按 ${quote.date} 收盘价 ${(quote.closeCents / 100).toFixed(2)}`, type: 'success' })
+      }
+    } catch (err) {
+      if (reqId !== autoReqRef.current) return
+      setAutoHint('自动获取失败：' + (err instanceof Error ? err.message : String(err)))
+    } finally {
+      if (reqId === autoReqRef.current) setAutoLoading(false)
+    }
+  }
+
+  // 切股票 / 首次进入挂单页自动尝试一次；缺代码的股票 fetchPreviousClose 立即返回 null，不联网
+  useEffect(() => {
+    if (!effectiveStock) return
+    void loadAutoClose(effectiveStock)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveStock])
 
   const computedRange =
     confirmedCents != null
@@ -1313,6 +1389,7 @@ export function OrdersPage({
                   closes: { ...ordersSession.closes, [effectiveStock]: e.target.value },
                   confirmedCents: dropStock(ordersSession.confirmedCents, effectiveStock),
                   overrides: dropStock(ordersSession.overrides, effectiveStock),
+                  closeDates: dropStock(ordersSession.closeDates, effectiveStock),
                 })
                 setEditingLimit(false)
               }}
@@ -1323,12 +1400,27 @@ export function OrdersPage({
                   closes: { ...ordersSession.closes, [effectiveStock]: '' },
                   confirmedCents: dropStock(ordersSession.confirmedCents, effectiveStock),
                   overrides: dropStock(ordersSession.overrides, effectiveStock),
+                  closeDates: dropStock(ordersSession.closeDates, effectiveStock),
                 })
                 setEditingLimit(false)
               }}
               aria-label="昨收价"
             />
             <Button type="primary" data-emphasis="true" data-action="confirm-close" onClick={confirmClose}>确认</Button>
+          </div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <Button
+              size="small"
+              type="text"
+              data-action="auto-close"
+              disabled={autoLoading}
+              onClick={() => void loadAutoClose(effectiveStock, { force: true, enroll: true })}
+            >
+              {autoLoading ? '获取中…' : '自动获取昨收'}
+            </Button>
+            {autoHint && (
+              <span className="tiny muted" data-testid="auto-close-hint">{autoHint}</span>
+            )}
           </div>
 
           {/* V9.13：涨跌幅档位是配置细节、确认引导是自明的——都不再占界面；有区间才显示这一行 */}
