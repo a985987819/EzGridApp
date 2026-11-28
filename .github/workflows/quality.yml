@@ -1,5 +1,6 @@
 name: Quality checks
 
+# 复用给 deploy：push/PR 都跑同一套门槛，避免「本地绿、线上挂」。
 on:
   pull_request:
   workflow_dispatch:
@@ -8,13 +9,15 @@ on:
 permissions:
   contents: read
 
+env:
+  # GitHub 的 Ubuntu runner 自带 Chrome；路径变了就让 test -x 明确报错。
+  CHROME_PATH: /usr/bin/google-chrome
+
 jobs:
-  checks:
+  # 阶段 1：纯静态检查 + 构建。产物上传一份供 deploy 复用。
+  static:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # GitHub's Ubuntu runner has Chrome; fail explicitly if its location changes.
-      CHROME_PATH: /usr/bin/google-chrome
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,12 +32,45 @@ jobs:
       - run: npm run build
         env:
           GITHUB_PAGES: 'true'
-      - name: Core browser accounting and page recovery
+      - uses: actions/upload-artifact@v4
+        with:
+          # 按 run id 命名，避免同一 ref 并发运行时 checked-dist 撞名报错。
+          name: checked-dist-${{ github.run_id }}
+          path: dist
+          retention-days: 7
+
+  # 阶段 2：每个浏览器专项独占一个 job —— 单个套件挂了/卡了不再拖垮整条流水线，
+  # 也能从结论一眼看出是哪一类回归，而不是 verbose 日志里翻。
+  browser:
+    needs: static
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # 一个套件失败仍跑完其余套件，方便一次看到全部回归面
+      matrix:
+        suite:
+          - accounting
+          - importValidation
+          - dataConsistency
+          - errorRecovery
+    name: e2e / ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # 注意：这些 e2e 脚本会在浏览器里 fetch/import 原始 /src/*.ts(x) 模块，
+      # 必须跑 dev server，不能换成 preview（production bundle 没有这些路径）。
+      - name: E2E ${{ matrix.suite }}
         shell: bash
         run: |
           test -x "$CHROME_PATH"
           mkdir -p e2e/out
-          npm run dev -- --host 127.0.0.1 --port 5173 --strictPort > e2e/out/ci-vite.log 2>&1 &
+          npm run dev -- --host 127.0.0.1 --port 5173 --strictPort > "e2e/out/vite-${{ matrix.suite }}.log" 2>&1 &
           vite_pid=$!
           trap 'kill "$vite_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 60); do
@@ -42,19 +78,11 @@ jobs:
             sleep 1
           done
           curl --fail --silent http://127.0.0.1:5173/ > /dev/null
-          node e2e/accounting.mjs http://127.0.0.1:5173
-          node e2e/importValidation.mjs http://127.0.0.1:5173
-          node e2e/dataConsistency.mjs http://127.0.0.1:5173
-          node e2e/errorRecovery.mjs http://127.0.0.1:5173
+          node "e2e/${{ matrix.suite }}.mjs" http://127.0.0.1:5173
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: browser-diagnostics
+          name: browser-diagnostics-${{ matrix.suite }}-${{ github.run_id }}
           path: e2e/out
           if-no-files-found: ignore
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: checked-dist
-          path: dist
           retention-days: 7

@@ -29,7 +29,11 @@ export async function launchBrowser({ name = 'grid-browser', timeout = 60_000, a
   const browser = spawn(executable, ['--headless=new', '--remote-debugging-port=0',
     `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--disable-gpu',
-    '--disable-dev-shm-usage', ...args, 'about:blank'],
+    '--disable-dev-shm-usage',
+    // CI 无头环境下 Chrome 沙箱在非特权容器里会偶发起不来；显式关掉并把这些放到
+    // 调用方 args 之前，保证它们一定生效（args 里仍可按需覆盖）。
+    ...(process.env.CI ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
+    ...args, 'about:blank'],
   { stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
   browser.stderr.setEncoding('utf8')

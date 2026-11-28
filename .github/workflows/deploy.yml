@@ -24,10 +24,11 @@ jobs:
   build:
     needs: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: checked-dist
+          name: checked-dist-${{ github.run_id }}
           path: dist
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -37,9 +38,27 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      # 部署动作成功不代表站点真的可访问；跟进一次 HTTP 探测，
+      # 避免「流水线绿了但线上 404/旧版本」被当成发布成功。
+      - name: Verify deployed site
+        shell: bash
+        run: |
+          url="${{ steps.deployment.outputs.page_url }}"
+          echo "Checking $url"
+          for attempt in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)
+            if [ "$code" = "200" ]; then
+              echo "Site reachable (HTTP 200)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Site not reachable after deploy (last HTTP $code)" >&2
+          exit 1
