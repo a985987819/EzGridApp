@@ -844,6 +844,92 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     }
   }
 
+  // V9.92 批次五（§4.3）：成交流水——只读投影真实成交（普通买入/普通卖出/回补成交）。
+  // 虚拟批次、成本分配、回本链分支不计为新的真实成交；核对状态仅前端展示、不进账务派生。
+  const flowFacts = useMemo(() => {
+    type Fact = {
+      key: string
+      kind: string
+      kindLabel: string
+      color: 'app-blue' | 'app-red' | 'app-orange'
+      fact: string
+      date: string
+      identity: string
+      status: string
+      sourceRow: number | null
+    }
+    const facts: Fact[] = []
+    for (const s of ledger.sells) {
+      if (s.hedgedFromSellRow !== undefined && s.hedgedFromSellRow !== null) continue
+      if (s.id.startsWith('sell:hedged') || s.id.startsWith('sell:closed')) continue
+      const rec = records.find((r) => r.sourceRow === s.sourceRow)
+      const status = s.priceCents === null || s.dateMissing || !s.soldAt ? '待补信息' : rec?.deletedAt ? '已撤销' : '已记账待核对'
+      facts.push({
+        key: `sell:${s.id}`,
+        kind: 'sell',
+        kindLabel: '卖出',
+        color: 'app-red',
+        fact: `${price(s.priceCents)} × ${qty(s.qty)} 股`,
+        date: s.soldAt ?? '',
+        identity: `第 ${recordNo.of(s.sourceRow)} 笔`,
+        status,
+        sourceRow: s.sourceRow,
+      })
+    }
+    for (const r of records) {
+      const bq = r.buyQtyRaw ?? 0
+      if ((r.buyPriceCents ?? null) === null || bq <= 0) continue
+      const bdate = r.buyDateSerial != null ? serialToIso(r.buyDateSerial) : ''
+      const status = r.deletedAt ? '已撤销' : bdate ? '已记账待核对' : '待补信息'
+      facts.push({
+        key: `buy:${r.sourceRow}`,
+        kind: 'buy',
+        kindLabel: '买入',
+        color: 'app-blue',
+        fact: `${price(r.buyPriceCents)} × ${qty(bq)} 股`,
+        date: bdate ?? '',
+        identity: `第 ${recordNo.of(r.sourceRow)} 笔`,
+        status,
+        sourceRow: r.sourceRow,
+      })
+    }
+    for (const e of executions) {
+      const m = /^sell:(\d+)/.exec(e.sellExecId ?? '')
+      const row = m ? Number(m[1]) : null
+      facts.push({
+        key: `exec:${e.id}`,
+        kind: 'rebuy',
+        kindLabel: '回补',
+        color: 'app-orange',
+        fact: `${price(e.priceCents)} × ${qty(e.qty)} 股`,
+        date: new Date(e.at).toISOString().slice(0, 10),
+        identity: '回补成交',
+        status: '已记账待核对',
+        sourceRow: row,
+      })
+    }
+    facts.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+    return facts
+  }, [ledger.sells, records, executions, recordNo])
+
+  // 点「查看」只做导航：清掉所有会隐藏该行的筛选后打开详情抽屉（不改任何数据）。
+  function openCashFlowRow(sourceRow: number) {
+    setStockFilter('all')
+    setStatuses([])
+    setKindFilter('all')
+    setShowDeleted(true)
+    setHideDone(false)
+    setPriceFilter(null)
+    setPriceLo(null)
+    setPriceHi(null)
+    setFromDate('')
+    setToDate('')
+    setIdFilter(null)
+    const r = rows.find((x) => x.rec.sourceRow === sourceRow)
+    if (r) open(r)
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }))
+  }
+
   return (
     <div className="stack">
       <div ref={stickyRef} className="page-sticky scroll-header trades-sticky" data-sticky="trades">
@@ -1228,6 +1314,36 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         共 {visible.length} 笔 · 合计盈利 {money(visible.reduce((a, r) => a + (r.sell?.profitCents ?? 0), 0))}
         {hiddenStockCount > 0 && stockFilter === 'all' && ` · 已隐藏 ${hiddenStockCount} 只停用股票`}
       </p>
+
+      {/* V9.92 批次五：成交流水（只读投影；虚拟/合成不计为新的真实成交） */}
+      <details className="cashflow-view" data-testid="cashflow-view">
+        <summary>
+          成交流水（只读 · {flowFacts.length} 条真实成交）
+        </summary>
+        <p className="tiny muted" style={{ margin: '6px 0' }}>
+          只读投影：普通买入 / 普通卖出 / 回补成交。虚拟批次、成本分配、回本链分支不计为新的真实成交；核对状态仅前端展示，不影响账务与防重。
+        </p>
+        {flowFacts.length === 0 ? (
+          <p className="tiny muted" data-testid="cashflow-empty">暂无真实成交记录</p>
+        ) : (
+          <div className="cashflow-list">
+            {flowFacts.map((f) => (
+              <div className="cashflow-row" key={f.key} data-flow-kind={f.kind}>
+                <Tag size="small" variant="soft" color={f.color}>{f.kindLabel}</Tag>
+                <span className="num">{f.fact}</span>
+                <span className="tiny muted">{f.date || '缺日期'}</span>
+                <span className="tiny muted">{f.identity}</span>
+                <span className="tiny" data-flow-status={f.status}>{f.status}</span>
+                {f.sourceRow != null && (
+                  <Button size="small" type="text" data-action="cashflow-open" onClick={() => openCashFlowRow(f.sourceRow!)}>
+                    查看
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </details>
 
       <Drawer
         open={current !== null}
