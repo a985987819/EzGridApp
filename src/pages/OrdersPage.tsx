@@ -1155,20 +1155,20 @@ export function OrdersPage({
         `昨收 ${(confirmed.closeCents / 100).toFixed(2)} · 区间 ${(range.downCents / 100).toFixed(2)}~${(range.upCents / 100).toFixed(2)}`,
       )
     }
-    /** V9.80：复制清单顺序跟随页面（应该买入 → 应该卖出 → 锦上添花），卖档全部列出；区间外只报买入数量 */
+    /** 复制清单顺序跟随页面（应该卖出 → 应该买入 → 锦上添花），卖档全部列出；区间外只报买入数量 */
     if (buyWindow.referenceCents !== null) lines.push(`上次最低未完成买单 ${price(buyWindow.referenceCents)} · 买入仅推荐低于此价的档位`)
     const musts = mustToday
     const bonuses = bonusToday
-    if (musts.length) {
-      lines.push('【应该买入】')
-      for (const r of musts) lines.push(`  ${price(r.priceCents)} × ${r.qty} 股（${r.sources.length} 笔来源${r.sellFirst ? ' · 先卖后买' : ''}）`)
-    }
     const sells = targetRows
     if (sells.length) {
       lines.push('【应该卖出】')
       for (const r of sells) {
         lines.push(`  ${sellRowShort(r)}  ${price(r.planPriceCents ?? r.priceCents)} × ${r.planQty ?? r.qty} 股`)
       }
+    }
+    if (musts.length) {
+      lines.push('【应该买入】')
+      for (const r of musts) lines.push(`  ${price(r.priceCents)} × ${r.qty} 股（${r.sources.length} 笔来源${r.sellFirst ? ' · 先卖后买' : ''}）`)
     }
     if (bonuses.length) {
       lines.push('【锦上添花】')
@@ -1188,8 +1188,7 @@ export function OrdersPage({
 
   function exportCsv() {
     const rows: (string | number)[][] = [['类型', '序号', '价格', '股数', '金额', '区间']]
-    // V9.80：导出顺序跟随页面（应该买入 → 应该卖出 → 锦上添花）
-    for (const r of mustToday) rows.push(['应该买入', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
+    // 导出顺序跟随页面（应该卖出 → 应该买入 → 锦上添花）
     for (const r of targetRows) {
       const p = r.planPriceCents ?? r.priceCents
       const q = r.planQty ?? r.qty
@@ -1202,6 +1201,7 @@ export function OrdersPage({
         zone(p),
       ])
     }
+    for (const r of mustToday) rows.push(['应该买入', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
     for (const r of bonusToday) rows.push(['锦上添花', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
     downloadText(`${effectiveStock}-挂单清单.csv`, toCsv(rows), 'text/csv;charset=utf-8')
   }
@@ -1527,7 +1527,38 @@ export function OrdersPage({
         )}
       </Card>
 
-      {/* 2. 应该买入：保留原欠股账务，推荐只展示最低持仓成本以下的日内档位。 */}
+      {/* 2. 应该卖出：未完成买单的所有可卖份额（V9.58/ V9.80 区间外也逐行列出并标区间）；用户口径：卖在上、买在下 */}
+      <Card data-testid="should-sell-card">
+        <div className="sec-head">
+          <strong>应该卖出</strong>
+          <Tag size="small" variant="soft" color="app-orange">{sellShown.length} 档</Tag>
+          <div className="spacer" />
+          <span className="sec-sub">
+            {effectiveStock}
+            {sellAmount > 0 && ` · ${money(sellAmount)}`}
+          </span>
+        </div>
+        {sellShown.length === 0 ? (
+          <div className="empty-box">
+            {sandbox.active ? '该股批次已全部卖完，沙盒面板可加模拟待卖' : '该股批次已全部卖完'}
+          </div>
+        ) : (
+          <div className="data-block">{sellShown.map(sellLine)}</div>
+        )}
+        {targetRows.length > 0 && (
+          <div className="data-block">
+            <div className="line">
+              <div className="left t1">合计</div>
+              <div className="right num" style={{ fontWeight: 600 }}>
+                {money(targetTotal)}
+                <div className="tiny up num">{signedMoney(targetRows.reduce((a, r) => a + r.expectProfitCents, 0))}</div>
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* 3. 应该买入：保留原欠股账务，推荐只展示最低持仓成本以下的日内档位。 */}
       <Card data-testid="must-buy-card">
         <div className="sec-head">
           <strong>应该买入</strong>
@@ -1580,38 +1611,7 @@ export function OrdersPage({
         )}
       </Card>
 
-      {/* 3. 应该卖出：未完成买单的所有可卖份额（V9.58/ V9.80 区间外也逐行列出并标区间） */}
-      <Card data-testid="should-sell-card">
-        <div className="sec-head">
-          <strong>应该卖出</strong>
-          <Tag size="small" variant="soft" color="app-orange">{sellShown.length} 档</Tag>
-          <div className="spacer" />
-          <span className="sec-sub">
-            {effectiveStock}
-            {sellAmount > 0 && ` · ${money(sellAmount)}`}
-          </span>
-        </div>
-        {sellShown.length === 0 ? (
-          <div className="empty-box">
-            {sandbox.active ? '该股批次已全部卖完，沙盒面板可加模拟待卖' : '该股批次已全部卖完'}
-          </div>
-        ) : (
-          <div className="data-block">{sellShown.map(sellLine)}</div>
-        )}
-        {targetRows.length > 0 && (
-          <div className="data-block">
-            <div className="line">
-              <div className="left t1">合计</div>
-              <div className="right num" style={{ fontWeight: 600 }}>
-                {money(targetTotal)}
-                <div className="tiny up num">{signedMoney(targetRows.reduce((a, r) => a + r.expectProfitCents, 0))}</div>
-              </div>
-            </div>
-          </div>
-        )}
-      </Card>
-
-      {/* 4. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；V9.80 移到卖单下方） */}
+      {/* 3. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
       <Card data-testid="bonus-card">
         <div className="sec-head">
           <strong>锦上添花</strong>
