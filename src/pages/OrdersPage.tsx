@@ -194,9 +194,9 @@ export function OrdersPage({
   const ov = ordersSession.overrides[effectiveStock]
   const limitOverride = ov ? { stock: effectiveStock, up: ov.up, down: ov.down } : null
 
-  // —— 自动获取前一交易日收盘价（V9.82）——
-  // 只预填「昨收」输入框并记录来源交易日(closeDates)。首次见到的股票只填文本、不自动确认，
-  // 不打乱既有手工确认流程（也保证 e2e 不被“凭空确认”）；已“入册”的股票换交易日时顺带自动确认，日常免点击。
+  // —— 自动获取昨收（V9.82 起；V9.86 改为跨时段取价 + 当天缓存 + 自动确认）——
+  // 用户口径（m01173）：昨收由不限流报价接口按天取一次（缓存），盘中取昨日收盘、已收盘取当天收盘；
+  // 取到后直接确认，推荐范围与今日挂单立即按昨收涨跌停区间生效。手工填过的股票不覆盖。
   const ordersSessionRef = useRef(ordersSession)
   ordersSessionRef.current = ordersSession
   const autoReqRef = useRef(0)
@@ -212,24 +212,23 @@ export function OrdersPage({
     const formatted = (quote.closeCents / 100).toFixed(2)
     const curClose = s.closes[stock] ?? ''
     const curDate = s.closeDates[stock]
+    const curConfirmed = s.confirmedCents[stock]
     if (!opts.force) {
-      // 没有自动来源日期却有值 = 手工填的，不覆盖
+      // 没有自动来源日期却有输入值 = 手工填的，不覆盖
       if (curDate === undefined && curClose !== '') return { changed: false, confirmed: false, reason: 'manual' }
-      if (curDate === quote.date && curClose === formatted) return { changed: false, confirmed: false, reason: 'current' }
+      // 同一交易日、同一收盘价、且已确认过 → 无变化
+      if (curDate === quote.date && curClose === formatted && curConfirmed === quote.closeCents) {
+        return { changed: false, confirmed: true, reason: 'current' }
+      }
     }
-    const wasEnrolled = curDate !== undefined && curDate !== quote.date
-    const shouldConfirm = Boolean(opts.force || opts.enroll || wasEnrolled)
-    const base = {
+    // 用户口径（m01173）：昨收取到后**直接确认**，推荐范围/今日挂单立即按昨收的涨跌停区间生效，无需再手点确认。
+    patchOrdersSession({
       closes: { ...s.closes, [stock]: formatted },
       closeDates: { ...s.closeDates, [stock]: quote.date },
+      confirmedCents: { ...s.confirmedCents, [stock]: quote.closeCents },
       overrides: dropStock(s.overrides, stock),
-    }
-    patchOrdersSession(
-      shouldConfirm
-        ? { ...base, confirmedCents: { ...s.confirmedCents, [stock]: quote.closeCents } }
-        : { ...base, confirmedCents: dropStock(s.confirmedCents, stock) },
-    )
-    return { changed: true, confirmed: shouldConfirm }
+    })
+    return { changed: true, confirmed: true }
   }
 
   async function loadAutoClose(stock: string, opts: { force?: boolean; enroll?: boolean } = {}) {
@@ -239,7 +238,7 @@ export function OrdersPage({
     setAutoLoading(true)
     setAutoHint('正在获取前一交易日收盘价…')
     try {
-      const quote = await fetchPreviousClose(target, todayIso())
+      const quote = await fetchPreviousClose(target, new Date(), { force: opts.force })
       if (reqId !== autoReqRef.current) return
       if (!quote) {
         setAutoHint('没取到该股前收数据（可能缺股票代码或非交易时段）')
