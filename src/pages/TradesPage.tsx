@@ -37,6 +37,7 @@ import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { TradeFilterTools } from '../components/TradeFilterTools'
 import { SplitExecModal } from '../components/SplitExecModal'
 import { BaseTChildModal, type BaseTChildEditing, type BaseTChildSeed } from '../components/BaseTChildModal'
+import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
 
@@ -236,6 +237,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [baseTChildSeed, setBaseTChildSeed] = useState<BaseTChildSeed | null>(null)
   /** V9.79：改一笔已有子单（价/量/日期都能改，日期允许晚于卖出日） */
   const [baseTChildEdit, setBaseTChildEdit] = useState<BaseTChildEditing | null>(null)
+  /** 先卖后买回补成交：行内编辑/删除这一笔 */
+  const [execEdit, setExecEdit] = useState<RebuyExecEditing | null>(null)
+  const [execEditDelete, setExecEditDelete] = useState(false)
   /** V9.69：先卖后买模式切换在途（防止连点写两次标记档） */
   const [modeBusy, setModeBusy] = useState(false)
 
@@ -592,7 +596,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   /** 点标签打开的「裸卖待挂钩」弹层（null = 关着） */
   const [hedgeRow, setHedgeRow] = useState<number | null>(null)
   // V9.55：抽屉 / 新增弹窗 / 挂钩弹层 / 底仓做T子单弹窗统一保滚动位置（嵌套要传合并布尔）
-  useScrollHold(drawerOpen || adding || hedgeRow !== null || baseTChildSeed !== null || baseTChildEdit !== null)
+  useScrollHold(drawerOpen || adding || hedgeRow !== null || baseTChildSeed !== null || baseTChildEdit !== null || execEdit !== null)
 
   /** V9.46 回本链：高位批次行号 → 那条链（用于行上标签 + 抽屉里的进度卡） */
   const repairByAnchor = useMemo(
@@ -1653,7 +1657,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 <div className="divider-top" data-testid="related-executions">
                   <strong>关联成交</strong>
                   {ledger.sells.filter((v)=>v.lotId===current.lot?.id || v.sourceRow===current.rec.sourceRow).map((v)=><div key={v.id} className="line tiny"><span>{v.soldAt??'未填日期'} · 卖 {price(v.priceCents)} × {qty(v.qty)}{v.hedgedFromSellRow!==undefined?' · 挂钩分配':''}</span><span>{signedMoney(v.profitCents)}</span></div>)}
-                  {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny"><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span></div>)}
+                  {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny" data-exec-id={e.id}><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span><Button size="small" type="text" data-action="rebuy-exec-edit" onClick={()=>{setExecEditDelete(false);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>编辑</Button><Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={()=>{setExecEditDelete(true);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>删除</Button></div>)}
                   {current.rec.soldLotId && <p className="tiny muted">来源批次：{current.rec.soldLotId.startsWith('lot:exec:')?'回补批次':recordNoLabelOf(Number(current.rec.soldLotId.replace('lot:','')))}</p>}
                 </div>
                 <div className="divider-top">
@@ -1907,6 +1911,8 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           onClose={() => setBaseTChildEdit(null)}
         />
       )}
+      {/* 先卖后买回补成交：改价改量或删掉重挂 */}
+      {execEdit && <RebuyExecModal editing={execEdit} startDelete={execEditDelete} onClose={() => { setExecEdit(null); setExecEditDelete(false) }} />}
     </div>
   )
 }

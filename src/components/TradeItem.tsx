@@ -181,7 +181,7 @@ export function TradeItem({
     <Card
       hoverable={Boolean(onClick)}
       onClick={onClick}
-      className={`trade-item${stateCls}${deleted ? ' deleted' : ''}`}
+      className={`trade-item${stateCls}${deleted ? ' deleted' : ''}${baseTDone ? ' base-t-done-row' : ''}`}
       data-row={rec.sourceRow}
       data-anim={anim}
       data-chain={chain}

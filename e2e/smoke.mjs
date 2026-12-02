@@ -1677,56 +1677,12 @@ try {
   check('弹窗内按 Enter 保存并关闭', enterFired && enterClosed, `${enterFired}/${enterClosed}`)
   await evaluate(`window.scrollTo(0, 0)`)
 
-  // V9.66 行内拆分：不用跳明细抽屉，默认价量点「拆分」即可，删除子档可恢复
+  // 需求⑤：挂单页不再有「拆分」按钮，拆分只在明细抽屉里做（进出不影响账务）
   await evaluate(`window.scrollTo(0, 0)`)
   await sleep(300)
-  const splitOpened = await evaluate(`(() => {
-    const b = document.querySelector('[data-action="split-open"]')
-    if (!b) return false
-    b.click(); return true
-  })()`)
-  await sleep(600)
-  const inlineSplitRaw = await evaluate(`(() => {
-    const modal = document.querySelector('[data-testid="split-modal"]')
-    return JSON.stringify({
-      open: Boolean(modal),
-      pricePh: document.querySelector('input[aria-label="拆分买入价"], input[aria-label="拆分目标价"]')?.placeholder ?? '',
-      rows: modal ? modal.querySelectorAll('.data-block .line').length : -1,
-    })
-  })()`)
-  console.log('  行内拆分:', inlineSplitRaw)
-  const sp = JSON.parse(inlineSplitRaw)
-  check('行内拆分弹窗打开且价格有缺省', splitOpened && sp.open && sp.pricePh !== '', inlineSplitRaw)
-  check(
-    '默认价量点「拆分」生成子档',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-action="split-confirm"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(800)
-  check(
-    '拆出的档出现在弹窗列表',
-    (await evaluate(`document.querySelectorAll('[data-testid="split-modal"] .data-block .line').length`)) >= 1,
-    inlineSplitRaw,
-  )
-  check(
-    '删除子档恢复原状',
-    await evaluate(`(() => {
-      const del = document.querySelector('[data-testid="split-modal"] .data-block button')
-      if (!del) return false
-      del.click(); return true
-    })()`),
-  )
-  await sleep(700)
-  check(
-    '子档删除后列表清空',
-    (await evaluate(`document.querySelectorAll('[data-testid="split-modal"] .data-block .line').length`)) === 0,
-  )
-  await clickByText('button', '取消')
-  await sleep(400)
-  await sleep(300)
+  const splitBtns = await evaluate(`document.querySelectorAll('[data-action="split-open"]').length`)
+  check('挂单页不再显示「拆分」按钮（拆分移到明细抽屉）', splitBtns === 0, String(splitBtns))
+
 
   console.log('\n[8.5] 记回补成交 → 敞口减少 → 撤销')
   check('点第一笔回补的「记成交」', await clickByText('[data-action="rebuy-execution"]', '记成交'))

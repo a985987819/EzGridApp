@@ -31,7 +31,7 @@ import { enterSubmit } from '../ui/enterSave'
 import type { TradesQuery } from '../ui/nav'
 import type { BuySplit, RebuyOrder } from '../domain/types'
 import { HedgeSheet } from '../components/HedgeBinder'
-import { SplitModal } from '../components/SplitModal'
+import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { fetchPreviousClose } from '../ui/stockQuote'
 import type { PreviousClose } from '../domain/prevClose'
 
@@ -462,8 +462,9 @@ export function OrdersPage({
     return `${rows.length} 档 · ${qty(rows.reduce((a, r) => a + r.qty, 0))} 股（价 ${price(lo)}~${price(hi)}）`
   }
   const [trade,setTrade]=useState<{side:'buy'|'sell';buy?:BuySuggestion;sell?:TargetRow}|null>(null)
-  /** V9.66：行内拆分弹窗（免跳明细抽屉） */
-  const [splitTarget,setSplitTarget]=useState<{kind:'buy'|'sell';sellRow?:number;lotId?:string}|null>(null)
+  /** 回补成交（子单）行内编辑 / 删除弹窗 */
+  const [execEdit,setExecEdit]=useState<RebuyExecEditing|null>(null)
+  const [execEditDelete,setExecEditDelete]=useState(false)
   const [tradePrice,setTradePrice]=useState('')
   const [tradeQty,setTradeQty]=useState('')
   const [tradeDate,setTradeDate]=useState(todayIso())
@@ -562,16 +563,6 @@ export function OrdersPage({
           const split=buySplits.find((b)=>b.orderId===order.id&&(source.kind!=='order'||b.key===source.splitKey))??buySplits.find((b)=>b.orderId===order.id)
           openExec(order,{qty:r.qty,priceCents:r.priceCents,splitKey:split?.key})
         }}>记成交</Button>
-        {(() => {
-          // V9.66：单一张订单的档可以直接行内拆分（撞价合并的行来源不唯一，去明细拆）
-          const src = r.sources.length === 1 ? r.sources[0] : null
-          const order = src?.kind === 'order' ? orders.find((o) => o.id === src.id) : null
-          return src?.kind === 'order' && order && order.remainingQty > 0 ? (
-            <Button size="small" data-action="split-open" onClick={() => setSplitTarget({ kind: 'buy', sellRow: src.row })}>
-              拆分
-            </Button>
-          ) : null
-        })()}
       </div>
     </div>
   )}
@@ -892,16 +883,7 @@ export function OrdersPage({
             >
               改单
             </Button>
-            {(() => {
-              // V9.66：单一批次的待卖可以行内拆分（合并行涉及多个批次，去明细拆）
-              const lotId = r.targets[0]?.lotId
-              const lot = view.lots.find((l) => l.id === lotId)
-              return !r.merged && lot && lot.remainingQty > 0 ? (
-                <Button size="small" data-action="split-open" onClick={stopWith(() => setSplitTarget({ kind: 'sell', lotId }))}>
-                  拆分
-                </Button>
-              ) : null
-            })()}</>
+            </>
           )}
         </div>
       </div>
@@ -958,7 +940,7 @@ export function OrdersPage({
    * 关掉后把页面滚回原处——不然改完一笔要从顶上重新往下找。
    */
   useScrollHold(
-    trade !== null || planRef !== null || execOrder !== null || sbKind !== null || hedgeRow !== null || sandboxHedgeRow !== null || splitTarget !== null,
+    trade !== null || planRef !== null || execOrder !== null || sbKind !== null || hedgeRow !== null || sandboxHedgeRow !== null || execEdit !== null,
   )
 
   const sbDefaults = {
@@ -1691,6 +1673,8 @@ export function OrdersPage({
                 const source = tradeSourceLink(o.stockName, [o.sourceRow], sourceIndex)
                 // V9.75：逐笔台账里的底仓做T未完成买单同样加粗，方便和挂单区对上。
                 const baseTBuy = o.strategyMode === 'baseT' && o.remainingQty > 0
+                // 逐笔列出这笔回补单已经记录的回补成交（先卖后买部分回补后可逐笔改/删）
+                const relatedExecs = sim ? [] : executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
                 return (
                   <div
                     key={o.id}
@@ -1782,6 +1766,36 @@ export function OrdersPage({
                           )
                         )}
                       </div>
+                      {relatedExecs.length > 0 && (
+                        <div className="rebuy-exec-list" data-testid="rebuy-exec-list" style={{ marginTop: 4 }} onClick={(e) => e.stopPropagation()}>
+                          {relatedExecs.map((e) => (
+                            <div key={e.id} className="rebuy-exec-row" data-exec-id={e.id}>
+                              <span className="num">
+                                回补 {price(e.priceCents)} × {qty(e.qty)}
+                                {e.rewardQty > 0 ? ` + 奖励 ${qty(e.rewardQty)}` : ''}
+                              </span>
+                              <span className="tiny muted">{new Date(e.at).toLocaleDateString('sv-SE')}</span>
+                              <Button
+                                size="small"
+                                type="text"
+                                data-action="rebuy-exec-edit"
+                                onClick={stopWith(() => { setExecEditDelete(false); setExecEdit({ id: e.id, sourceRow: o.sourceRow, stockName: o.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at }) })}
+                              >
+                                编辑
+                              </Button>
+                              <Button
+                                size="small"
+                                type="text"
+                                danger
+                                data-action="rebuy-exec-remove"
+                                onClick={stopWith(() => { setExecEditDelete(true); setExecEdit({ id: e.id, sourceRow: o.sourceRow, stockName: o.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at }) })}
+                              >
+                                删除
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="right num" style={{ fontWeight: 600 }}>
                       {money(o.rebuyPriceCents * o.remainingQty)}
@@ -1995,10 +2009,8 @@ export function OrdersPage({
         )}
       </Modal>
 
-      {/* V9.66 行内拆分弹层（免跳明细抽屉） */}
-      {splitTarget && (
-        <SplitModal kind={splitTarget.kind} sellRow={splitTarget.sellRow} lotId={splitTarget.lotId} onClose={() => setSplitTarget(null)} />
-      )}
+      {/* 回补成交逐笔：行内编辑 / 删除（先卖后买部分回补后可改价改量或删掉重挂） */}
+      {execEdit && <RebuyExecModal editing={execEdit} startDelete={execEditDelete} onClose={() => { setExecEdit(null); setExecEditDelete(false) }} />}
 
       {/* V9.30 裸卖待挂钩弹层（与明细页同一个面板） */}
       <HedgeSheet sellRow={hedgeRow} onClose={() => setHedgeRow(null)} />
