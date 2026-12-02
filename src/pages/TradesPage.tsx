@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button, Card, Drawer, Input, Modal, Switch, Tag, notificationOpen } from 'animal-island-ui'
 import { Select } from '../ui/Select'
+import { KindChip } from '../ui/StatusChip'
 import { useApp } from '../store/useApp'
 import { serialToIso, stockIdOf } from '../domain/defaults'
 import { groupKeyOf } from '../domain/ledger'
@@ -991,11 +992,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       <details className="kind-legend" data-testid="kind-legend">
         <summary>颜色图例 · 一行怎么看</summary>
         <div className="kind-legend-row">
-          <span className="kind-chip" data-kind="normal">常规</span>
-          <span className="kind-chip" data-kind="sellFirst">先卖后买</span>
-          <span className="kind-chip" data-kind="chain">回本链</span>
-          <span className="kind-chip" data-kind="baseT">底仓做T</span>
-          <span className="kind-chip" data-kind="simpleT">单纯做T</span>
+          <KindChip kind="normal" label="常规" />
+          <KindChip kind="sellFirst" label="先卖后买" />
+          <KindChip kind="chain" label="回本链" />
+          <KindChip kind="baseT" label="底仓做T" />
+          <KindChip kind="simpleT" label="单纯做T" />
         </div>
         <p className="tiny muted">
           左侧色条=类型；「第 N 次卖出」=该批到当前价位将第 N 次卖出；整行变淡=已完成。

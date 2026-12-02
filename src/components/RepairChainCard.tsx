@@ -2,6 +2,7 @@ import { Tag } from 'animal-island-ui'
 import type { Ledger, RepairChain } from '../domain/types'
 import { estimateRepairRounds } from '../domain/repairEstimate'
 import { money, price, qty, signedMoney, tone } from '../ui/format'
+import { KindChip } from '../ui/StatusChip'
 
 /**
  * 回本链（V9.46 新口径）：一次「亏着清仓」的原始亏损 + 后续归属交易的**已实现净盈利**。
@@ -28,7 +29,7 @@ export function RepairChainCard({
   return (
     <div className="chain-card" data-chain={chain.anchorRow}>
       <div className="chain-head">
-        <strong>回本链</strong>
+        <KindChip kind="chain" />
         <Tag size="small" variant="soft" color={chain.done ? 'app-green' : 'app-yellow'}>
           {chain.unlinkedQty ? `待关联高位买单 · ${qty(chain.unlinkedQty)} 股` : chain.done ? '已不亏钱' : `还差 ${money(chain.gapCents)}`}
         </Tag>

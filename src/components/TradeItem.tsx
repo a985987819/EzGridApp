@@ -10,7 +10,8 @@ import type { GroupPool } from '../domain/types'
 import { LevelProfit } from './LevelProfit'
 import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
-import { TRADE_KIND_LABEL, type TradeKind } from '../domain/tradeKind'
+import type { TradeKind } from '../domain/tradeKind'
+import { KindChip, OrdinalChip, StatusChip } from '../ui/StatusChip'
 import type { TradeRow } from '../domain/tradeState'
 export { isDone } from '../domain/tradeState'
 export type { TradeRow } from '../domain/tradeState'
@@ -207,7 +208,7 @@ export function TradeItem({
       <div className="head">
         <Tag size="small" variant="soft">{no == null ? '记录' : `第 ${no} 笔`}</Tag>
         <span className="name">{rec.stockName}</span>
-        {kind && <span className="kind-chip" data-kind={kind}>{TRADE_KIND_LABEL[kind]}</span>}
+        {kind && <KindChip kind={kind} />}
         <div className="spacer" />
         {baseTDone && <span className="base-t-done" data-testid="base-t-done" title="已全部回补">✅</span>}
         <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
@@ -250,9 +251,9 @@ export function TradeItem({
       {levelProfit && !deleted && <LevelProfit {...levelProfit} />}
       <div className="tag-row">
         {kind && (done || kind === 'chain' || kind === 'sellFirst' || kind === 'baseT' || kind === 'simpleT') && statusText && (
-          <span className="status-chip" data-done={done ? '1' : '0'} data-kind={kind}>{statusText}</span>
+          <StatusChip text={statusText} done={done} kind={kind} />
         )}
-        {ordinalText && <span className="ordinal-chip" data-testid="sell-ordinal">{ordinalText}</span>}
+        {ordinalText && <OrdinalChip text={ordinalText} />}
         {sell?.rebuyStatus === 'pending' && <Tag size="small" variant="soft" color="app-orange">待回补</Tag>}
         {sell?.sellBeforeBuy && <Tag size="small" variant="soft" color="app-teal">先卖后买</Tag>}
         {extraTag}

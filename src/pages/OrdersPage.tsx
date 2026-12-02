@@ -24,6 +24,7 @@ import { downloadText, toCsv } from '../ui/csv'
 import { useFlashOnAppear } from '../ui/motion'
 import { todayIso, money, price, qty, signedMoney, tone } from '../ui/format'
 import { DateField } from '../ui/DateField'
+import { StatusChip } from '../ui/StatusChip'
 import { useScrollHold } from '../ui/scrollHold'
 import { useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
@@ -1691,9 +1692,13 @@ export function OrdersPage({
                         <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
                           {' '}× {qty(o.remainingQty)} 股
                         </span>
-                        {o.remainingQty === 0 && (
-                          <Tag size="small" variant="soft" color="app-green" style={{ marginLeft: 6 }}>已回补完</Tag>
-                        )}
+                        <span style={{ marginLeft: 6 }}>
+                          <StatusChip
+                            text={o.remainingQty === 0 ? '已回补' : '待回补'}
+                            done={o.remainingQty === 0}
+                            kind={o.sellFirst ? 'sellFirst' : undefined}
+                          />
+                        </span>
                       </div>
                       <div className="t2">
                         {sim ? `沙盒模拟单 · 计划 ${o.baseQty}` : `${recordNoLabel(o.sourceRow, recordNo)} · 计划 ${o.baseQty}`}
