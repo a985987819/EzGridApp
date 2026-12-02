@@ -458,6 +458,12 @@ button { font-family: inherit; }
 .kind-legend { margin: 6px 0 8px; font-size: 12px; }
 .kind-legend summary { cursor: pointer; color: #794f27; }
 .kind-legend-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+/* V9.89 批次二：明细页「按类型」快速分组 chip，用类型色做左侧小条（纯展示入口） */
+.filter-chip[data-kind='normal'] { border-left: 3px solid #2f6fd6; }
+.filter-chip[data-kind='sellFirst'] { border-left: 3px solid #c45905; }
+.filter-chip[data-kind='chain'] { border-left: 3px solid #7c4dff; }
+.filter-chip[data-kind='baseT'] { border-left: 3px solid #0f9aa6; }
+.filter-chip[data-kind='simpleT'] { border-left: 3px solid #5b7a99; }
 
 /* 台账里逐笔回补成交的小列表（可逐笔编辑/删除） */
 .rebuy-exec-list { display: flex; flex-direction: column; gap: 2px; }
