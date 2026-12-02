@@ -223,21 +223,25 @@ export function TradeItem({
       <div className="mid">
         <span className="path num">
           {/* V9.94：只对「这一笔原本干了什么」（实际买入/卖出）加粗正黑；
-              目标（计划卖价/计划回补）用浅色细体，状态用颜色区分，均不加粗 */}
+              目标（计划卖价/计划回补）用浅色细体，状态用颜色区分，均不加粗。
+              V9.96：不同意义各自强制换行（买入事实 / 卖出事实 / 目标），不再「排满才换行」 */}
           <span className="path-fact">
-            {buyP !== null ? (
-              <span>
-                实际买入 {price(buyP)}
-                {buyQ > 0 && <b> × {qty(buyQ)}</b>}
-              </span>
-            ) : (
-              rec.soldLotId ? `来源成本 ${price(rec.buyPriceCents)}` : (sell?.actualRebuyQty ?? 0) > 0 ? `已买回 ${qty(sell!.actualRebuyQty!)} 股，见流水` : '尚未买回'
-            )}
-            {rec.soldQty ? ` · 实际卖出 ${price(sell?.priceCents ?? rec.targetPriceCents)} × ${qty(rec.soldQty)}` : ''}
+            <span className="path-line">
+              {buyP !== null ? (
+                <>
+                  实际买入 {price(buyP)}
+                  {buyQ > 0 && <b> × {qty(buyQ)}</b>}
+                </>
+              ) : (
+                rec.soldLotId ? `来源成本 ${price(rec.buyPriceCents)}` : (sell?.actualRebuyQty ?? 0) > 0 ? `已买回 ${qty(sell!.actualRebuyQty!)} 股，见流水` : '尚未买回'
+              )}
+            </span>
+            {rec.soldQty ? (
+              <span className="path-line">实际卖出 {price(sell?.priceCents ?? rec.targetPriceCents)} × {qty(rec.soldQty)}</span>
+            ) : null}
           </span>
-          <span className="path-target">
-            {' → '}
-            {holding ? <span>计划卖价 {price(targetP)}</span> : awaitingBuy ? <span>计划回补 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)}</span> : <span>本笔卖出已完成</span>}
+          <span className="path-target path-line">
+            {holding ? <>计划卖价 {price(targetP)}</> : awaitingBuy ? <>计划回补 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)}</> : <>本笔卖出已完成</>}
           </span>
         </span>
         <span className="right-qty num">

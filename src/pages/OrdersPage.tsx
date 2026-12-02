@@ -876,11 +876,16 @@ export function OrdersPage({
               })}
             </details>
           )}
-          {r.targets[0]?.strategyMode && <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>}
-          {range && (
-            <Tag size="small" variant="soft" color={zone(r.priceCents) === '区间内' ? 'app-green' : 'app-red'}>
-              {zone(r.priceCents)}
-            </Tag>
+          {/* V9.96：策略/区间等不同意义的标签单独占一行，不再挤在说明行尾「排满才换行」 */}
+          {(r.targets[0]?.strategyMode || range) && (
+            <div className="tag-row" style={{ marginTop: 4 }}>
+              {r.targets[0]?.strategyMode && <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>}
+              {range && (
+                <Tag size="small" variant="soft" color={zone(r.priceCents) === '区间内' ? 'app-green' : 'app-red'}>
+                  {zone(r.priceCents)}
+                </Tag>
+              )}
+            </div>
           )}
           {r.planPriceCents != null && (
             <div className="tag-row" style={{ marginTop: 4 }}>

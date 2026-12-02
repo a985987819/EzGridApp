@@ -1974,3 +1974,15 @@ body button:focus-visible { outline: 2px solid #63866c; outline-offset: 3px; }
 .cashflow-list{display:flex;flex-direction:column;gap:4px;margin-top:8px}
 .cashflow-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--line)}
 .cashflow-row .num{font-variant-numeric:tabular-nums;font-weight:600}
+
+/* V9.96 明细卡与挂单行：不同意义的信息各自强制换行，替代「排满才换行」 */
+.trade-item .mid { align-items: flex-start; }
+.trade-item .path { display: flex; flex-direction: column; gap: 2px; }
+.trade-item .path .path-fact { display: flex; flex-direction: column; gap: 1px; }
+.trade-item .path .path-line { display: block; }
+.trade-item .head { flex-wrap: wrap; }
+.trade-item .dates { flex-direction: column; align-items: flex-start; gap: 1px; }
+.trade-item .dates .sep { display: none; }
+/* 挂单页区块标题：副标题（档数/股数/金额）单独一行，不与标题挤在一行 */
+.sec-head { flex-wrap: wrap; }
+.sec-head .sec-sub { flex-basis: 100%; }
