@@ -465,6 +465,41 @@ export function OrdersPage({
     const hi = Math.max(...rows.map((r) => r.priceCents))
     return `${rows.length} 档 · ${qty(rows.reduce((a, r) => a + r.qty, 0))} 股（价 ${price(lo)}~${price(hi)}）`
   }
+  /**
+   * V9.93（§7 空态四因）：买入/锦上添花「没有可挂档位」时，区分
+   * 未确认昨收 / 无欠股（或无再买）/ 不低于最低持仓成本 / 涨跌停区间外 / 混合，
+   * 各自给一句原因 + 下一步。纯文案，不改任何筛选与账务口径。
+   */
+  const buyEmptyText = (kind: 'must' | 'bonus'): string => {
+    const label = kind === 'must' ? '欠股待买档位' : '再买档位'
+    const rows = kind === 'must' ? mustBuy : bonus
+    const excluded = kind === 'must' ? mustExcluded : bonusExcluded
+    const outside = kind === 'must' ? mustOut : bonusOut
+    if (!range) return '先确认昨收与涨跌幅，再筛选推荐买入（也可点上方「自动获取昨收」）。'
+    if (rows.length === 0) {
+      return kind === 'must'
+        ? '当前没有欠股待买——先卖后买的回补都已买回，或暂时没有先卖后买。'
+        : '当前没有可再买的档位——没有已完成批次可下一轮，或没有填好回补价（P 列）的待回补。'
+    }
+    const ref = buyWindow.referenceCents
+    const refText = ref !== null ? ` ${price(ref)}` : ''
+    const nextTip = kind === 'must'
+      ? '可等价格回落到最低持仓成本下方再看。'
+      : '可等价格回到买入价档位，或在明细填好回补价（P 列）后再来。'
+    if (excluded.length > 0 && outside.length === 0) {
+      return `有 ${rows.length} 个${label}，但都不低于最低持仓成本${refText}，按规则不追高；${nextTip}`
+    }
+    if (outside.length > 0 && excluded.length === 0) {
+      return `有 ${rows.length} 个${label}，但都在今日涨跌停区间之外（挂不进、无法成交）；等区间覆盖或明日再试。`
+    }
+    return `有 ${rows.length} 个${label}，但都不满足今日可挂（${excluded.length} 个高于最低持仓成本${refText}、${outside.length} 个超出涨跌停区间）。`
+  }
+  /** V9.93（§7）：保存失败文案统一附「结果不明→先核对、勿重复新增」，但对显式校验类错误不加。 */
+  const saveFailDesc = (e: unknown): string => {
+    const m = e instanceof Error ? e.message : String(e)
+    const validation = /不合法|要填|最多记录|超出|已有后续|不能撤销|请先/.test(m)
+    return validation ? m : `${m}；如不确定是否已保存，请先到明细核对，勿重复新增`
+  }
   const [trade,setTrade]=useState<{side:'buy'|'sell';buy?:BuySuggestion;sell?:TargetRow}|null>(null)
   /** 回补成交（子单）行内编辑 / 删除弹窗 */
   const [execEdit,setExecEdit]=useState<RebuyExecEditing|null>(null)
@@ -494,7 +529,7 @@ export function OrdersPage({
       tradeCheck.completed()
       setTrade(null)
       notificationOpen({message:'成交已记录',description:`编号 ${receipt.id} · 本次 ${receipt.qty} 股，已按来源分配；可在管理 → 成交流水核对，或明细查看`,type:'success'})
-    }catch(e){notificationOpen({message:'记录失败',description:e instanceof Error?e.message:String(e),type:'error'})}
+    }catch(e){notificationOpen({message:'记录失败',description:saveFailDesc(e),type:'error'})}
     finally{setSavingTrade(false)}
   }
   function editBuyPlan(r: BuySuggestion) {
@@ -1041,7 +1076,7 @@ export function OrdersPage({
         type: 'success',
       })
     } catch (e) {
-      notificationOpen({ message: '记录失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
+      notificationOpen({ message: '记录失败', description: saveFailDesc(e), type: 'error' })
     } finally {
       setSavingExec(false)
     }
@@ -1613,7 +1648,7 @@ export function OrdersPage({
             <div className="data-block">{sbMustIn.map(sbBuyLine)}</div>
           )
         ) : mustRender.length === 0 ? (
-          <div className="empty-box">{range ? '没有符合当前买入范围的欠股档位' : '先确认昨收与涨跌幅，再筛选推荐买入'}</div>
+          <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
           /* V9.80：未回补待买行（右橙框）与回本链已完成买入（右浅灰框）按价格并列 */
           <div className="data-block">
@@ -1668,7 +1703,7 @@ export function OrdersPage({
             </>
           )
         ) : bonusToday.length === 0 ? (
-          <div className="empty-box">{range ? '没有符合当前买入范围的再买档位' : '先确认昨收与涨跌幅，再筛选锦上添花'}</div>
+          <div className="empty-box">{buyEmptyText('bonus')}</div>
         ) : (
           <div className="data-block">{bonusToday.map(buySuggestionLine)}</div>
         )}
