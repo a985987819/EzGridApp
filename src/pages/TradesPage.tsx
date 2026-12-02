@@ -40,6 +40,7 @@ import { BaseTChildModal, type BaseTChildEditing, type BaseTChildSeed } from '..
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
+import { resolveTradeKind, sellCountsByLot, sellOrdinalsByRow } from '../domain/tradeKind'
 
 /** 状态筛选可多选（V9 可叠加）：命中的行要满足每一个勾选的状态 */
 const STATUS_KEYS = ['holding', 'soldout', 'sellFirst', 'pending', 'exposure', 'buyDateMissing', 'sellDateMissing', 'needsPrice'] as const
@@ -625,6 +626,18 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     }
     return s
   }, [ledger.repairChains])
+  /** V9.85：每个批次真实卖出过几次（排除挂钩合成卖出），用于「第 N 次卖出」 */
+  const sellCounts = useMemo(() => sellCountsByLot(ledger.sells), [ledger.sells])
+  /** V9.85：每条真实卖出在同批次内是第几次卖出 */
+  const sellOrdinals = useMemo(() => sellOrdinalsByRow(ledger.sells), [ledger.sells])
+  /** V9.85：回本链价位槽行 → 该槽卖过几次（cycles），给「已卖 N 次」用 */
+  const branchCycles = useMemo(() => {
+    const m = new Map<number, number>()
+    for (const c of ledger.repairChains) {
+      for (const b of c.branches) if (b.kind === 'sell') for (const r of b.memberRows) m.set(r, b.cycles)
+    }
+    return m
+  }, [ledger.repairChains])
   /** 回本链的另一个入口：这笔裸卖（先卖后买）自己身上也能看到它牵连的那条链 */
   const repairBySell = useMemo(() => {
     const m = new Map<number, RepairChain[]>()
@@ -975,6 +988,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         </Button>
       </Card>
 
+      <details className="kind-legend" data-testid="kind-legend">
+        <summary>颜色图例 · 一行怎么看</summary>
+        <div className="kind-legend-row">
+          <span className="kind-chip" data-kind="normal">常规</span>
+          <span className="kind-chip" data-kind="sellFirst">先卖后买</span>
+          <span className="kind-chip" data-kind="chain">回本链</span>
+          <span className="kind-chip" data-kind="baseT">底仓做T</span>
+          <span className="kind-chip" data-kind="simpleT">单纯做T</span>
+        </div>
+        <p className="tiny muted">
+          左侧色条=类型；「第 N 次卖出」=该批到当前价位将第 N 次卖出；整行变淡=已完成。
+        </p>
+      </details>
+
       {visible.length === 0 ? (
         <Card>
           <div className="empty-box">
@@ -1037,6 +1064,41 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           const anchorChain = repairByAnchor.get(r.rec.sourceRow)
           const memberChain = repairByMember.get(r.rec.sourceRow)
           const isBranch = branchRows.has(r.rec.sourceRow)
+          // V9.85：分支类型 / 完成状态 / 第几次卖出（互斥，配色与徽标交给 TradeItem 渲染）
+          const holdingRow = (r.lot?.remainingQty ?? 0) > 0
+          const chainObj = anchorChain ?? (memberChain && memberChain[0]) ?? null
+          const sellFirstFlag = r.sell?.sellBeforeBuy === true || (r.sell?.ownLotCoverQty ?? 0) > 0
+          const kind = resolveTradeKind({ isBaseT, isSimpleT: pureT, isChain: !!chainObj, sellFirst: sellFirstFlag, holding: holdingRow })
+          const done = isBaseT
+            ? baseTDoneOf(r)
+            : pureT
+              ? true
+              : chainObj
+                ? chainObj.done
+                : sellFirstFlag
+                  ? r.sell?.rebuyStatus !== 'pending'
+                  : !holdingRow
+          let statusText = ''
+          if (isBaseT) statusText = done ? '已完成·全部回补' : '进行中'
+          else if (pureT) statusText = '已完成'
+          else if (anchorChain) statusText = anchorChain.unlinkedQty ? '待关联高位' : anchorChain.done ? '已不亏钱' : `还差 ${money(anchorChain.gapCents)}`
+          else if (memberChain) statusText = isBranch ? '同价回补' : '归入本链'
+          else if (sellFirstFlag) statusText = done ? '已回补' : '待回补'
+          else statusText = holdingRow ? '' : '已卖完'
+          let ordinalText: string | undefined
+          if (isBranch && branchCycles.has(r.rec.sourceRow)) {
+            ordinalText = `下次第 ${(branchCycles.get(r.rec.sourceRow) ?? 0) + 1} 次卖出`
+          } else if (r.lot) {
+            const c = sellCounts.get(r.lot.id) ?? 0
+            if (holdingRow) ordinalText = `第 ${c + 1} 次卖出`
+            else {
+              const o = sellOrdinals.get(r.rec.sourceRow)
+              if (o && o.total > 1) ordinalText = `第 ${o.n} 次卖出`
+            }
+          } else {
+            const o = sellOrdinals.get(r.rec.sourceRow)
+            if (o && o.total > 1) ordinalText = `第 ${o.n} 次卖出`
+          }
           const chainTag: ReactNode = pureT
             ? (
               <Tag size="small" variant="soft" color="app-teal">
@@ -1088,6 +1150,10 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               profitCents={isBaseT ? baseTSummary?.profitCents ?? null : undefined}
               edited={editedRows.has(r.rec.sourceRow)}
               baseTDone={baseTDoneOf(r)}
+              kind={kind}
+              done={done}
+              statusText={statusText || undefined}
+              ordinalText={ordinalText}
               levelProfit={levelProfitOf(r)}
               // m00139：全部回补的底仓做T不提供左滑删除；V9.79 改成露出「编辑」——
               // 子单填错（价/量/日期）时不必先点开详情再找按钮。

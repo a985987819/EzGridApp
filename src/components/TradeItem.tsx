@@ -10,6 +10,7 @@ import type { GroupPool } from '../domain/types'
 import { LevelProfit } from './LevelProfit'
 import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
+import { TRADE_KIND_LABEL, type TradeKind } from '../domain/tradeKind'
 import type { TradeRow } from '../domain/tradeState'
 export { isDone } from '../domain/tradeState'
 export type { TradeRow } from '../domain/tradeState'
@@ -36,6 +37,10 @@ export function TradeItem({
   profitCents,
   edited,
   baseTDone,
+  kind,
+  done,
+  statusText,
+  ordinalText,
   onSwipeDelete,
   onSwipeEdit,
 }: {
@@ -62,6 +67,17 @@ export function TradeItem({
   edited?: boolean
   /** 底仓做T全部回补完成：右上角显示 ✅ 区分 */
   baseTDone?: boolean
+  /**
+   * V9.85：分支类型（常规 / 先卖后买 / 回本链 / 底仓做T / 单纯做T）。
+   * 决定左侧色条颜色 + 行首类型徽标；不传则回退旧的待卖红 / 待买蓝。
+   */
+  kind?: TradeKind
+  /** 这一行是否已完成（完成后整行变淡 + 状态徽标） */
+  done?: boolean
+  /** 完成状态文案（不传则按 kind 兜底） */
+  statusText?: string
+  /** 「当前价格将要第 N 次卖出」次数徽标 */
+  ordinalText?: string
   /**
    * 左滑露出的删除动作（明细页传；价格树 hover 浮层不传，保持只读）。
    * 不需要先打开详情抽屉就能删；原生拖拽/触摸都支持，竖向滚动不受影响。
@@ -183,12 +199,15 @@ export function TradeItem({
       onClick={onClick}
       className={`trade-item${stateCls}${deleted ? ' deleted' : ''}${baseTDone ? ' base-t-done-row' : ''}`}
       data-row={rec.sourceRow}
+      data-kind={kind}
+      data-done={done ? '1' : undefined}
       data-anim={anim}
       data-chain={chain}
     >
       <div className="head">
         <Tag size="small" variant="soft">{no == null ? '记录' : `第 ${no} 笔`}</Tag>
         <span className="name">{rec.stockName}</span>
+        {kind && <span className="kind-chip" data-kind={kind}>{TRADE_KIND_LABEL[kind]}</span>}
         <div className="spacer" />
         {baseTDone && <span className="base-t-done" data-testid="base-t-done" title="已全部回补">✅</span>}
         <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
@@ -230,6 +249,10 @@ export function TradeItem({
       </div>
       {levelProfit && !deleted && <LevelProfit {...levelProfit} />}
       <div className="tag-row">
+        {kind && (done || kind === 'chain' || kind === 'sellFirst' || kind === 'baseT' || kind === 'simpleT') && statusText && (
+          <span className="status-chip" data-done={done ? '1' : '0'} data-kind={kind}>{statusText}</span>
+        )}
+        {ordinalText && <span className="ordinal-chip" data-testid="sell-ordinal">{ordinalText}</span>}
         {sell?.rebuyStatus === 'pending' && <Tag size="small" variant="soft" color="app-orange">待回补</Tag>}
         {sell?.sellBeforeBuy && <Tag size="small" variant="soft" color="app-teal">先卖后买</Tag>}
         {extraTag}
