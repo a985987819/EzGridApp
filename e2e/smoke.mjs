@@ -1561,7 +1561,8 @@ try {
   await closeDrawer()
   await nav('orders')
   await sleep(1000)
-  // V9.80：应该卖出不再折叠区间外行，合并行（含逐笔数量）直接在主列表里
+  await evaluate(`document.querySelectorAll('[data-testid="sell-out"]').forEach((d) => { d.open = true })`)
+  // V9.94：应该卖出主列表只列区间内档位；区间外（含这条 10.68 越界合并行）折进「区间外」小节，DOM 仍在
   const mergedRaw = await evaluate(`(() => {
     const blocks = [...document.querySelectorAll('.data-block')]
     const rows = blocks.flatMap((b) => [...b.querySelectorAll('.line[data-merge-group]')])
@@ -1581,14 +1582,14 @@ try {
   check('合并行标「合并 3 笔」', mergedRow.text.includes('合并 3 笔'), mergedRaw)
   check('合并行日期取最早的 2026-03-16', mergedRow.text.includes('2026-03-16'), mergedRaw)
   check('合并行带 data-merge-group', mergedRow.stale.some((key)=>key.includes('sell:柳工:1068')), mergedRaw)
-  // V9.80：合并卖单下方逐条列「第 N 笔 · 买入价 · 数量」；区间外卖档不再折叠
+  // V9.94：合并卖单下方逐条列「第 N 笔 · 买入价 · 数量」；区间外卖档折进「区间外」小节
   const mergeMembers = await evaluate(`(() => {
     const el = document.querySelector('.line[data-merge-group] [data-testid="sell-merge-members"]')
     if (el && el.tagName === 'DETAILS') el.open = true
     return el ? el.innerText.replace(/\\s+/g, ' ').trim() : ''
   })()`)
   check('合并卖单下方逐条列每笔买入价与数量', mergeMembers.includes('第 10 笔') && mergeMembers.includes('买入 10.09') && mergeMembers.includes('800 股'), mergeMembers)
-  check('应该卖出不再折叠区间外卖档', await evaluate(`!document.querySelector('[data-testid="sell-out"]')`))
+  check('应该卖出把区间外卖档折进「区间外」小节', await evaluate(`Boolean(document.querySelector('[data-testid="sell-out"]'))`))
   check('越界卖档直接标「越界」', await evaluate(`[...document.querySelectorAll('[data-testid="should-sell-card"] .line')].some((el) => el.textContent.includes('越界'))`))
   const mergedShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-orders-merged.png'), Buffer.from(mergedShot.data, 'base64'))
@@ -1610,6 +1611,7 @@ try {
   await closeDrawer()
   await nav('orders')
   await sleep(900)
+  await evaluate(`document.querySelectorAll('[data-testid="sell-out"]').forEach((d) => { d.open = true })`)
   const splitRaw = await evaluate(`(() => {
     const same = [...document.querySelectorAll('.data-block .line')].filter((l) => l.textContent.includes('10.68'))
     return JSON.stringify({

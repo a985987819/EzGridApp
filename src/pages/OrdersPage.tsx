@@ -341,11 +341,15 @@ export function OrdersPage({
   const buySplits = useMemo(() => view.buySplits.filter(b => b.stockName === effectiveStock), [view.buySplits, effectiveStock])
   const orderById = new Map(orders.map((o) => [o.id, o]))
   /**
-   * V9.80 用户口径：**正常已买入批次的卖出推荐要全部列出来**——不再把区间外的卖档
-   * 折进「区间外」小节（行上直接标 区间内/越界），避免只看主列表时以为只剩先卖后买。
-   * 买入侧仍保留区间外折叠（未确认区间时不出推荐）。
+   * V9.94（用户口径，修复卖单范围混乱）：**只列出「今日涨跌停区间内可以实现」的卖单**——
+   * 未完成买单里、卖出价落在今日涨跌停区间内的档位才是今天能挂的卖单推荐；区间外的档位
+   * 折进「区间外」小节（默认收起，行上标「越界」）。未确认区间时不出卖单推荐（提示先确认昨收）。
+   * 沙盒预览仍把全部档位列出来（试算用）。买入侧见 selectBuyWindow（低于最低持仓成本 + 区间内）。
    */
-  const sellShown = targetRows
+  // 未确认区间（或沙盒）时无法判定「今日可实现」，仍按原样列出全部卖档（行上标「无区间」）；
+  // 确认区间后只列区间内档位，区间外折进「区间外」小节。
+  const sellShown = sandbox.active || !range ? targetRows : targetRows.filter((r) => within(r.priceCents))
+  const sellOut = !sandbox.active && range ? targetRows.filter((r) => !within(r.priceCents)) : []
   const sellAmount = sellShown.reduce((a, r) => a + r.amountCents, 0)
 
   /**
@@ -932,12 +936,8 @@ export function OrdersPage({
 
   const rebuyTotal = buySplits.reduce((a, b) => a + b.priceCents * b.qty, 0)
   const rewardTotal = orders.reduce((a, o) => a + o.rebuyPriceCents * Math.max(0, o.rewardQty - o.doneRewardQty), 0)
-  /**
-   * V9.55 修：待卖「合计」原来直接累加 `view.targets`（真实目标价 × 目标量），而上面每一行显示的
-   * 是**计划后**的价量，右边的预期收益也已经按计划口径累加——改单之后同一张卡片里「行加起来 ≠ 合计」。
-   * V9.53 的口径本来就是「金额合计也走改后的价量」，这里改成按行金额相加。
-   */
-  const targetTotal = targetRows.reduce((a, r) => a + r.amountCents, 0)
+  // V9.94：卖单「合计」改用 sellShown（仅区间内档位），见卡片内 sellAmount；
+  // 原 targetTotal（含区间外）不再用于合计，避免把今日无法成交的档位算进去。
   const availableProfit = view.groups
     .filter((g) => g.stockId === (summary?.stockId ?? ''))
     .reduce((a, g) => a + g.availableCents, 0)
@@ -1199,7 +1199,7 @@ export function OrdersPage({
     if (buyWindow.referenceCents !== null) lines.push(`上次最低未完成买单 ${price(buyWindow.referenceCents)} · 买入仅推荐低于此价的档位`)
     const musts = mustToday
     const bonuses = bonusToday
-    const sells = targetRows
+    const sells = sellShown
     if (sells.length) {
       lines.push('【应该卖出】')
       for (const r of sells) {
@@ -1216,11 +1216,12 @@ export function OrdersPage({
     }
     if (range) {
       const outBuys = [...mustOut, ...bonusOut]
-      if (outBuys.length) {
-        lines.push(`【区间外 · 今日无法成交】买 ${outBuys.length} 档`)
-      }
+      const parts: string[] = []
+      if (sellOut.length) parts.push(`卖 ${sellOut.length} 档`)
+      if (outBuys.length) parts.push(`买 ${outBuys.length} 档`)
+      if (parts.length) lines.push(`【区间外 · 今日无法成交】${parts.join(' / ')}`)
     } else {
-      lines.push('（未确认涨跌停区间，暂不推荐买入；以上仅展示待卖）')
+      lines.push('（未确认涨跌停区间，暂不推荐卖单与买单）')
     }
     void navigator.clipboard?.writeText(lines.filter(Boolean).join('\n'))
     notificationOpen({ message: '清单已复制', type: 'success' })
@@ -1228,8 +1229,8 @@ export function OrdersPage({
 
   function exportCsv() {
     const rows: (string | number)[][] = [['类型', '序号', '价格', '股数', '金额', '区间']]
-    // 导出顺序跟随页面（应该卖出 → 应该买入 → 锦上添花）
-    for (const r of targetRows) {
+    // 导出顺序跟随页面（应该卖出 → 应该买入 → 锦上添花；区间外卖档单列）
+    for (const r of sellShown) {
       const p = r.planPriceCents ?? r.priceCents
       const q = r.planQty ?? r.qty
       rows.push([
@@ -1240,6 +1241,11 @@ export function OrdersPage({
         ((p * q) / 100).toFixed(2),
         zone(p),
       ])
+    }
+    for (const r of sellOut) {
+      const p = r.planPriceCents ?? r.priceCents
+      const q = r.planQty ?? r.qty
+      rows.push(['应该卖出（区间外）', sellRowShort(r), price(p), q, ((p * q) / 100).toFixed(2), zone(p)])
     }
     for (const r of mustToday) rows.push(['应该买入', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
     for (const r of bonusToday) rows.push(['锦上添花', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
@@ -1608,21 +1614,31 @@ export function OrdersPage({
         </div>
         {sellShown.length === 0 ? (
           <div className="empty-box">
-            {sandbox.active ? '该股批次已全部卖完，沙盒面板可加模拟待卖' : '该股批次已全部卖完'}
+            {sandbox.active
+              ? '该股批次已全部卖完，沙盒面板可加模拟待卖'
+              : sellOut.length > 0
+                ? '区间内今天没有可挂的卖单，区间外的档位见下方「区间外」'
+                : '该股批次已全部卖完'}
           </div>
         ) : (
           <div className="data-block">{sellShown.map(sellLine)}</div>
         )}
-        {targetRows.length > 0 && (
+        {sellShown.length > 0 && (
           <div className="data-block">
             <div className="line">
               <div className="left t1">合计</div>
               <div className="right num" style={{ fontWeight: 600 }}>
-                {money(targetTotal)}
-                <div className="tiny up num">{signedMoney(targetRows.reduce((a, r) => a + r.expectProfitCents, 0))}</div>
+                {money(sellAmount)}
+                <div className="tiny up num">{signedMoney(sellShown.reduce((a, r) => a + r.expectProfitCents, 0))}</div>
               </div>
             </div>
           </div>
+        )}
+        {sellOut.length > 0 && (
+          <details className="divider-top" data-testid="sell-out">
+            <summary className="tiny muted">区间外 · {outSummary(sellOut)}</summary>
+            <div className="data-block">{sellOut.map(sellLine)}</div>
+          </details>
         )}
       </Card>
 

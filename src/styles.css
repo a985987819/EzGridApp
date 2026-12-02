@@ -423,7 +423,10 @@ button { font-family: inherit; }
 .trade-item .head { display: flex; align-items: center; gap: 8px; }
 .trade-item .head .name { font-weight: 700; font-size: 15px; }
 .trade-item .mid { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.trade-item .path { font-size: 12.5px; font-weight: 600; color: #1a1a1a; }
+.trade-item .path { font-size: 12.5px; font-weight: 400; color: var(--animal-text-color-secondary, #9f927d); }
+/* V9.94：只把「这一笔原本干了什么」加粗正黑；目标用浅色细体，状态交给颜色 chip */
+.trade-item .path .path-fact { font-weight: 600; color: #1a1a1a; }
+.trade-item .path .path-target { font-weight: 400; color: var(--animal-text-color-secondary, #9f927d); }
 .trade-item .profit { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 底仓做T全部回补：右上角 ✅ 标识（区分已完成、不可再编辑） */
 .trade-item .base-t-done { font-size: 15px; line-height: 1; flex: none; }
