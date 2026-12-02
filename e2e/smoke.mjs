@@ -1584,6 +1584,7 @@ try {
   // V9.80：合并卖单下方逐条列「第 N 笔 · 买入价 · 数量」；区间外卖档不再折叠
   const mergeMembers = await evaluate(`(() => {
     const el = document.querySelector('.line[data-merge-group] [data-testid="sell-merge-members"]')
+    if (el && el.tagName === 'DETAILS') el.open = true
     return el ? el.innerText.replace(/\\s+/g, ' ').trim() : ''
   })()`)
   check('合并卖单下方逐条列每笔买入价与数量', mergeMembers.includes('第 10 笔') && mergeMembers.includes('买入 10.09') && mergeMembers.includes('800 股'), mergeMembers)

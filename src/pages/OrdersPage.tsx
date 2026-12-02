@@ -379,6 +379,10 @@ export function OrdersPage({
   const excludedBuyPlans = [...mustExcluded, ...bonusExcluded].filter(r => r.edited)
   const mustAmount = mustToday.reduce((a, r) => a + r.amountCents, 0)
   const bonusAmount = bonusToday.reduce((a, r) => a + r.amountCents, 0)
+  // V9.90（§4.1.2）三组卡头自检「合计股数」用（纯展示，不参与账务）
+  const sellQty = sellShown.reduce((a, r) => a + r.qty, 0)
+  const mustQty = mustToday.reduce((a, r) => a + r.qty, 0)
+  const bonusQty = bonusToday.reduce((a, r) => a + r.qty, 0)
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -818,9 +822,10 @@ export function OrdersPage({
               ? `${sellRowLabel(r)} · 预期 ${signedMoney(r.expectProfitCents)}`
               : `${sim ? '沙盒模拟批次' : lotLabel(r.targets[0].lotId, recordNo)} · 预期 ${signedMoney(r.expectProfitCents)}`}
           </div>
-          {/* V9.80：同价合并的卖出挂单在下方逐条列数量（用户口径：合计看总数，明细看每一条） */}
+          {/* V9.80 同价合并的卖出挂单逐条列数量；V9.90（§4.1.3）成员明细收进 <details> 默认收起，减少首屏行数 */}
           {r.merged && (
-            <div className="tiny muted" data-testid="sell-merge-members" style={{ marginTop: 2 }}>
+            <details className="tiny muted merge-members" data-testid="sell-merge-members" style={{ marginTop: 2 }}>
+              <summary>{r.targets.length} 笔明细</summary>
               {r.targets.map((t) => {
                 const lot = view.lots.find((l) => l.id === t.lotId)
                 return (
@@ -830,7 +835,7 @@ export function OrdersPage({
                   </div>
                 )
               })}
-            </div>
+            </details>
           )}
           {r.targets[0]?.strategyMode && <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>}
           {range && (
@@ -1500,6 +1505,33 @@ export function OrdersPage({
       </div>
       </div>
 
+      {/* V9.90（§4.1.1）：今日流程条——纯展示，不改状态机；完成与否由现有 confirmedCents / 今日建议 / 台账派生 */}
+      <Card className="orders-flowbar" data-testid="orders-flowbar">
+        <ol className="flow-steps">
+          <li className={`flow-step${range ? ' done' : ' active'}`} data-step="1" data-done={range ? '1' : undefined}>
+            <span className="flow-no">①</span> 确认昨收价
+          </li>
+          <li
+            className={`flow-step${!range ? '' : (sellShown.length + mustToday.length + bonusToday.length) > 0 ? ' done' : ' active'}`}
+            data-step="2"
+            data-done={range && (sellShown.length + mustToday.length + bonusToday.length) > 0 ? '1' : undefined}
+          >
+            <span className="flow-no">②</span> 看三组（卖出 / 买入 / 锦上添花）
+          </li>
+          <li className={`flow-step${orders.length > 0 ? ' done' : ''}`} data-step="3" data-done={orders.length > 0 ? '1' : undefined}>
+            <span className="flow-no">③</span> 记成交
+          </li>
+          <li className="flow-step" data-step="4">
+            <span className="flow-no">④</span> 收进台账
+          </li>
+        </ol>
+        {!range && (
+          <p className="tiny muted" style={{ margin: '4px 0 0' }}>
+            先确认当前股票的昨收价（或点上方「自动获取昨收」），下面的买卖推荐才会按今日涨跌停区间分拣。
+          </p>
+        )}
+      </Card>
+
       <Card className="buy-reference" data-testid="buy-reference">
         <div className="buy-reference-heading">
           <span>上次最低未完成买单</span>
@@ -1535,6 +1567,7 @@ export function OrdersPage({
           <div className="spacer" />
           <span className="sec-sub">
             {effectiveStock}
+            {sellQty > 0 && ` · ${qty(sellQty)} 股`}
             {sellAmount > 0 && ` · ${money(sellAmount)}`}
           </span>
         </div>
@@ -1568,6 +1601,7 @@ export function OrdersPage({
           <div className="spacer" />
           <span className="sec-sub">
             {effectiveStock}
+            {!sandbox.active && mustQty > 0 && ` · ${qty(mustQty)} 股`}
             {(sandbox.active ? sbMustAmount : mustAmount) > 0 && ` · ${money(sandbox.active ? sbMustAmount : mustAmount)}`}
             {!sandbox.active && chainDoneBuys.length > 0 && ` · 回本链已完成 ${chainDoneBuys.length} 笔`}
           </span>
@@ -1621,6 +1655,7 @@ export function OrdersPage({
           <div className="spacer" />
           <span className="sec-sub">
             {effectiveStock}
+            {!sandbox.active && bonusQty > 0 && ` · ${qty(bonusQty)} 股`}
             {(sandbox.active ? sbBonusAmount : bonusAmount) > 0 && ` · ${money(sandbox.active ? sbBonusAmount : bonusAmount)}`}
           </span>
         </div>

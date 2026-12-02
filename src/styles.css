@@ -464,6 +464,16 @@ button { font-family: inherit; }
 .filter-chip[data-kind='chain'] { border-left: 3px solid #7c4dff; }
 .filter-chip[data-kind='baseT'] { border-left: 3px solid #0f9aa6; }
 .filter-chip[data-kind='simpleT'] { border-left: 3px solid #5b7a99; }
+/* V9.90（§4.1.1）挂单页今日流程条：纯展示的四步提示，不改任何状态机 */
+.orders-flowbar { padding: 8px 12px; }
+.flow-steps { display: flex; flex-wrap: wrap; gap: 6px 10px; list-style: none; margin: 0; padding: 0; }
+.flow-step { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--animal-text-color-secondary,#9f927d); }
+.flow-step .flow-no { font-weight: 700; }
+.flow-step.done { color: var(--animal-text-color,#794f27); }
+.flow-step.done .flow-no { color: var(--down,#2f8f5b); }
+.flow-step.active { color: var(--buy,#2f6fd6); font-weight: 600; }
+.flow-step.active .flow-no { color: var(--buy,#2f6fd6); }
+.merge-members > summary { cursor: pointer; color: var(--animal-text-color-secondary,#9f927d); }
 
 /* 台账里逐笔回补成交的小列表（可逐笔编辑/删除） */
 .rebuy-exec-list { display: flex; flex-direction: column; gap: 2px; }
