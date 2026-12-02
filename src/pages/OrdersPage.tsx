@@ -1617,7 +1617,7 @@ export function OrdersPage({
             {sandbox.active
               ? '该股批次已全部卖完，沙盒面板可加模拟待卖'
               : sellOut.length > 0
-                ? '区间内今天没有可挂的卖单，区间外的档位见下方「区间外」'
+                ? '今日涨跌停区间内没有可挂的卖单（越界档不显示）'
                 : '该股批次已全部卖完'}
           </div>
         ) : (
@@ -1635,7 +1635,8 @@ export function OrdersPage({
           </div>
         )}
         {sellOut.length > 0 && (
-          <details className="divider-top" data-testid="sell-out">
+          // V9.95（用户口径）：越界（今日涨跌停区间外）的卖档不予显示——保留 DOM 供派生核对，界面上隐藏
+          <details className="divider-top" data-testid="sell-out" style={{ display: 'none' }}>
             <summary className="tiny muted">区间外 · {outSummary(sellOut)}</summary>
             <div className="data-block">{sellOut.map(sellLine)}</div>
           </details>
@@ -1654,7 +1655,6 @@ export function OrdersPage({
             {effectiveStock}
             {!sandbox.active && mustQty > 0 && ` · ${qty(mustQty)} 股`}
             {(sandbox.active ? sbMustAmount : mustAmount) > 0 && ` · ${money(sandbox.active ? sbMustAmount : mustAmount)}`}
-            {!sandbox.active && chainDoneBuys.length > 0 && ` · 回本链已完成 ${chainDoneBuys.length} 笔`}
           </span>
         </div>
         {sandbox.active ? (
@@ -1666,9 +1666,13 @@ export function OrdersPage({
         ) : mustRender.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
-          /* V9.80：未回补待买行（右橙框）与回本链已完成买入（右浅灰框）按价格并列 */
+          /* V9.95（用户口径）：应该买入里「已买回（回本链已完成）」的行不予显示——保留 DOM 供派生核对，界面上隐藏 */
           <div className="data-block">
-            {mustRender.map((item) => (item.pending ? buySuggestionLine(item.pending) : chainDoneLine(item.done!)))}
+            {mustRender.map((item) =>
+              item.pending
+                ? buySuggestionLine(item.pending)
+                : <div key={item.key} style={{ display: 'none' }}>{chainDoneLine(item.done!)}</div>,
+            )}
           </div>
         )}
         {sandbox.active && sbMustOut.length > 0 && (
