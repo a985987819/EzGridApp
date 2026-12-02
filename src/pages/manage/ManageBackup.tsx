@@ -3,6 +3,7 @@ import { Button, Card, Collapse, Switch, Tag, notificationOpen } from 'animal-is
 import { useApp } from '../../store/useApp'
 import { downloadText, downloadBytes } from '../../ui/csv'
 import { openFilePicker } from '../../ui/pickFile'
+import { readFileAsArrayBuffer, readFileAsText } from '../../ui/readFile'
 import { IconDownload, IconUpload } from '../../ui/icons'
 
 import { exportLedgerWorkbook, parseLedgerWorkbook, type LedgerWorkbookPreview } from '../../io/ledgerWorkbook'
@@ -59,7 +60,7 @@ export function ManageBackup() {
               setExcelBusy(true)
               void (async () => {
                 try {
-                  const result = await parseLedgerWorkbook(await file.arrayBuffer())
+                  const result = await parseLedgerWorkbook(await readFileAsArrayBuffer(file))
                   if (!result) throw new Error('这不是完整台账，请到导入页使用普通 Excel/CSV 导入')
                   setExcelPreview(result)
                 } catch (err) { notificationOpen({ message: '完整台账校验失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' }) }
@@ -125,27 +126,48 @@ export function ManageBackup() {
                 const f = e.target.files?.[0]
                 e.currentTarget.value = ''
                 if (!f) return
-                void f.text().then(async (text) => {
+                void (async () => {
+                  // V9.87：读取单独 try/catch——旧 WebView 缺 File.text() 时原来会在
+                  // onChange 里同步抛错被吞掉，界面「点了选文件却毫无反应」。
+                  let text: string
                   try {
-                    // S4：恢复是整库覆盖，先把当前库强制导出一份快照，手滑了还有后悔药
+                    text = await readFileAsText(f)
+                  } catch (err) {
+                    notificationOpen({
+                      message: '读取备份文件失败',
+                      description: err instanceof Error ? err.message : String(err),
+                      type: 'error',
+                    })
+                    return
+                  }
+                  // S4：恢复是整库覆盖，先把当前库强制导出一份快照，手滑了还有后悔药。
+                  // V9.87：快照导出失败不阻断恢复（否则用户永远恢复不了），仅提示已覆盖。
+                  let snapName = ''
+                  try {
                     const snapshot = await exportBackup()
                     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
-                    const snapName = `grid-backup-before-restore-${stamp}.json`
+                    snapName = `grid-backup-before-restore-${stamp}.json`
                     downloadText(snapName, snapshot, 'application/json;charset=utf-8')
+                  } catch (err) {
+                    console.warn('恢复前快照导出失败', err)
+                  }
+                  try {
                     await restoreBackup(text)
                     notificationOpen({
                       message: '备份已恢复',
-                      description: `恢复前已自动导出当前数据：${snapName}`,
+                      description: snapName
+                        ? `恢复前已自动导出当前数据：${snapName}`
+                        : '已恢复（恢复前快照未能导出，当前数据已被备份覆盖）',
                       type: 'success',
                     })
                   } catch (err) {
                     notificationOpen({
-                      message: '恢复失败（当前数据未动，快照已导出到下载目录）',
+                      message: '恢复失败（当前数据未动）',
                       description: err instanceof Error ? err.message : String(err),
                       type: 'error',
                     })
                   }
-                })
+                })()
               }}
             />
             {/* 按钮纯视觉，事件全交给铺满的 input；button 是 labelable 元素，
