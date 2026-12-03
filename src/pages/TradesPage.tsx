@@ -1160,7 +1160,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         visible.map((r) => {
           // V9.68：先卖后买已按真实成交买回全部份额 → 单纯做T，不再挂回本链/挂钩标签
           const pureT = r.sell !== null && isSimpleT(r.rec.sourceRow, ledger)
-          const pureTProfit = pureT && r.sell ? simpleTProfitCents(r.sell) : null
           // V9.69：显式底仓做T——不挂回本链/高位关联，只显示做T价差或剩余待买
           const isBaseT = r.sell?.strategyMode === 'baseT'
           const baseTSummary = isBaseT && r.sell ? baseTRowSummary(r.sell) : null
@@ -1220,13 +1219,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 : sellFirstFlag
                   ? r.sell?.rebuyStatus !== 'pending'
                   : !holdingRow
-          let statusText = ''
-          if (isBaseT) statusText = done ? '已完成·全部回补' : '进行中'
-          else if (pureT) statusText = '已完成'
-          else if (anchorChain) statusText = anchorChain.unlinkedQty ? '待关联高位' : anchorChain.done ? '已不亏钱' : `还差 ${money(anchorChain.gapCents)}`
-          else if (memberChain) statusText = isBranch ? '同价回补' : '归入本链'
-          else if (sellFirstFlag) statusText = done ? '已回补' : '待回补'
-          else statusText = holdingRow ? '' : '已卖完'
           let ordinalText: string | undefined
           if (isBranch && branchCycles.has(r.rec.sourceRow)) {
             ordinalText = `下次第 ${(branchCycles.get(r.rec.sourceRow) ?? 0) + 1} 次卖出`
@@ -1241,25 +1233,10 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
             const o = sellOrdinals.get(r.rec.sourceRow)
             if (o && o.total > 1) ordinalText = `第 ${o.n} 次卖出`
           }
-          const chainTag: ReactNode = pureT
-            ? (
-              <Tag size="small" variant="soft" color="app-teal">
-                单纯做T{pureTProfit !== null ? ` · ${signedMoney(pureTProfit)}` : ''}
-              </Tag>
-            )
-            : isBaseT
-              ? (
-                <Tag size="small" variant="soft" color="app-red">
-                  {[
-                    '底仓做T',
-                    baseTSummary?.profitCents != null ? `做T盈利 ${signedMoney(baseTSummary.profitCents)}` : '',
-                    baseTSummary && baseTSummary.remainingQty > 0 ? `剩 ${qty(baseTSummary.remainingQty)} 待买` : '',
-                  ].filter(Boolean).join(' · ')}
-                </Tag>
-              )
-              : hedgeTag
-              ? null
-              : anchorChain
+          // V9.97：类型文字徽标已移出（改由左侧纯色条 + 图例表达）；仅保留回本链的「还差/已不亏钱」这类决策信息标签
+          const chainTag: ReactNode = hedgeTag
+            ? null
+            : anchorChain
               ? (
                 <Tag size="small" variant="soft" color={anchorChain.done ? 'app-green' : 'app-red'}>
                   {anchorChain.unlinkedQty ? '回本链 · 待关联高位买单' : anchorChain.done ? '回本链 · 已不亏钱' : `回本链 · 还差 ${money(anchorChain.gapCents)}`}
@@ -1294,9 +1271,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               baseTDone={baseTDoneOf(r)}
               kind={kind}
               done={done}
-              statusText={statusText || undefined}
               ordinalText={ordinalText}
-              levelProfit={levelProfitOf(r)}
               // m00139：全部回补的底仓做T不提供左滑删除；V9.79 改成露出「编辑」——
               // 子单填错（价/量/日期）时不必先点开详情再找按钮。
               onSwipeEdit={baseTDoneOf(r) ? () => open(r) : undefined}

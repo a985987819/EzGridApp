@@ -6,12 +6,9 @@
  */
 import { Card, Tag } from 'animal-island-ui'
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import type { GroupPool } from '../domain/types'
-import { LevelProfit } from './LevelProfit'
 import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
 import type { TradeKind } from '../domain/tradeKind'
-import { KindChip, OrdinalChip, StatusChip } from '../ui/StatusChip'
 import type { TradeRow } from '../domain/tradeState'
 export { isDone } from '../domain/tradeState'
 export type { TradeRow } from '../domain/tradeState'
@@ -34,13 +31,11 @@ export function TradeItem({
   extraTag,
   anim,
   chain,
-  levelProfit,
   profitCents,
   edited,
   baseTDone,
   kind,
   done,
-  statusText,
   ordinalText,
   onSwipeDelete,
   onSwipeEdit,
@@ -61,7 +56,6 @@ export function TradeItem({
    * V9.49：branch = 价位槽里那笔「同价再卖 / 同价买回」，点开能看到整条链的账。
    */
   chain?: 'anchor' | 'member' | 'branch'
-  levelProfit?: { priceCents: number; group?: GroupPool }
   /** V9.70：底仓做T 的已实现价差；传 null/数字时覆盖右上角盈利显示（undefined = 用原 sell 盈利） */
   profitCents?: number | null
   /** V9.71：是否真的和新建时不同（由 domain/edit 的 editedFromCreation 派生，不再只看 editedAt） */
@@ -75,9 +69,7 @@ export function TradeItem({
   kind?: TradeKind
   /** 这一行是否已完成（完成后整行变淡 + 状态徽标） */
   done?: boolean
-  /** 完成状态文案（不传则按 kind 兜底） */
-  statusText?: string
-  /** 「当前价格将要第 N 次卖出」次数徽标 */
+  /** 「当前价格将要第 N 次卖出」次数徽标（V9.97 并入目标行，不再单独成徽标） */
   ordinalText?: string
   /**
    * 左滑露出的删除动作（明细页传；价格树 hover 浮层不传，保持只读）。
@@ -208,7 +200,6 @@ export function TradeItem({
       <div className="head">
         <Tag size="small" variant="soft">{no == null ? '记录' : `第 ${no} 笔`}</Tag>
         <span className="name">{rec.stockName}</span>
-        {kind && <KindChip kind={kind} />}
         <div className="spacer" />
         {baseTDone && <span className="base-t-done" data-testid="base-t-done" title="已全部回补">✅</span>}
         <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
@@ -222,59 +213,55 @@ export function TradeItem({
       {/* 中部信息一律默认色（V9.26.1）：方向语义交给左边框与右下角挂单角标 */}
       <div className="mid">
         <span className="path num">
-          {/* V9.94：只对「这一笔原本干了什么」（实际买入/卖出）加粗正黑；
-              目标（计划卖价/计划回补）用浅色细体，状态用颜色区分，均不加粗。
-              V9.96：不同意义各自强制换行（买入事实 / 卖出事实 / 目标），不再「排满才换行」 */}
-          <span className="path-fact">
-            <span className="path-line">
-              {buyP !== null ? (
-                <>
-                  实际买入 {price(buyP)}
-                  {buyQ > 0 && <b> × {qty(buyQ)}</b>}
-                </>
-              ) : (
-                rec.soldLotId ? `来源成本 ${price(rec.buyPriceCents)}` : (sell?.actualRebuyQty ?? 0) > 0 ? `已买回 ${qty(sell!.actualRebuyQty!)} 股，见流水` : '尚未买回'
-              )}
-            </span>
+          {/* V9.97：只保留「这一笔本来做了什么」+「目标要做什么」；删去「实际」二字；
+              数字用黑体、目标用浅色；「第几次卖出」并入目标行，不再单列徽标 */}
+          <span className="path-fact path-line">
+            {buyP !== null ? (
+              <>
+                买入 {price(buyP)}
+                {buyQ > 0 && <b> × {qty(buyQ)}</b>}
+              </>
+            ) : rec.soldLotId ? (
+              <>成本 {price(rec.buyPriceCents)}</>
+            ) : (sell?.actualRebuyQty ?? 0) > 0 ? (
+              <>已买回 {qty(sell!.actualRebuyQty!)} 股</>
+            ) : null}
             {rec.soldQty ? (
-              <span className="path-line">实际卖出 {price(sell?.priceCents ?? rec.targetPriceCents)} × {qty(rec.soldQty)}</span>
+              <>
+                {buyP !== null || rec.soldLotId || (sell?.actualRebuyQty ?? 0) > 0 ? ' · ' : ''}
+                卖出 {price(sell?.priceCents ?? rec.targetPriceCents)} × {qty(rec.soldQty)}
+              </>
             ) : null}
           </span>
           <span className="path-target path-line">
-            {holding ? <>计划卖价 {price(targetP)}</> : awaitingBuy ? <>计划回补 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)}</> : <>本笔卖出已完成</>}
+            {holding ? (
+              <>→ 计划卖 {price(targetP)}{ordinalText ? `（${ordinalText}）` : ''}</>
+            ) : awaitingBuy ? (
+              <>→ 计划回补 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)}</>
+            ) : (
+              <>已卖出</>
+            )}
           </span>
         </span>
-        <span className="right-qty num">
-          {lot ? `剩余 ${qty(lot.remainingQty)}` : rec.soldQty ? `已卖 ${qty(rec.soldQty)}` : ''}
-        </span>
       </div>
-      {/* 买入 / 卖出日期都显示；没有就显示 —（先卖后买的行买入日期本来就空） */}
-      <div className="dates num">
-        <span className={buyDateOf(row) === null ? 'missing' : undefined}>
-          {rec.soldLotId ? '来源买入' : '买入'} <b>{buyDateOf(row) ?? '—'}</b>
-        </span>
-        <span className="sep" aria-hidden />
-        <span className={sellDateOf(row) === null ? 'missing' : undefined}>
-          卖出 <b>{sellDateOf(row) ?? '—'}</b>
-        </span>
-      </div>
-      {levelProfit && !deleted && <LevelProfit {...levelProfit} />}
+      {/* V9.97：只显示已经发生的日期，未发生的日期不出现（未完成不会有对应日期） */}
+      {(buyDateOf(row) !== null || sellDateOf(row) !== null) && (
+        <div className="dates num">
+          {buyDateOf(row) !== null && (
+            <span>{rec.soldLotId ? '来源买入' : '买入'} <b>{buyDateOf(row)}</b></span>
+          )}
+          {buyDateOf(row) !== null && sellDateOf(row) !== null && <span className="sep" aria-hidden />}
+          {sellDateOf(row) !== null && (
+            <span>卖出 <b>{sellDateOf(row)}</b></span>
+          )}
+        </div>
+      )}
       <div className="tag-row">
-        {kind && (done || kind === 'chain' || kind === 'sellFirst' || kind === 'baseT' || kind === 'simpleT') && statusText && (
-          <StatusChip text={statusText} done={done} kind={kind} />
-        )}
-        {ordinalText && <OrdinalChip text={ordinalText} />}
-        {sell?.rebuyStatus === 'pending' && <Tag size="small" variant="soft" color="app-orange">待回补</Tag>}
-        {sell?.sellBeforeBuy && <Tag size="small" variant="soft" color="app-teal">先卖后买</Tag>}
+        {/* V9.97：状态交给颜色/透明度；这里只保留必要角标（挂钩入口、缺价格、改过、已删除、挂单量） */}
         {extraTag}
-        {sell?.dateMissing && <Tag size="small" variant="soft" color="app-yellow">缺卖出日期</Tag>}
-        {buyDateOf(row) === null && (lot !== null || rec.buyPriceCents !== null) && (
-          <Tag size="small" variant="soft" color="app-yellow">缺买入日期</Tag>
-        )}
         {sell && sell.priceCents === null && <Tag size="small" variant="soft" color="app-red">缺价格</Tag>}
         {edited && <Tag size="small" variant="soft" color="purple">改过</Tag>}
         {deleted && <Tag size="small" variant="soft" color="app-red">已删除</Tag>}
-        {/* 右下角挂单角标（V9.26.1）：这条该挂的单子数值，与左边框同色系 */}
         {holding && (
           <span className="order-chip sell">
             挂卖 {price(targetP)} × {qty(lot?.remainingQty ?? 0)}

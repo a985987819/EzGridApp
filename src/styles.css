@@ -1986,3 +1986,5 @@ body button:focus-visible { outline: 2px solid #63866c; outline-offset: 3px; }
 /* 挂单页区块标题：副标题（档数/股数/金额）单独一行，不与标题挤在一行 */
 .sec-head { flex-wrap: wrap; }
 .sec-head .sec-sub { flex-basis: 100%; }
+.orders-flowbar > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--animal-text-color,#794f27); }
+.orders-flowbar[open] > summary { margin-bottom: 6px; }

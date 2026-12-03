@@ -637,12 +637,10 @@ try {
   writeFileSync(join(OUT, 'mobile-trades-dates.png'), Buffer.from(datesShot.data, 'base64'))
   check('点录入顺序回默认排序', await sortPick('录入顺序'))
 
-  // 卡片上买入/卖出日期都要显示（空就显示 —）
+  // V9.97：只显示已经发生的日期，未发生的日期不出现。R63 买卖日期都缺 -> 整个日期行不渲染
   const cardText = await evaluate(`document.querySelector('[data-row="63"] .dates')?.textContent.trim() ?? ''`)
-  console.log('  R63 日期行:', cardText)
-  check('卡片显示买入/卖出日期', cardText.includes('买入') && cardText.includes('卖出'))
-  check('R63 买入日期为空显示 —（先卖后买）', /买入\s*—/.test(cardText), cardText)
-  check('R63 卖出日期为空显示 —', /卖出\s*—/.test(cardText), cardText)
+  console.log('  R63 日期行:', cardText || '(无日期行)')
+  check('R63 买卖日期都缺时不渲染日期行', cardText === '', cardText)
   // R2 是已完成行，默认被「隐藏已完成」藏起来：临时放开再验证双日期显示与买卖配色
   const toggleHideDoneHere = async () => {
     const ok = await clickByText('.status-chips .filter-chip', '隐藏已完成')

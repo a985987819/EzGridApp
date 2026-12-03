@@ -578,7 +578,7 @@ export function OrdersPage({
             )}
         </div>
         {/* V9.54：推荐挂单默认展开来源——点开才知道这档是从哪几笔欠出来的 */}
-        <details open><summary className="tiny muted">{link.query ? link.rows.length : r.sources.length} 笔来源{link.query && r.sources.length > link.rows.length ? ` · ${r.sources.length} 个档位` : ''} · 查看明细</summary>
+        <details><summary className="tiny muted">{link.query ? link.rows.length : r.sources.length} 笔来源{link.query && r.sources.length > link.rows.length ? ` · ${r.sources.length} 个档位` : ''} · 查看明细</summary>
           {/* V9.55 修：同一张卖单拆出的两档共用 sourceRow，撞价合并后会并进同一条建议 →
               key 只用「类型+行号」会重复；带上拆分段身份/股数才唯一 */}
           {r.sources.map((v)=>{
@@ -1551,8 +1551,9 @@ export function OrdersPage({
       </div>
       </div>
 
-      {/* V9.90（§4.1.1）：今日流程条——纯展示，不改状态机；完成与否由现有 confirmedCents / 今日建议 / 台账派生 */}
-      <Card className="orders-flowbar" data-testid="orders-flowbar">
+      {/* V9.90（§4.1.1）：今日流程条——纯展示，不改状态机；V9.97 默认收起，减少顶部高度 */}
+      <details className="orders-flowbar" data-testid="orders-flowbar">
+        <summary>今日流程 · 确认昨收 → 看三组 → 记成交 → 收台账</summary>
         <ol className="flow-steps">
           <li className={`flow-step${range ? ' done' : ' active'}`} data-step="1" data-done={range ? '1' : undefined}>
             <span className="flow-no">①</span> 确认昨收价
@@ -1576,7 +1577,7 @@ export function OrdersPage({
             先确认当前股票的昨收价（或点上方「自动获取昨收」），下面的买卖推荐才会按今日涨跌停区间分拣。
           </p>
         )}
-      </Card>
+      </details>
 
       <Card className="buy-reference" data-testid="buy-reference">
         <div className="buy-reference-heading">
