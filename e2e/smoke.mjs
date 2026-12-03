@@ -1588,7 +1588,7 @@ try {
   })()`)
   check('合并卖单下方逐条列每笔买入价与数量', mergeMembers.includes('第 10 笔') && mergeMembers.includes('买入 10.09') && mergeMembers.includes('800 股'), mergeMembers)
   check('应该卖出把区间外卖档折进「区间外」小节', await evaluate(`Boolean(document.querySelector('[data-testid="sell-out"]'))`))
-  check('越界卖档直接标「越界」', await evaluate(`[...document.querySelectorAll('[data-testid="should-sell-card"] .line')].some((el) => el.textContent.includes('越界'))`))
+  check('卖档不再显示区间内/越界文字标签', !(await evaluate(`[...document.querySelectorAll('[data-testid="should-sell-card"] .line')].some((el) => el.textContent.includes('越界') || el.textContent.includes('区间内'))`)))
   const mergedShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-orders-merged.png'), Buffer.from(mergedShot.data, 'base64'))
 

@@ -92,11 +92,15 @@ describe('连续拆档与双模式', () => {
     expect(ledger.totals.profitCents).toBe(200000)
     expect(gridStatuses(targets,records,[exec()],ledger.lots)[0]).toMatchObject({pendingQty:0,spreadCents:100000,holdingQty:0})
   })
-  it('同价两个模式不合并，不套用价格型计划污染其它模式', () => {
+  it('同价两个模式也合并，但不套用价格型计划污染', () => {
     const targets=make('repair');targets[1]={...targets[1],priceCents:700,strategy:{...targets[1].strategy!,mode:'baseT'}}
     const ledger=buildLedger(base,[stock],{extraTargets:targets})
     const rows=mergeTargetRows({...ledger,merges:[],plans:[{id:'p',refId:'sell:T:700',kind:'sell',priceCents:800,qty:500,at:1}]})
-    expect(rows).toHaveLength(2);expect(rows.every(r=>r.priceCents===700&&r.qty===500)).toBe(true)
+    // V9.98（用户口径）：底仓做T/低位回本同价（卖出价相同）也合并成一条，qty 相加；
+    // 但策略档不吃价格型计划，最终价仍是 700，不会被计划价 800 污染。
+    expect(rows).toHaveLength(1)
+    expect(rows[0].priceCents).toBe(700)
+    expect(rows[0].qty).toBe(1000)
   })
   it('重复来源、非正价位与已有占用拒绝继续增加份额', () => {
     const ledger=buildLedger(base,[stock],{extraTargets:make('repair')})

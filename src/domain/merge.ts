@@ -106,7 +106,10 @@ export function mergeTargetRows(opts: {
     let q=Math.min(t.qty,singlePlan?.qty ?? t.planQty ?? t.qty)
     // 先限制来源组，再按有效价格归组；不能让组限量吞掉同价的其它批次。
     for(const plan of groupPlans)q=Math.min(q,groupBudget.get(plan.refId)??plan.qty)
-    const key=sandbox || t.strategyMode ? t.id : `sell:${t.stockName}:${p}`
+    // V9.98（用户口径）：底仓做T/低位回本等显式策略档也参与同股同价合并——
+    // 只要「应该卖出的卖出价」相同（同股同价 p）就并成一条，来源逐条保留；
+    // 沙盒模拟行仍永不参与合并。
+    const key=sandbox ? t.id : `sell:${t.stockName}:${p}`
     // 组限量可能把后续来源压到 0，仍须保留整组改单前的推荐参考。
     const original=originalByBucket.get(key)??{qty:0,amountCents:0}
     original.qty+=t.qty

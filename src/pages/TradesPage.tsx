@@ -43,6 +43,21 @@ import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
 import { resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
 
+/**
+ * V9.98（用户口径）：先卖后买「买入数量 = 卖出数量」即视为已完成——不必等回补状态推到 repaid。
+ * 只认先卖后买（卖出日≤买入日 / 本行已有买入份额 / 空头裸卖回补）的行：
+ * 买回量 = 本行买入批次覆盖(ownLotCoverQty) + 回补成交(actualRebuyQty) + 本行买入量(buyQtyRaw)。
+ */
+function sellFirstFullyBought(r: TradeRow): boolean {
+  const s = r.sell
+  const sold = s?.qty ?? r.rec.soldQty ?? 0
+  if (sold <= 0) return false
+  const sellFirst = Boolean(s?.sellBeforeBuy || (s?.ownLotCoverQty ?? 0) > 0)
+  if (!sellFirst) return false
+  const bought = Math.max(s?.actualRebuyQty ?? 0, (s?.ownLotCoverQty ?? 0) + (r.rec.buyQtyRaw ?? 0))
+  return bought > 0 && bought >= sold
+}
+
 /** 状态筛选可多选（V9 可叠加）：命中的行要满足每一个勾选的状态 */
 const STATUS_KEYS = ['holding', 'soldout', 'sellFirst', 'pending', 'exposure', 'buyDateMissing', 'sellDateMissing', 'needsPrice'] as const
 type StatusKey = (typeof STATUS_KEYS)[number]
@@ -409,7 +424,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       // m00139：底仓做T全部回补的行带 ✅，即使默认隐藏已完成也要留着，否则用户看不到完成标记
       const baseTDone = r.sell?.strategyMode === 'baseT' && (r.sell.qty ?? 0) > 0
         && (() => { const s = baseTRowSummary(r.sell!); return s.remainingQty === 0 && s.boughtQty === r.sell!.qty })()
-      if (hideDone && !deepLink && !statuses.includes('soldout') && isDone(r) && !chainRows.has(r.rec.sourceRow) && !baseTDone) { doneHidden += 1; return false }
+      if (hideDone && !deepLink && !statuses.includes('soldout') && (isDone(r) || sellFirstFullyBought(r)) && !chainRows.has(r.rec.sourceRow) && !baseTDone) { doneHidden += 1; return false }
       // 日期区间：卖出日期优先，其次买入日期；没日期的行在有区间条件时直接排除
       if (fromDate || toDate) {
         const d = tradeDate(r)
@@ -1210,7 +1225,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           const chainObj = anchorChain ?? (memberChain && memberChain[0]) ?? null
           const sellFirstFlag = r.sell?.sellBeforeBuy === true || (r.sell?.ownLotCoverQty ?? 0) > 0
           const kind = resolveTradeKind({ isBaseT, isSimpleT: pureT, isChain: !!chainObj, sellFirst: sellFirstFlag, holding: holdingRow })
-          const done = isBaseT
+          const done = sellFirstFullyBought(r)
+            ? true
+            : isBaseT
             ? baseTDoneOf(r)
             : pureT
               ? true

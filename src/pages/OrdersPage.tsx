@@ -876,15 +876,11 @@ export function OrdersPage({
               })}
             </details>
           )}
-          {/* V9.96：策略/区间等不同意义的标签单独占一行，不再挤在说明行尾「排满才换行」 */}
-          {(r.targets[0]?.strategyMode || range) && (
+          {/* V9.96：策略等不同意义的标签单独占一行，不再挤在说明行尾「排满才换行」。
+              V9.98：默认挂单页只列区间内档位，区间标签冗余，不再显示「区间内/越界」文字 */}
+          {r.targets[0]?.strategyMode && (
             <div className="tag-row" style={{ marginTop: 4 }}>
-              {r.targets[0]?.strategyMode && <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>}
-              {range && (
-                <Tag size="small" variant="soft" color={zone(r.priceCents) === '区间内' ? 'app-green' : 'app-red'}>
-                  {zone(r.priceCents)}
-                </Tag>
-              )}
+              <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>
             </div>
           )}
           {r.planPriceCents != null && (
@@ -1620,11 +1616,7 @@ export function OrdersPage({
         </div>
         {sellShown.length === 0 ? (
           <div className="empty-box">
-            {sandbox.active
-              ? '该股批次已全部卖完，沙盒面板可加模拟待卖'
-              : sellOut.length > 0
-                ? '今日涨跌停区间内没有可挂的卖单（越界档不显示）'
-                : '该股批次已全部卖完'}
+            {sandbox.active ? '该股批次已全部卖完，沙盒面板可加模拟待卖' : '今日没有可挂的卖单'}
           </div>
         ) : (
           <div className="data-block">{sellShown.map(sellLine)}</div>
