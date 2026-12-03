@@ -511,7 +511,13 @@ button { font-family: inherit; }
   padding-left: 8px;
 }
 .base-t-done-section > summary { cursor: pointer; }
-.base-t-done-group + .base-t-done-group { margin-top: 6px; }
+.base-t-done-group + .base-t-done-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-strong, #cdbfa6);
+}
+.line.base-t-done-head .t1 { font-weight: 600; }
+.line.base-t-done-buy { border-left: none; padding-left: 18px; }
 
 /* 裸卖待挂钩入口标签（V9.30）：点一下弹绑定面板，给个手型光标提示可点 */
 .hedge-entry { cursor: pointer; }

@@ -451,14 +451,10 @@ export function OrdersPage({
    * V9.99：已全部回补的底仓做T——在「锦上添花」区用底仓做T青色标记回顾该轮的买入(回补)腿和卖出(再卖)腿。
    * 只读展示：不改 sellShown / 账务，再卖目标仍留在「应该卖出」里可记卖出。
    */
-  const baseTDoneGroups = useMemo(() => {
-    type Group = {
-      key: string
-      order: (typeof orders)[number]
-      buys: { key: string; priceCents: number; qty: number; date: string }[]
-      sells: { key: string; priceCents: number; qty: number }[]
-    }
-    const groups: Group[] = []
+  const baseTDonePriceGroups = useMemo(() => {
+    type BuyLeg = { key: string; buyPriceCents: number; qty: number; profitCents: number; date: string }
+    type PriceGroup = { key: string; sellPriceCents: number | null; sellQty: number; buyLegs: BuyLeg[] }
+    const map = new Map<string, PriceGroup>()
     if (!sandbox.active) {
       for (const o of orders) {
         if (o.stockName !== effectiveStock || o.strategyMode !== 'baseT') continue
@@ -466,19 +462,37 @@ export function OrdersPage({
         const execs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
         if (execs.length === 0) continue
         const lotIds = new Set(execs.map((e) => `lot:exec:${e.id}`))
-        const buys = execs.map((e) => ({
-          key: `bt-buy:${e.id}`,
-          priceCents: e.priceCents,
-          qty: e.qty,
-          date: new Date(e.at).toISOString().slice(0, 10),
-        }))
-        const sells = view.targets
-          .filter((t) => lotIds.has(t.lotId) && t.qty > 0)
-          .map((t) => ({ key: `bt-sell:${t.id}`, priceCents: t.priceCents, qty: t.qty }))
-        groups.push({ key: `btd:${o.id}`, order: o, buys, sells })
+        const sellTarget = view.targets.find((t) => lotIds.has(t.lotId) && t.qty > 0)
+        const sellPriceCents = sellTarget ? sellTarget.priceCents : null
+        const gk = sellPriceCents != null ? `p:${sellPriceCents}` : `o:${o.id}`
+        let g = map.get(gk)
+        if (!g) {
+          g = { key: gk, sellPriceCents, sellQty: 0, buyLegs: [] }
+          map.set(gk, g)
+        }
+        for (const e of execs) {
+          g.buyLegs.push({
+            key: `bt-buy:${e.id}`,
+            buyPriceCents: e.priceCents,
+            qty: e.qty,
+            profitCents: sellPriceCents != null ? (sellPriceCents - e.priceCents) * e.qty : 0,
+            date: new Date(e.at).toISOString().slice(0, 10),
+          })
+          g.sellQty += e.qty
+        }
       }
     }
-    return groups.sort((a, b) => (a.order.rebuyPriceCents ?? 0) - (b.order.rebuyPriceCents ?? 0))
+    const groups = [...map.values()]
+    for (const g of groups) {
+      g.buyLegs.sort((a, b) => b.buyPriceCents - a.buyPriceCents || a.key.localeCompare(b.key))
+    }
+    groups.sort((a, b) => {
+      if (a.sellPriceCents == null && b.sellPriceCents == null) return a.key.localeCompare(b.key)
+      if (a.sellPriceCents == null) return 1
+      if (b.sellPriceCents == null) return -1
+      return b.sellPriceCents - a.sellPriceCents
+    })
+    return groups
   }, [orders, executions, view.targets, effectiveStock, sandbox.active])
   /**
    * 沙盒预览不走 buildBuySuggestions（模拟行要保留自己的「记为成交/删除」按钮），按同一口径切两组：
@@ -1772,46 +1786,51 @@ export function OrdersPage({
             <div className="data-block">{bonusOut.map(buySuggestionLine)}</div>
           </details>
         )}
-        {!sandbox.active && baseTDoneGroups.length > 0 && (
+        {!sandbox.active && baseTDonePriceGroups.length > 0 && (
           <details className="divider-top base-t-done-section" data-testid="base-t-done-section" open>
-            <summary className="tiny muted">已完成底仓做T · {baseTDoneGroups.length} 轮</summary>
+            <summary className="tiny muted">已完成底仓做T · {baseTDonePriceGroups.length} 轮</summary>
             <div className="data-block">
-              {baseTDoneGroups.map((g) => (
-                <div key={g.key} className="base-t-done-group" data-testid="base-t-done-group">
-                  {g.buys.map((b) => (
-                    <div key={b.key} className="line wrap-row base-t-done" data-kind="baseT">
-                      <div className="left">
-                        <div className="t1 num">
-                          买 {price(b.priceCents)} × {qty(b.qty)}
-                        </div>
-                        <div className="t2">
-                          {recordNoLabel(g.order.sourceRow, recordNo)} · 已回补{b.date ? ` · ${b.date}` : ''}
-                        </div>
-                      </div>
-                      <div className="right num">{money(b.priceCents * b.qty)}</div>
-                    </div>
-                  ))}
-                  {g.sells.length > 0 ? (
-                    g.sells.map((s) => (
-                      <div key={s.key} className="line wrap-row base-t-done" data-kind="baseT">
+              {baseTDonePriceGroups.map((g) => {
+                const oneToOne = g.buyLegs.length === 1 && g.sellPriceCents != null
+                return (
+                  <div key={g.key} className="base-t-done-group" data-testid="base-t-done-group">
+                    {oneToOne ? (
+                      <div className="line wrap-row base-t-done" data-kind="baseT">
                         <div className="left">
                           <div className="t1 num">
-                            卖 {price(s.priceCents)} × {qty(s.qty)}
+                            {price(g.sellPriceCents as number)}卖出{qty(g.sellQty)} · {price(g.buyLegs[0].buyPriceCents)}买入
+                            {qty(g.buyLegs[0].qty)}
                           </div>
-                          <div className="t2">回补后再卖出目标</div>
                         </div>
-                        <div className="right num">{money(s.priceCents * s.qty)}</div>
+                        <div className="right num">{signedMoney(g.buyLegs[0].profitCents)}</div>
                       </div>
-                    ))
-                  ) : (
-                    <div className="line base-t-done" data-kind="baseT">
-                      <div className="left">
-                        <div className="t2">已再卖出</div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
+                    ) : (
+                      <>
+                        {g.sellPriceCents != null && (
+                          <div className="line base-t-done base-t-done-head" data-kind="baseT">
+                            <div className="left">
+                              <div className="t1 num">
+                                {price(g.sellPriceCents)}卖出{qty(g.sellQty)}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                        {g.buyLegs.map((b) => (
+                          <div key={b.key} className="line wrap-row base-t-done base-t-done-buy" data-kind="baseT">
+                            <div className="left">
+                              <div className="t1 num">
+                                - {price(b.buyPriceCents)}买入{qty(b.qty)}
+                              </div>
+                              <div className="t2">{b.date}</div>
+                            </div>
+                            <div className="right num">{signedMoney(b.profitCents)}</div>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           </details>
         )}
