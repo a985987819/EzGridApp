@@ -483,36 +483,35 @@ button { font-family: inherit; }
 .rebuy-exec-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--animal-text-color-secondary, #9f927d); }
 .rebuy-exec-row .num { font-variant-numeric: tabular-nums; }
 
-/* 挂单页「可挂买 / 可挂卖」行沿用同一套左边框（V9.29.1）：蓝=买、红=卖；
-   行内自带 9px 内边距，加边框后补 8px 左内距，视觉上文字不贴边 */
+/* V9.99：常规买单/卖单已在各自区域内，行内不再加红蓝左边框，只保留内边距 */
 .line.pending-buy,
 .line.pending-sell {
   padding-left: 8px;
   border-radius: 0 6px 6px 0;
 }
-.line.pending-buy { border-left: 3px solid var(--buy, #2f6fd6); }
-.line.pending-sell { border-left: 3px solid var(--up, #d0453f); }
 
-/* V9.80：应该买入右侧分类边框（2px、随行高撑满）——先卖后买未回补橙 / 回本链已完成浅灰 */
-.line.pending-buy.sell-first-open { border-right: 2px solid #c45905; }
+/* 回本链已完成的买入（浅灰右框）——保留供派生核对（默认隐藏，不主动展示） */
 .line.chain-done-buy { border-right: 2px solid #f4f5f6; padding-right: 8px; }
 
-/* V9.75 底仓做T未完成买单：整圈加粗红框，和普通待买的左侧蓝条区分 */
+/* V9.99：底仓做T未完成买单不再整圈红框，仅保留行内「底仓做T」文字标记 */
 .line.base-t-buy {
-  border: 2px solid var(--up, #d0453f);
-  border-left-width: 3px;
-  border-radius: 6px;
-  padding-left: 8px;
   padding-right: 8px;
-  margin: 4px 0;
 }
 
-/* V9.79 回本链还没回本的挂单：买单/卖单都加 #ff7043 橙色阴影，
-   和左侧蓝/红状态条、底仓做T红框叠加（阴影不占布局，不挤压行内文字） */
+/* V9.99 回本链还没回本的挂单：用回本链紫色左边框标记（与图例 chain #7c4dff 一致），不再用橙色阴影 */
 .line.chain-open {
-  box-shadow: 0 0 0 1.5px rgba(255, 112, 67, 0.55), 0 3px 12px rgba(255, 112, 67, 0.28);
-  border-radius: 6px;
+  border-left: 3px solid #7c4dff;
+  border-radius: 0 6px 6px 0;
 }
+
+/* V9.99 锦上添花「已完成底仓做T」小节：买入/卖出两腿用底仓做T青色左条标记 */
+.line.base-t-done {
+  border-left: 3px solid #0f9aa6;
+  border-radius: 0 6px 6px 0;
+  padding-left: 8px;
+}
+.base-t-done-section > summary { cursor: pointer; }
+.base-t-done-group + .base-t-done-group { margin-top: 6px; }
 
 /* 裸卖待挂钩入口标签（V9.30）：点一下弹绑定面板，给个手型光标提示可点 */
 .hedge-entry { cursor: pointer; }

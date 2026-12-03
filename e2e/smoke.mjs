@@ -1275,12 +1275,12 @@ try {
   // V9.58：挂单页三组——应该买入（先卖后买/敞口）· 锦上添花（下一轮/P列再买）· 应该卖出（未卖份额）
   check('出现「应该买入 / 锦上添花 / 应该卖出」三组', text.includes('应该买入') && text.includes('锦上添花') && text.includes('应该卖出'))
   check('应该买入有档位（先卖后买的欠股）', await evaluate(`Boolean(document.querySelector('[data-testid="must-buy-card"] [data-testid="buy-suggestion"]'))`))
-  // V9.80：先卖后买未回补的待买行右侧 2px #c45905；回本链已完成买入右侧 2px #f4f5f6
-  check('先卖后买未回补行右侧橙框', await evaluate(`(() => {
+  // V9.99：常规买卖行在各自区域内，不再加红蓝/橙边框（只有回本链加紫色边框）
+  check('先卖后买行不再显示右侧橙框', await evaluate(`(() => {
     const el = document.querySelector('[data-testid="must-buy-card"] [data-testid="buy-suggestion"][data-sell-first="1"]')
-    if (!el) return false
+    if (!el) return true
     const s = getComputedStyle(el)
-    return s.borderRightWidth === '2px' && s.borderRightColor === 'rgb(196, 89, 5)'
+    return parseFloat(s.borderRightWidth) === 0
   })()`))
 
   // 三组卡片都在带边框的数据块里
@@ -1304,20 +1304,20 @@ try {
     return Boolean(sell && bonus && (sell.compareDocumentPosition(bonus) & Node.DOCUMENT_POSITION_FOLLOWING))
   })()`))
 
-  // V9.29.1：可挂买 / 可挂卖 行加左侧状态边框（与明细页 trade-item 同语义：蓝=买、红=卖）
+  // V9.99：常规买/卖行在各自区域内，不再加红蓝左边框（只有回本链加紫色边框）
   const rowEdge = await evaluate(`(() => {
     const read = (cls) => {
-      const el = document.querySelector('.data-block .line.' + cls)
+      const el = document.querySelector('.data-block .line.' + cls + ':not([data-chain-open="1"])')
       if (!el) return null
       const s = getComputedStyle(el)
-      return { w: parseFloat(s.borderLeftWidth), c: s.borderLeftColor }
+      return { w: parseFloat(s.borderLeftWidth) }
     }
     return JSON.stringify({ buy: read('pending-buy'), sell: read('pending-sell') })
   })()`)
   console.log('  挂单行左边框:', rowEdge)
   const edge = JSON.parse(rowEdge)
-  check('可挂买行有蓝色左边框', Boolean(edge.buy && edge.buy.w >= 2.5 && edge.buy.c === 'rgb(47, 111, 214)'), rowEdge)
-  check('可挂卖行有红色左边框', Boolean(edge.sell && edge.sell.w >= 2.5 && edge.sell.c === 'rgb(208, 69, 63)'), rowEdge)
+  check('常规可挂买行无左边框', Boolean(edge.buy && edge.buy.w === 0), rowEdge)
+  check('常规可挂卖行无左边框', Boolean(edge.sell && edge.sell.w === 0), rowEdge)
   check('今日挂单里有「记成交」', text.includes('记成交'))
 
   // 待买/待卖必须常驻，不能藏在页签后面（§04）；V9.58 起逐笔回补收进底部「台账」折叠区
@@ -2070,18 +2070,21 @@ try {
       const chainShot = await send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(OUT, 'overview-chain.png'), Buffer.from(chainShot.data, 'base64'))
 
-      // V9.79：还没回本的回本链，挂单页上对应的买单和卖单都加 #ff7043 橙色阴影
+      // V9.99：还没回本的回本链，挂单页上对应的买单和卖单都加回本链紫色左边框（#7c4dff）
       await nav('orders')
       await sleep(900)
       const chainShadow = await evaluate(`(() => {
         const rows = [...document.querySelectorAll('.line[data-chain-open="1"]')]
-        const shadowed = rows.filter((el) => getComputedStyle(el).boxShadow.includes('255, 112, 67'))
-        return JSON.stringify({ rows: rows.length, shadowed: shadowed.length,
+        const marked = rows.filter((el) => {
+          const s = getComputedStyle(el)
+          return s.borderLeftColor === 'rgb(124, 77, 255)' && parseFloat(s.borderLeftWidth) >= 2
+        })
+        return JSON.stringify({ rows: rows.length, marked: marked.length,
           buy: rows.filter((el) => el.classList.contains('pending-buy')).length,
           sell: rows.filter((el) => el.classList.contains('pending-sell')).length })
       })()`)
       const cs = JSON.parse(chainShadow)
-      check('回本链未完成的挂单行带 #ff7043 阴影', cs.rows > 0 && cs.shadowed === cs.rows, chainShadow)
+      check('回本链未完成的挂单行带紫色左边框', cs.rows > 0 && cs.marked === cs.rows, chainShadow)
       check('未回本链的买单和卖单都标出', cs.buy > 0 && cs.sell > 0, chainShadow)
     }
   } else {
