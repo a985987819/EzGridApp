@@ -641,6 +641,8 @@ button { font-family: inherit; }
 .form-grid { display: flex; flex-direction: column; gap: 10px; }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
 .form-grid label span { color: var(--animal-text-color-secondary, #9f927d); }
+.form-grid .field-block { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.form-grid .field-block > span { color: var(--animal-text-color-secondary, #9f927d); }
 
 /* 成交确认包含来源与防重信息，内容随移动端可用宽度换行，避免库的 flex-start 产生横向滚动。 */
 .booking-modal { width: min(540px, calc(100vw - 24px)); }

@@ -2009,7 +2009,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           </div>
 
           <div className="form-grid">
-            <label>
+            <div className="field-block">
               <span>股票</span>
               <Select
                 options={[{ key: '', label: '选择…' }, ...stockNames.map((n) => ({ key: n, label: n }))]}
@@ -2018,7 +2018,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 placeholder="选择股票"
                 aria-label="股票"
               />
-            </label>
+            </div>
             <label>
               <span>{form.kind === 'buy' ? '买入日期' : '卖出日期'}</span>
               <DateField

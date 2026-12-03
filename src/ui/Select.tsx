@@ -154,6 +154,9 @@ export function Select({
     }
   }
 
+  // 本组件常被放进 <label>（如「新增一笔」弹窗的股票选择）。点击 trigger/选项会冒泡到
+  // label 触发它的隐式激活（再向内部控件补发一次 click），在移动端表现为「关闭后又自己
+  // 打开」。根节点统一 preventDefault 取消该默认激活；自身 onClick 已先执行，不受影响。
   return (
     <div
       ref={wrapRef}
@@ -161,6 +164,7 @@ export function Select({
         .filter(Boolean)
         .join(' ')}
       onKeyDown={onKeyDown}
+      onClick={(e) => e.preventDefault()}
     >
       <button
         ref={triggerRef}
