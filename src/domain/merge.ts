@@ -34,7 +34,6 @@ export interface TargetRow {
    * 只删当前 key 会删不到任何东西（按钮点了没反应）。
    */
   planRefs: string[]
-  sandbox: boolean
 }
 
 /** 行号 → 合并组：只有「还有 ≥2 笔在卖」的组才返回 */
@@ -73,10 +72,8 @@ export function mergeTargetRows(opts: {
   lots: readonly Lot[]
   merges: readonly LotMergeLink[]
   plans?: readonly TradePlan[]
-  /** 沙盒模拟行（300000 段）：永远不参与合并 */
-  sandboxRows?: ReadonlySet<number>
 }): TargetRow[] {
-  const { targets, lots, merges, plans = [], sandboxRows } = opts
+  const { targets, lots, merges, plans = [] } = opts
   const byId = new Map(lots.map((l)=>[l.id,l]))
   const groups = activeMergeGroupOf(merges,lots)
   const groupBudget = new Map<string, number>()
@@ -85,7 +82,6 @@ export function mergeTargetRows(opts: {
   for(const t of targets) {
     const l=byId.get(t.lotId)
     if(!l || l.remainingQty<=0) continue
-    const sandbox=Boolean(sandboxRows?.has(l.sourceRow))
     const legacy=groups.get(l.sourceRow)
     const ref=legacy ? `${legacy.id}@${t.priceCents}` : t.id
     const autoRef=`sell:${t.stockName}:${t.priceCents}`
@@ -107,9 +103,8 @@ export function mergeTargetRows(opts: {
     // 先限制来源组，再按有效价格归组；不能让组限量吞掉同价的其它批次。
     for(const plan of groupPlans)q=Math.min(q,groupBudget.get(plan.refId)??plan.qty)
     // V9.98（用户口径）：底仓做T/低位回本等显式策略档也参与同股同价合并——
-    // 只要「应该卖出的卖出价」相同（同股同价 p）就并成一条，来源逐条保留；
-    // 沙盒模拟行仍永不参与合并。
-    const key=sandbox ? t.id : `sell:${t.stockName}:${p}`
+    // 只要「应该卖出的卖出价」相同（同股同价 p）就并成一条，来源逐条保留。
+    const key=`sell:${t.stockName}:${p}`
     // 组限量可能把后续来源压到 0，仍须保留整组改单前的推荐参考。
     const original=originalByBucket.get(key)??{qty:0,amountCents:0}
     original.qty+=t.qty
@@ -133,7 +128,7 @@ export function mergeTargetRows(opts: {
       for(const ref of rowPlanRefs)if(!hit.planRefs.includes(ref))hit.planRefs.push(ref)
     } else rows.push({key,targets:[{...t,qty:q}],lotRows:[l.sourceRow],lotIds:[l.id],priceCents:p,qty:q,amountCents:p*q,
       expectProfitCents:(p-l.buyPriceCents)*q,merged:false,anchorRow:l.sourceRow,earliestBuyDate:l.buyDate,
-      buyPriceCents:l.buyPriceCents,planPriceCents:hasPlan ? p : null,planQty:null,planRefs:rowPlanRefs,sandbox})
+      buyPriceCents:l.buyPriceCents,planPriceCents:hasPlan ? p : null,planQty:null,planRefs:rowPlanRefs})
   }
   for(const r of rows) {
     const original=originalByBucket.get(r.key)!

@@ -99,7 +99,7 @@ export function TreeTrunk({
   /** 理想可卖到的股价（分 = 最高待卖目标价）：数轴风画水平参考线 + 标签（V9.29，
    *  取代 V9.28 的「理想可卖金额」左上角数据牌——金额没有价格位置） */
   idealPriceCents?: number | null
-  /** 沙盒预览：用真实 + 模拟的账本画树（V9.39）；不传就读全局真实账本 */
+  /** 覆盖账本（可选）：不传就读全局真实账本 */
   ledger?: Ledger
 }) {
   const { ledger: appLedger, bookingReceipts } = useApp()

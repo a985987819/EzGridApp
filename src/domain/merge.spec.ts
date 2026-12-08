@@ -178,18 +178,4 @@ describe('mergeTargetRows（挂单提醒的合并显示）', () => {
     expect(step2[0].planRefs).toEqual(['sell:柳工:750', 'sell:柳工:760'])
     expect(step2[0].qty).toBe(1000)
   })
-
-  it('沙盒批次永远不合并', () => {
-    const simLots = [lot(300001, 961, 200, '2026-01-01'), lot(22, 961, 600, '2026-03-02')]
-    const simTargets = [target('lot:300001', 1068, 200), target('lot:22', 1068, 600)]
-    const rows = mergeTargetRows({
-      targets: simTargets,
-      lots: simLots,
-      merges: [{ ...merge, rows: [300001, 22] }],
-      sandboxRows: new Set([300001]),
-    })
-    expect(rows).toHaveLength(2)
-    expect(rows.every((r) => !r.merged)).toBe(true)
-    expect(rows.find((r) => r.key.startsWith('merge:'))).toBeUndefined()
-  })
 })

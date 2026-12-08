@@ -11,7 +11,6 @@
  * Excel 只是初始化，之后以项目自己的录入顺序为准。
  */
 
-import { isSandboxRow } from './sandbox'
 import type { RawRecord } from './types'
 
 const BATCH_AT = /^batch:(\d+)$/
@@ -44,9 +43,8 @@ export function buildRecordNoIndex(records: readonly RawRecord[]): RecordNoIndex
   return { byRow, total: ordered.length, of: (row) => byRow.get(row) ?? null }
 }
 
-/** 界面称呼：第 N 笔 / 模拟批次 / 回补批次；找不到序号时用 fallback */
+/** 界面称呼：第 N 笔 / 回补批次；找不到序号时用 fallback */
 export function recordNoLabel(row: number, index: RecordNoIndex, fallback = '记录'): string {
-  if (isSandboxRow(row)) return '模拟批次'
   const n = index.of(row)
   if (n !== null) return `第 ${n} 笔`
   if (row >= 200000) return '回补批次'

@@ -19,6 +19,9 @@ import { consumedNextRounds, type BuySource } from '../domain/suggestions'
 import { allocateRewardPurchase, rewardBudget } from '../domain/rewardPurchase'
 import { isoToSerial } from '../domain/edit'
 import { centsToYuan } from '../domain/money'
+import { deriveSecid, marketCloseWindow } from '../domain/prevClose'
+import { sanitizeAutoCloseSession, type AutoCloseMeta, type QuoteSession } from '../domain/quoteSession'
+import { useAutoPreviousClose, type PreviousCloseCoordinator } from '../ui/useAutoPreviousClose'
 import { serialToIso } from '../domain/defaults'
 import { buildLedger, stripAccountPrefix } from '../domain/ledger'
 import { buildLadder, strategySales, type GridMode, type LadderInput } from '../domain/gridStrategy'
@@ -28,17 +31,6 @@ import { DEFAULT_STOCKS } from '../domain/defaults'
 import { applyEdits, type EditableKey } from '../domain/edit'
 import { applyOrder, normalizeStocks } from '../domain/stocks'
 import { buildManualRecord, MANUAL_ROW_BASE, type ManualInput } from '../domain/manual'
-import {
-  EMPTY_SANDBOX,
-  makeSandboxItem,
-  nextSandboxSeq,
-  sandboxBuyInput,
-  sandboxRowOf,
-  sandboxSellInput,
-  sandboxRecords as buildSandboxRecords,
-  type SandboxDraft,
-  type SandboxState,
-} from '../domain/sandbox'
 import { importDiffFields, IMPORT_FIELD_LABEL, importFieldValue, planImport, type ImportChoices } from '../domain/importPlan'
 import { prepareBackup } from '../domain/backup'
 import { formatImportIssue, validateImportRecords } from '../domain/importValidation'
@@ -86,6 +78,10 @@ export interface OrdersSession {
    * 换交易日（日期变化）时可直接滚动更新并自动确认；没有该键 = 用户手工填的，自动获取不覆盖。
    */
   closeDates: Record<string, string>
+  /** 自动来源的解析版本及上海请求日；旧版来源和跨日价格不可继续自动确认。 */
+  autoCloseMeta?: Record<string, AutoCloseMeta>
+  /** 新人工输入仅保护本次上海交易阶段；旧未标记输入在行情成功后可自动接管。 */
+  manualCloseWindows?: QuoteSession['manualCloseWindows']
 }
 
 const ORDERS_SESSION_KEY = 'grid-trading:orders-session'
@@ -125,13 +121,15 @@ function loadOrdersSession(): OrdersSession {
     const raw = localStorage.getItem(ORDERS_SESSION_KEY)
     if (!raw) return EMPTY_ORDERS_SESSION
     const p = JSON.parse(raw) as Partial<OrdersSession>
-    return {
+    return sanitizeAutoCloseSession({
       stockName: typeof p.stockName === 'string' ? p.stockName : '',
       closes: p.closes && typeof p.closes === 'object' ? p.closes : {},
       confirmedCents: p.confirmedCents && typeof p.confirmedCents === 'object' ? p.confirmedCents : {},
       overrides: p.overrides && typeof p.overrides === 'object' ? p.overrides : {},
       closeDates: p.closeDates && typeof p.closeDates === 'object' ? p.closeDates : {},
-    }
+      autoCloseMeta: p.autoCloseMeta && typeof p.autoCloseMeta === 'object' ? p.autoCloseMeta : {},
+      manualCloseWindows: p.manualCloseWindows && typeof p.manualCloseWindows === 'object' ? p.manualCloseWindows : {},
+    }, marketCloseWindow(new Date()))
   } catch {
     return EMPTY_ORDERS_SESSION
   }
@@ -213,21 +211,8 @@ interface AppContextValue {
   systemFont: boolean
   setSystemFont: (v: boolean) => Promise<void>
   ordersSession: OrdersSession
-  patchOrdersSession: (p: Partial<OrdersSession>) => void
-  /** 沙盒模式（V9.39）：模拟待买/待卖 + 模拟挂钩，纯预览不落库 */
-  sandbox: SandboxState
-  /** 真实 + 模拟的预览账本；没有模拟条目时就是 ledger */
-  sandboxLedger: Ledger
-  /** 真实 + 模拟的 RawRecord（含 300000 段模拟行），沙盒挂钩面板要用 */
-  sandboxPreviewRecords: RawRecord[]
-  setSandboxActive: (active: boolean) => void
-  addSandboxItem: (draft: SandboxDraft) => void
-  removeSandboxItem: (id: string) => void
-  setSandboxHedge: (sellRow: number, items: { row: number; qty: number }[]) => void
-  clearSandboxHedge: (sellRow: number) => void
-  /** 记为成交：模拟条目（连同它挂钩的模拟买入批次）写成真实 records */
-  commitSandboxItem: (id: string) => Promise<{ row: number; committed: number } | null>
-  clearSandbox: () => void
+  patchOrdersSession: (p: Partial<OrdersSession> | ((session: OrdersSession) => Partial<OrdersSession>)) => void
+  previousClose: PreviousCloseCoordinator
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -285,12 +270,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(null)
   const [systemFont, setSystemFontState] = useState(false)
   const [ordersSession, setOrdersSession] = useState<OrdersSession>(loadOrdersSession)
-  /** 沙盒只活在本次会话：切页保留、刷新清空，不写库也不进备份 */
-  const [sandbox, setSandbox] = useState<SandboxState>(EMPTY_SANDBOX)
+  const quoteSecids = useMemo(() => Object.fromEntries(stocks.flatMap(stock => {
+    const secid = deriveSecid(stock.code)
+    return secid ? [[stock.name, secid]] : []
+  })), [stocks])
   const patchOrdersSession = useCallback(
-    (p: Partial<OrdersSession>) => setOrdersSession((s) => ({ ...s, ...p })),
-    [],
+    (p: Partial<OrdersSession> | ((session: OrdersSession) => Partial<OrdersSession>)) => setOrdersSession((s) => {
+      const patch = typeof p === 'function' ? p(s) : p
+      return Object.keys(patch).length ? sanitizeAutoCloseSession({ ...s, ...patch }, marketCloseWindow(new Date()), quoteSecids) : s
+    }),
+    [quoteSecids],
   )
+  const previousClose = useAutoPreviousClose(ready, stocks, ordersSession, patchOrdersSession)
   // 持久化到 localStorage（V9.28）：昨收跨会话保留，重开浏览器还在
   useEffect(() => {
     try {
@@ -432,40 +423,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   )
 
   const recordNo = useMemo(() => buildRecordNoIndex(records), [records])
-
-  const sandboxPreviewRecords = useMemo(
-    () => (sandbox.items.length ? [...records, ...buildSandboxRecords(sandbox.items)] : records),
-    [records, sandbox.items],
-  )
-
-  // 沙盒预览：真实 records + 模拟行、真实挂钩 + 模拟挂钩，走同一套 buildLedger。
-  // 没有模拟内容时直接复用 ledger，避免白算一遍。
-  const sandboxLedger = useMemo(() => {
-    if (!sandbox.active || (sandbox.items.length === 0 && sandbox.hedges.length === 0)) return ledger
-    return buildLedger(sandboxPreviewRecords, stocks, {
-      deriveSellPrice,
-      executions,
-      plans,
-      extraTargets,
-      buyTargets,
-      hedges: sandbox.hedges.length ? [...hedges.filter((h) => !sandbox.hedges.some((x) => x.sellRow === h.sellRow)), ...sandbox.hedges] : hedges,
-      chainLinks,
-    })
-  }, [
-    ledger,
-    sandboxPreviewRecords,
-    sandbox.active,
-    sandbox.items.length,
-    sandbox.hedges,
-    stocks,
-    deriveSellPrice,
-    executions,
-    plans,
-    extraTargets,
-    buyTargets,
-    hedges,
-    chainLinks,
-  ])
 
   const commitImport = useCallback(
     async (p: ParseResult, fileName: string, choices: ImportChoices = {}): Promise<ImportOutcome> => {
@@ -1290,10 +1247,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [currentLedger],
   )
 
-  const setSandboxActive = useCallback((active: boolean) => {
-    setSandbox((s) => ({ ...s, active }))
-  }, [])
-
   // V9.45：同价未卖完批次的合并关联。只写 merges 表，records 一分不动。
   const setLotMerge = useCallback(async (rows: number[]) => {
     const picked = [...new Set(rows.filter((r) => Number.isInteger(r) && r > 0))]
@@ -1445,135 +1398,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   )
 
-  const addSandboxItem = useCallback((draft: SandboxDraft) => {
-    setSandbox((s) => {
-      const seq = nextSandboxSeq(s.items)
-      return { ...s, active: true, items: [...s.items, makeSandboxItem(draft, seq)] }
-    })
-  }, [])
-
-  const removeSandboxItem = useCallback((id: string) => {
-    setSandbox((s) => {
-      const item = s.items.find((i) => i.id === id)
-      if (!item) return s
-      const row = sandboxRowOf(item)
-      return {
-        ...s,
-        items: s.items.filter((i) => i.id !== id),
-        hedges: s.hedges
-          .filter((h) => h.sellRow !== row)
-          .map((h) => ({ ...h, items: h.items.filter((i) => i.row !== row) }))
-          .filter((h) => h.items.length > 0),
-      }
-    })
-  }, [])
-
-  const setSandboxHedge = useCallback(
-    (sellRow: number, items: { row: number; qty: number }[]) => {
-      for (const it of items) {
-        if (!Number.isInteger(it.row) || !Number.isFinite(it.qty) || it.qty <= 0) {
-          throw new Error('模拟挂钩分配不合法（行号 / 股数）')
-        }
-      }
-      setSandbox((s) => {
-        const rest = s.hedges.filter((h) => h.sellRow !== sellRow)
-        return {
-          ...s,
-          hedges: [...rest, { id: `sandbox-hedge:${sellRow}`, sellRow, items, at: Date.now() }],
-        }
-      })
-    },
-    [],
-  )
-
-  const clearSandboxHedge = useCallback((sellRow: number) => {
-    setSandbox((s) => ({ ...s, hedges: [...s.hedges.filter((h) => h.sellRow !== sellRow), { id: `sandbox-hedge:${sellRow}`, sellRow, items: [], at: Date.now() }] }))
-  }, [])
-
-  const clearSandbox = useCallback(() => {
-    setSandbox((s) => ({ ...s, items: [], hedges: [] }))
-  }, [])
-
-  const commitSandboxItem = useCallback(
-    async (id: string): Promise<{ row: number; committed: number } | null> => {
-      const committed = await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
-      const item = sandbox.items.find((i) => i.id === id)
-      if (!item) return null
-      const itemRow = sandboxRowOf(item)
-      const link = item.kind === 'sell' ? sandbox.hedges.find((h) => h.sellRow === itemRow) ?? null : null
-      const committedIds = new Set<string>([item.id])
-      const remap = new Map<number, number>()
-
-      // 模拟挂钩指向的模拟买入批次先转正，否则挂钩没有真实批次可落
-      for (const it of link?.items ?? []) {
-        const dep = sandbox.items.find((x) => x.kind === 'buy' && sandboxRowOf(x) === it.row)
-        if (dep && !committedIds.has(dep.id)) {
-          const row = await createManualRecord(sandboxBuyInput(dep), { commandId: `sandbox:${dep.id}` })
-          remap.set(sandboxRowOf(dep), row)
-          committedIds.add(dep.id)
-        }
-      }
-
-      const newRow = await createManualRecord(
-        item.kind === 'sell' ? sandboxSellInput(item) : sandboxBuyInput(item),
-        { commandId: `sandbox:${item.id}` },
-      )
-      remap.set(itemRow, newRow)
-
-      // 这笔模拟卖挂过的位置跟着转正；指向模拟批次的项已 remap 到新行
-      if (link) {
-        const currentRows = await db.records.toArray()
-        const items = link.items.map(i => ({ row: remap.get(i.row) ?? i.row, qty: i.qty }))
-        for (const allocation of items) {
-          const source = currentRows.find(row => row.sourceRow === allocation.row && !row.deletedAt)
-          if (!source || source.stockName !== item.stockName) throw new Error('模拟挂钩来源已变化，请重新核对后转正')
-        }
-        if (new Set(items.map(item => item.row)).size !== items.length) throw new Error('模拟挂钩来源重复，请重新核对')
-        if (items.length > 0) {
-          const realLink: HedgeLink = {
-            id: `hedge:${newRow}`,
-            sellRow: newRow,
-            items,
-            at: Date.now(),
-          }
-          await db.transaction('rw', db.hedges, db.auditLogs, async () => {
-            await db.hedges.put(realLink)
-            await db.auditLogs.add(
-              audit(
-                `record:${newRow}`,
-                '沙盒挂钩转正',
-                '模拟挂钩',
-                items.map((i) => `第${i.row}行×${i.qty}`).join(' + '),
-                'hedge',
-              ),
-            )
-          })
-        }
-      }
-
-      return { newRow, committedIds, remap, itemRow }
-      })
-      if (!committed) return null
-      const { newRow, committedIds, remap, itemRow } = committed
-      try { await reloadRecords() } catch {
-        notificationOpen({ message: '模拟成交已保存', description: `已保存 ${committedIds.size} 笔，页面读取失败；请刷新后核对成交流水，勿重复记账`, type: 'info' })
-      }
-      setSandbox((s) => ({
-        ...s,
-        items: s.items.filter((x) => !committedIds.has(x.id)),
-        hedges: s.hedges
-          .filter((h) => h.sellRow !== itemRow)
-          .map((h) => ({
-            ...h,
-            items: h.items.map((i) => ({ ...i, row: remap.get(i.row) ?? i.row })),
-          }))
-          .filter((h) => h.items.length > 0),
-      }))
-      return { row: newRow, committed: committedIds.size }
-    },
-    [sandbox, createManualRecord, reloadRecords],
-  )
-
   const setSystemFont = useCallback(async (v: boolean) => {
     await db.meta.put({ key: 'useSystemFont', value: v ? '1' : '0' })
     setSystemFontState(v)
@@ -1622,7 +1446,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setChainLinks([])
     // V9.57：清库时把拆分买入也清掉（原来只清表、忘了清内存，行号复用时旧档会静默套上）
     setBuyTargets([])
-    setSandbox(EMPTY_SANDBOX)
     setBasename('—')
     setPreview(null)
   }, [])
@@ -1691,7 +1514,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setBatches(await db.batches.toArray())
       await reloadRecords()
       setBasename('完整台账恢复')
-      setSandbox(EMPTY_SANDBOX)
     },
     [reloadRecords],
   )
@@ -1760,17 +1582,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     systemFont,
     ordersSession,
     patchOrdersSession,
+    previousClose,
     setSystemFont,
-    sandbox,
-    sandboxLedger,
-    sandboxPreviewRecords,
-    setSandboxActive,
-    addSandboxItem,
-    removeSandboxItem,
-    setSandboxHedge,
-    clearSandboxHedge,
-    commitSandboxItem,
-    clearSandbox,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

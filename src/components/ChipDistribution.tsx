@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Card, Tag } from 'animal-island-ui'
+import { Button, Card } from 'animal-island-ui'
 import { buildChipDistribution } from '../domain/chipDistribution'
 import type { BookingReceipt } from '../domain/booking'
 import type { Ledger, RawRecord, RebuyExecution } from '../domain/types'
@@ -14,16 +14,16 @@ function priceRange(lo: number, hi: number): string {
 function share(value: number, total: number): string {
   return total > 0 ? `${(value * 100 / total).toFixed(1)}%` : '—'
 }
-function DistributionSources({ link, action, preview, goTrades }: {
-  link: TradeSourceLink; action: string; preview: boolean; goTrades: (query: TradesQuery) => void
+function DistributionSources({ link, action, goTrades }: {
+  link: TradeSourceLink; action: string; goTrades: (query: TradesQuery) => void
 }) {
   return <Button type="text" size="small" disabled={!link.query} data-action={action} data-source-rows={link.rows.join(',')}
     onClick={() => { if (link.query) goTrades(link.query) }}>
-    {link.query ? `查看 ${link.rows.length} 笔来源` : preview ? '含模拟来源 · 未写入明细' : '来源暂不可查看'}
+    {link.query ? `查看 ${link.rows.length} 笔来源` : '来源暂不可查看'}
   </Button>
 }
 
-export function ChipDistributionSection({ stockName, ledger, records, realRecords, executions, receipts, intervalCents, preview, goTrades }: {
+export function ChipDistributionSection({ stockName, ledger, records, realRecords, executions, receipts, intervalCents, goTrades }: {
   stockName: string
   ledger: Pick<Ledger, 'lots' | 'sells'>
   records: readonly RawRecord[]
@@ -31,7 +31,6 @@ export function ChipDistributionSection({ stockName, ledger, records, realRecord
   executions: readonly RebuyExecution[]
   receipts: readonly BookingReceipt[]
   intervalCents?: number | null
-  preview: boolean
   goTrades: (query: TradesQuery) => void
 }) {
   const distribution = useMemo(() => buildChipDistribution({ stockName, ledger, records, executions, receipts, intervalCents }),
@@ -50,10 +49,9 @@ export function ChipDistributionSection({ stockName, ledger, records, realRecord
   }
 
   return <Card>
-    <section className="chip-distribution" data-testid="overview-chip-distribution" data-stock={stockName} data-preview={preview ? '1' : '0'}
+    <section className="chip-distribution" data-testid="overview-chip-distribution" data-stock={stockName}
       data-total-trade-count={distribution.totalTradeCount} data-total-holding-qty={distribution.totalHoldingQty}>
-      <div className="sec-head"><strong>筹码分布</strong><span className="sec-sub">{stockName}</span><div className="spacer" />
-        {preview && <Tag size="small" variant="soft" color="purple">沙盒预览 · 含模拟</Tag>}</div>
+      <div className="sec-head"><strong>筹码分布</strong><span className="sec-sub">{stockName}</span><div className="spacer" /></div>
       <p className="tiny muted chip-basis">本地台账 · 全部历史买卖 · {distribution.widthCents > 0 ? `区间最大跨度 ${price(distribution.widthCents)} 元（1个网格间隔）` : '未配置有效间隔，按同价统计'}</p>
 
       <div className="chip-summaries">
@@ -64,7 +62,7 @@ export function ChipDistributionSection({ stockName, ledger, records, realRecord
           {hot ? <>
             <p><b>{qty(hot.count)} 笔</b><span>占有效成交 {share(hot.count, distribution.totalTradeCount)}</span></p>
             <p className="tiny muted">买入 {hot.buyCount} 笔 · 卖出 {hot.sellCount} 笔 · 累计成交 {qty(hot.qty)} 股</p>
-            <DistributionSources link={sourceLink(hot.sourceRows)} action="chip-hot-sources" preview={preview} goTrades={goTrades} />
+            <DistributionSources link={sourceLink(hot.sourceRows)} action="chip-hot-sources" goTrades={goTrades} />
           </> : <p className="tiny muted">录入真实买卖后统计；没有明确成交价的记录暂不计入。</p>}
         </div>
         <div className="chip-summary is-holdings" data-testid="chip-holding-range" data-lo={holding?.loCents} data-hi={holding?.hiCents}
@@ -74,12 +72,12 @@ export function ChipDistributionSection({ stockName, ledger, records, realRecord
           {holding ? <>
             <p><b>剩余 {qty(holding.qty)} 股</b><span>占剩余库存 {share(holding.qty, distribution.totalHoldingQty)}</span></p>
             <p className="tiny muted">{holding.lotCount} 个批次 · 按实际买入成本归档</p>
-            <DistributionSources link={sourceLink(holding.sourceRows)} action="chip-holding-sources" preview={preview} goTrades={goTrades} />
+            <DistributionSources link={sourceLink(holding.sourceRows)} action="chip-holding-sources" goTrades={goTrades} />
           </> : <p className="tiny muted">当前没有仍待卖出的有效买入批次。</p>}
         </div>
       </div>
 
-      <p className="tiny muted chip-basis">{preview ? '含未落库模拟买卖与库存。' : ''}成交按笔数，未完成买单按剩余股数找最集中区间；本次纳入 {qty(distribution.totalTradeCount)} 笔成交、{qty(distribution.totalHoldingQty)} 股剩余。</p>
+      <p className="tiny muted chip-basis">成交按笔数，未完成买单按剩余股数找最集中区间；本次纳入 {qty(distribution.totalTradeCount)} 笔成交、{qty(distribution.totalHoldingQty)} 股剩余。</p>
       {distribution.excludedTradeCount > 0 && <p className="tiny chip-excluded">另有 {distribution.excludedTradeCount} 笔缺少明确有效的成交价或数量，未纳入频次统计。</p>}
 
       <details className="chip-levels" data-testid="chip-distribution-details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>

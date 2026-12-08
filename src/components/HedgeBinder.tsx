@@ -4,27 +4,22 @@ import { Button, Input, Modal, Tag, notificationOpen } from 'animal-island-ui'
 import { useApp } from '../store/useApp'
 import { isHedgeable } from '../domain/hedge'
 import { recordNoLabel } from '../domain/recordNo'
-import { isSandboxRow } from '../domain/sandbox'
 import { price, qty, signedMoney, tone } from '../ui/format'
 
 export function HedgeBinder({
   sellRow,
   onSaved,
-  mode = 'real',
 }: {
   sellRow: number
   onSaved?: () => void
-  /** sandbox：用真实 + 模拟的预览账本，保存只改模拟挂钩，不写库 */
-  mode?: 'real' | 'sandbox'
 }) {
   const app = useApp()
   const recordNo = app.recordNo
-  const sandboxMode = mode === 'sandbox'
-  const ledger = sandboxMode ? app.sandboxLedger : app.ledger
-  const records = sandboxMode ? app.sandboxPreviewRecords : app.records
+  const ledger = app.ledger
+  const records = app.records
   const hedges = ledger.effectiveHedges
-  const setHedgeLink = sandboxMode ? app.setSandboxHedge : app.setHedgeLink
-  const clearHedgeLink = sandboxMode ? app.clearSandboxHedge : app.clearHedgeLink
+  const setHedgeLink = app.setHedgeLink
+  const clearHedgeLink = app.clearHedgeLink
   const rec = records.find((r) => r.sourceRow === sellRow) ?? null
   const sell = ledger.sells.find((s) => s.sourceRow === sellRow) ?? null
   const order = ledger.orders.find((o) => o.sourceRow === sellRow) ?? null
@@ -143,12 +138,10 @@ export function HedgeBinder({
     try {
       await setHedgeLink(sellRow, items)
       notificationOpen({
-        message: assigned > 0 ? (sandboxMode ? '模拟挂钩已保存' : '已挂钩') : '已解除挂钩',
+        message: assigned > 0 ? '已挂钩' : '已解除挂钩',
         description:
           assigned > 0
-            ? sandboxMode
-              ? `这 ${assigned} 股只记在沙盒预览里；点「记为成交」才转成真实挂钩`
-              : `这 ${assigned} 股按原高位成本结算；回补后仍保留亏损和回本链`
+            ? `这 ${assigned} 股按原高位成本结算；回补后仍保留亏损和回本链`
             : '没有分配任何股数，等于解除',
         type: 'success',
       })
@@ -188,13 +181,11 @@ export function HedgeBinder({
       )}
 
       <p className="tiny muted" style={{ margin: '0 0 8px' }}>
-        {sandboxMode ? '沙盒预演：' : ''}选还没卖完的买单，把这笔卖的 <b>{qty(required)} 股</b>（
+        选还没卖完的买单，把这笔卖的 <b>{qty(required)} 股</b>（
         {price(sellPrice)} 卖出
         {execQty > 0 ? `，已回补 ${qty(execQty)} 股` : ''}）算到它头上：
         被挂份额退出待卖、按（卖价 − 买价）记为亏损。
-        {sandboxMode
-          ? '只影响概览预览，点「记为成交」才会写进明细。'
-          : '默认已按卖出日期分配最高价剩余买单；可在这里改挂。买回后的高位亏损仍留在链中，后续完成网格交易再抵减。'}
+        默认已按卖出日期分配最高价剩余买单；可在这里改挂。买回后的高位亏损仍留在链中，后续完成网格交易再抵减。
       </p>
 
       {sellPrice === null && (
@@ -211,7 +202,6 @@ export function HedgeBinder({
                 买 {price(lot.buyPriceCents)} × {qty(lot.qty)}
               </div>
               <div className="t2">
-                {isSandboxRow(lot.sourceRow) && <span className="sandbox-mark">模拟批次 · </span>}
                 {sellPrice !== null && lot.buyPriceCents <= sellPrice && <span className="up">低位（挂上去记盈利）· </span>}
                 {recordNoLabel(lot.sourceRow, recordNo)} · 买入 {lot.buyDate ?? '—'} · 目标 {price(lot.targetPriceCents)} · 可挂 {qty(available)}
               </div>
@@ -281,22 +271,20 @@ export function HedgeBinder({
 export function HedgeSheet({
   sellRow,
   onClose,
-  mode = 'real',
 }: {
   sellRow: number | null
   onClose: () => void
-  mode?: 'real' | 'sandbox'
 }) {
   return (
     <Modal
       open={sellRow !== null}
-      title={mode === 'sandbox' ? '沙盒挂钩预演' : '先卖后买 · 高位关联'}
+      title="先卖后买 · 高位关联"
       typewriter={false}
       className="hedge-modal"
       onClose={onClose}
       footer={<Button onClick={onClose}>关闭</Button>}
     >
-      {sellRow !== null && <HedgeBinder sellRow={sellRow} onSaved={onClose} mode={mode} />}
+      {sellRow !== null && <HedgeBinder sellRow={sellRow} onSaved={onClose} />}
     </Modal>
   )
 }

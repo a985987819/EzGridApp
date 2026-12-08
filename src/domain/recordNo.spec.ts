@@ -90,8 +90,7 @@ describe('recordNoLabel', () => {
     expect(recordNoLabel(3, idx)).toBe('第 2 笔')
   })
 
-  it('沙盒与回补批次单独称呼', () => {
-    expect(recordNoLabel(300001, idx)).toBe('模拟批次')
+  it('回补批次单独称呼', () => {
     expect(recordNoLabel(200001, idx)).toBe('回补批次')
   })
 

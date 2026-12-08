@@ -66,10 +66,8 @@ export function buildNextRoundBuyRows(opts: {
   consumed?: ReadonlyMap<number, number>
   /** 统一盈利预算；已授给回补订单的额度不能再发给下一轮。缺省保持旧纯提醒行为。 */
   groups?: readonly GroupPool[]
-  /** 沙盒模拟行（300000 段）：只活在预览里，不给它排下一轮 */
-  sandboxRows?: ReadonlySet<number>
 }): NextRoundBuyRow[] {
-  const { lots, orders, sells, merges, sandboxRows, consumed, groups } = opts
+  const { lots, orders, sells, merges, consumed, groups } = opts
 
   /** 还有没回补完的卖单 → 那张 P 列待买已经在提醒，这里不再给一档 */
   const openRows = new Set(orders.filter((o) => o.remainingQty > 0).map((o) => o.sourceRow))
@@ -96,8 +94,7 @@ export function buildNextRoundBuyRows(opts: {
     l.remainingQty === 0 &&
     l.qty > 0 &&
     !openRows.has(l.sourceRow) &&
-    !childOrderLotIds.has(l.id) &&
-    !sandboxRows?.has(l.sourceRow)
+    !childOrderLotIds.has(l.id)
 
   const rewardGroups = new Set(groups?.filter(group => Number.isSafeInteger(group.capacityHands) &&
     Number.isSafeInteger(group.grantedHands) && group.capacityHands > group.grantedHands).map(group => group.groupKey) ?? [])

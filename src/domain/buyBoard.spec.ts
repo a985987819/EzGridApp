@@ -155,17 +155,6 @@ describe('下一轮应买（V9.47）', () => {
     expect(rows[0]).toMatchObject({ key: 'buy:2', priceCents: 1000, qty: 500 })
   })
 
-  it('沙盒模拟行不参与', () => {
-    const rows = buildNextRoundBuyRows({
-      lots: [lot(300001, 1031, 500, 500)],
-      orders: [],
-      sells: [],
-      merges: [],
-      sandboxRows: new Set([300001]),
-    })
-    expect(rows).toHaveLength(0)
-  })
-
   it('同价且都卖完的两笔按 V9.45 的合并组合成一条：数量相加、日期取最早', () => {
     const rows = buildNextRoundBuyRows({
       lots: [lot(16, 961, 200, 200, '2026-03-20'), lot(22, 961, 600, 600, '2026-05-12')],

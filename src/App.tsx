@@ -109,7 +109,7 @@ function Shell() {
         {!ready ? (
           <div className="empty-box">初始化本地库…</div>
         ) : route.tab === 'overview' ? (
-          <PageSuspense><Overview goTrades={goTrades} goManage={() => navigate('manage')} goOrders={() => navigate('orders')} /></PageSuspense>
+          <PageSuspense><Overview goTrades={goTrades} goManage={() => navigate('manage')} /></PageSuspense>
         ) : route.tab === 'trades' ? (
           <PageSuspense><TradesPage urlQuery={route.query} /></PageSuspense>
         ) : route.tab === 'orders' ? (

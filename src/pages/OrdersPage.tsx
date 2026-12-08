@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { allocatePlan, bookingContributions } from '../domain/booking'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { Button, Card, Input, Modal, Tag, notificationOpen } from 'animal-island-ui'
@@ -10,19 +10,16 @@ import { isHedgeable } from '../domain/hedge'
 import { limitRange } from '../domain/limit'
 import { centsToYuan, toCents } from '../domain/money'
 import { inputOrDefault } from '../domain/formDefaults'
-import { isoToSerial } from '../domain/edit'
-import { serialToIso } from '../domain/defaults'
-import { sandboxRowOf, type SandboxItem, type SandboxKind } from '../domain/sandbox'
 import { mergeTargetRows, type TargetRow } from '../domain/merge'
-import { buildBuySuggestions, capBuySplitRewardCash, compareBuyPrice, consumedNextRounds, splitBuySuggestions, type BuySuggestion } from '../domain/suggestions'
-import { buildNextRoundBuyRows, type NextRoundBuyRow } from '../domain/buyBoard'
+import { buildBuySuggestions, compareBuyPrice, consumedNextRounds, splitBuySuggestions, type BuySuggestion } from '../domain/suggestions'
+import { buildNextRoundBuyRows } from '../domain/buyBoard'
 import { buildBuyWindow, selectBuyWindow } from '../domain/buyWindow'
 import { GRID_MODE_LABEL } from '../domain/gridStrategy'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { buildTradeSourceIndex, tradeSourceLink, type TradeSourceLink } from '../ui/tradeLinks'
 import { downloadText, toCsv } from '../ui/csv'
 import { useFlashOnAppear } from '../ui/motion'
-import { todayIso, money, price, qty, signedMoney, tone } from '../ui/format'
+import { todayIso, money, price, qty, signedMoney } from '../ui/format'
 import { DateField } from '../ui/DateField'
 import { StatusChip } from '../ui/StatusChip'
 import { useScrollHold } from '../ui/scrollHold'
@@ -30,11 +27,10 @@ import { useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
 import { enterSubmit } from '../ui/enterSave'
 import type { TradesQuery } from '../ui/nav'
-import type { BuySplit, RebuyOrder } from '../domain/types'
+import type { RebuyOrder } from '../domain/types'
 import { HedgeSheet } from '../components/HedgeBinder'
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
-import { fetchPreviousClose } from '../ui/stockQuote'
-import type { PreviousClose } from '../domain/prevClose'
+import { manualCloseSessionPatch } from '../domain/quoteSession'
 
 /** 当前推荐对应的原价原量，仅作改单前后的对照。 */
 function OriginalRecommendation({ shares, amountCents }: { shares: number; amountCents: number }) {
@@ -96,7 +92,6 @@ function lotLabel(lotId: string, index: RecordNoIndex): string {
 
 export function OrdersPage({
   goTrades,
-  goOverview,
 }: {
   goTrades: (q: TradesQuery) => void
   goOverview?: () => void
@@ -109,6 +104,7 @@ export function OrdersPage({
     records,
     ordersSession,
     patchOrdersSession,
+    previousClose,
     recordRebuy,
     recordLotSales,
     recordBuySuggestion,
@@ -116,19 +112,9 @@ export function OrdersPage({
     savePlans,
     merges,
     plans,
-    sandbox,
-    sandboxLedger,
-    sandboxPreviewRecords,
-    setSandboxActive,
-    addSandboxItem,
-    removeSandboxItem,
-    commitSandboxItem,
-    clearSandbox,
   } = useApp()
   /** 点「裸卖待挂钩」标签打开的绑定弹层（V9.30；null = 关着） */
   const [hedgeRow, setHedgeRow] = useState<number | null>(null)
-  /** 沙盒模拟行的挂钩弹层（只改模拟挂钩，不写库） */
-  const [sandboxHedgeRow, setSandboxHedgeRow] = useState<number | null>(null)
   // 顺序与启停都跟随「管理 · 股票」
   const stockNames = useMemo(() => activeStocks(stocks).map((s) => s.name), [stocks])
   const { stockName } = ordersSession
@@ -195,78 +181,11 @@ export function OrdersPage({
   const ov = ordersSession.overrides[effectiveStock]
   const limitOverride = ov ? { stock: effectiveStock, up: ov.up, down: ov.down } : null
 
-  // —— 自动获取昨收（V9.82 起；V9.86 改为跨时段取价 + 当天缓存 + 自动确认）——
-  // 用户口径（m01173）：昨收由不限流报价接口按天取一次（缓存），盘中取昨日收盘、已收盘取当天收盘；
-  // 取到后直接确认，推荐范围与今日挂单立即按昨收涨跌停区间生效。手工填过的股票不覆盖。
-  const ordersSessionRef = useRef(ordersSession)
-  ordersSessionRef.current = ordersSession
-  const autoReqRef = useRef(0)
-  const [autoLoading, setAutoLoading] = useState(false)
-  const [autoHint, setAutoHint] = useState('')
-
-  function applyAutoClose(
-    stock: string,
-    quote: PreviousClose,
-    opts: { force?: boolean; enroll?: boolean } = {},
-  ): { changed: boolean; confirmed: boolean; reason?: 'manual' | 'current' } {
-    const s = ordersSessionRef.current
-    const formatted = (quote.closeCents / 100).toFixed(2)
-    const curClose = s.closes[stock] ?? ''
-    const curDate = s.closeDates[stock]
-    const curConfirmed = s.confirmedCents[stock]
-    if (!opts.force) {
-      // 没有自动来源日期却有输入值 = 手工填的，不覆盖
-      if (curDate === undefined && curClose !== '') return { changed: false, confirmed: false, reason: 'manual' }
-      // 同一交易日、同一收盘价、且已确认过 → 无变化
-      if (curDate === quote.date && curClose === formatted && curConfirmed === quote.closeCents) {
-        return { changed: false, confirmed: true, reason: 'current' }
-      }
-    }
-    // 用户口径（m01173）：昨收取到后**直接确认**，推荐范围/今日挂单立即按昨收的涨跌停区间生效，无需再手点确认。
-    patchOrdersSession({
-      closes: { ...s.closes, [stock]: formatted },
-      closeDates: { ...s.closeDates, [stock]: quote.date },
-      confirmedCents: { ...s.confirmedCents, [stock]: quote.closeCents },
-      overrides: dropStock(s.overrides, stock),
-    })
-    return { changed: true, confirmed: true }
+  const autoClose = {
+    ...(previousClose.byStock[effectiveStock] ?? { loading: false, hint: '' }),
+    cancel: () => previousClose.cancel(effectiveStock),
+    refresh: () => previousClose.refresh(effectiveStock),
   }
-
-  async function loadAutoClose(stock: string, opts: { force?: boolean; enroll?: boolean } = {}) {
-    const target = stocks.find((s) => s.name === stock)
-    if (!target) return
-    const reqId = ++autoReqRef.current
-    setAutoLoading(true)
-    setAutoHint('正在获取前一交易日收盘价…')
-    try {
-      const quote = await fetchPreviousClose(target, new Date(), { force: opts.force })
-      if (reqId !== autoReqRef.current) return
-      if (!quote) {
-        setAutoHint('没取到该股前收数据（可能缺股票代码或非交易时段）')
-        return
-      }
-      const r = applyAutoClose(stock, quote, opts)
-      const tail = `（${quote.date} 收 ${(quote.closeCents / 100).toFixed(2)}）`
-      if (r.reason === 'manual') setAutoHint(`当前是手工昨收，未自动覆盖${tail}`)
-      else if (r.reason === 'current') setAutoHint(`昨收已是最新${tail}`)
-      else setAutoHint(`${r.confirmed ? '已自动确认' : '已填入，点「确认」生效'}${tail}`)
-      if (opts.force && r.changed) {
-        notificationOpen({ message: '已更新昨收', description: `按 ${quote.date} 收盘价 ${(quote.closeCents / 100).toFixed(2)}`, type: 'success' })
-      }
-    } catch (err) {
-      if (reqId !== autoReqRef.current) return
-      setAutoHint('自动获取失败：' + (err instanceof Error ? err.message : String(err)))
-    } finally {
-      if (reqId === autoReqRef.current) setAutoLoading(false)
-    }
-  }
-
-  // 切股票 / 首次进入挂单页自动尝试一次；缺代码的股票 fetchPreviousClose 立即返回 null，不联网
-  useEffect(() => {
-    if (!effectiveStock) return
-    void loadAutoClose(effectiveStock)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveStock])
 
   const computedRange =
     confirmedCents != null
@@ -285,11 +204,9 @@ export function OrdersPage({
       ? { upCents: limitOverride.up, downCents: limitOverride.down, pct: computedRange?.pct ?? 0 }
       : computedRange
 
-  /** 沙盒开启时看预览账本（真实 + 模拟条目 + 模拟挂钩）；关掉就是真实台账 */
-  const view = sandbox.active ? sandboxLedger : ledger
+  const view = ledger
   const sourceIndex = useMemo(() => buildTradeSourceIndex(nano, view.lots, executions), [nano, view.lots, executions])
   const openSources = (link: TradeSourceLink) => { if (link.query) goTrades(link.query) }
-  const previewRecords = sandbox.active ? sandboxPreviewRecords : records
   const orders = useMemo(() => view.orders.filter((o) => o.stockName === effectiveStock), [view.orders, effectiveStock])
   /** V9.37：刚记了回补成交的待买单闪一下——状态变了给个落点提示 */
   const justRebought = useFlashOnAppear(
@@ -301,30 +218,23 @@ export function OrdersPage({
     [orders],
   )
   const summary = view.byStock.find((s) => s.stockName === effectiveStock)
-  /** 模拟条目按预览行号索引（300000 段），用来标记「这是沙盒里的，不是真台账」 */
-  const sandboxByRow = useMemo(() => {
-    const m = new Map<number, SandboxItem>()
-    for (const i of sandbox.items) m.set(sandboxRowOf(i), i)
-    return m
-  }, [sandbox.items])
-  const sandboxCount = sandbox.items.filter((i) => i.stockName === effectiveStock).length
   /** 可挂钩 / 可改挂的裸卖：没买入批次、有卖出量、一次都没回补（与有没有待买订单无关，V9.32） */
   const nakedOpenRows = useMemo(() => {
     const execByRow = new Map<number, number>()
     // V9.57：挂钩只作用在「基础股」上；奖励股是额外买入，不算已买回欠量
     for (const o of orders) execByRow.set(o.sourceRow, Math.max(0, o.execQty - o.doneRewardQty))
     const set = new Set<number>()
-    for (const r of previewRecords) {
+    for (const r of records) {
       if (r.deletedAt || r.stockName !== effectiveStock) continue
       if (isHedgeable(r, execByRow.get(r.sourceRow) ?? 0)) set.add(r.sourceRow)
     }
     return set
-  }, [orders, previewRecords, effectiveStock])
+  }, [orders, records, effectiveStock])
 
   const within = (p: number) => (range ? p >= range.downCents && p <= range.upCents : false)
   const zone = (p: number): '区间内' | '无区间' | '越界' => (range ? (within(p) ? '区间内' : '越界') : '无区间')
 
-  /** V9.45：同价未卖完批次在提醒里合成一条（数量相加、日期取最早）；沙盒模拟行不合并 */
+  /** V9.45：同价未卖完批次在提醒里合成一条（数量相加、日期取最早） */
   const targetRows = useMemo(
     () =>
       mergeTargetRows({
@@ -332,24 +242,22 @@ export function OrdersPage({
         lots: view.lots,
         merges,
         plans,
-        sandboxRows: new Set(sandboxByRow.keys()),
       }),
-    [view.targets, view.lots, effectiveStock, merges, plans, sandboxByRow],
+    [view.targets, view.lots, effectiveStock, merges, plans],
   )
 
   // 与卖档/下一轮/逐笔台账使用同一个选股范围，再做建议合并与区间判断。
   const buySplits = useMemo(() => view.buySplits.filter(b => b.stockName === effectiveStock), [view.buySplits, effectiveStock])
-  const orderById = new Map(orders.map((o) => [o.id, o]))
   /**
    * V9.94（用户口径，修复卖单范围混乱）：**只列出「今日涨跌停区间内可以实现」的卖单**——
    * 未完成买单里、卖出价落在今日涨跌停区间内的档位才是今天能挂的卖单推荐；区间外的档位
-   * 折进「区间外」小节（默认收起，行上标「越界」）。未确认区间时不出卖单推荐（提示先确认昨收）。
-   * 沙盒预览仍把全部档位列出来（试算用）。买入侧见 selectBuyWindow（低于最低持仓成本 + 区间内）。
+   * 折进「区间外」小节（默认收起）。未确认区间时不出卖单推荐（提示先确认昨收）。
+   * 买入侧见 selectBuyWindow（低于最低持仓成本 + 区间内）。
    */
-  // 未确认区间（或沙盒）时无法判定「今日可实现」，仍按原样列出全部卖档（行上标「无区间」）；
+  // 未确认区间时无法判定「今日可实现」，仍按原样列出全部卖档（行上标「无区间」）；
   // 确认区间后只列区间内档位，区间外折进「区间外」小节。
-  const sellShown = sandbox.active || !range ? targetRows : targetRows.filter((r) => within(r.priceCents))
-  const sellOut = !sandbox.active && range ? targetRows.filter((r) => !within(r.priceCents)) : []
+  const sellShown = !range ? targetRows : targetRows.filter((r) => within(r.priceCents))
+  const sellOut = range ? targetRows.filter((r) => !within(r.priceCents)) : []
   const sellAmount = sellShown.reduce((a, r) => a + r.amountCents, 0)
 
   /**
@@ -364,10 +272,9 @@ export function OrdersPage({
         sells: view.sells,
         merges,
         consumed: consumedNextRounds(records),
-        sandboxRows: new Set(sandboxByRow.keys()),
         groups: view.groups,
       }).filter((r) => r.stockName === effectiveStock).sort(compareBuyPrice),
-    [view.lots, view.orders, view.sells, view.groups, merges, sandboxByRow, effectiveStock, records],
+    [view.lots, view.orders, view.sells, view.groups, merges, effectiveStock, records],
   )
   const buySuggestions = useMemo(() => buildBuySuggestions(buySplits, nextRound, plans, view.groups), [buySplits, nextRound, plans, view.groups])
   /**
@@ -394,7 +301,6 @@ export function OrdersPage({
    * 已包含在待买行里的剩余量不算「已完成」；回补批次与回补成交按 execution id 去重。
    */
   const chainDoneBuys = useMemo<ChainDoneBuy[]>(() => {
-    if (sandbox.active) return []
     const openSellRows = new Set<number>()
     for (const r of mustBuy) for (const s of r.sources) if (s.kind === 'order') openSellRows.add(s.row)
     const chains = view.repairChains.filter((c) =>
@@ -438,7 +344,7 @@ export function OrdersPage({
       })
     }
     return out.sort((a, b) => b.priceCents - a.priceCents || a.key.localeCompare(b.key))
-  }, [sandbox.active, view.repairChains, mustBuy, executions, orders, effectiveStock])
+  }, [view.repairChains, mustBuy, executions, orders, effectiveStock])
   /** 应该买入的实际渲染顺序：待买（右侧橙框）与已完成（右侧浅灰框）按价格降序并列 */
   const mustRender = useMemo(() => {
     const pending = mustToday.map((r) => ({ key: r.key, priceCents: r.priceCents, pending: r as BuySuggestion, done: null as ChainDoneBuy | null }))
@@ -455,31 +361,29 @@ export function OrdersPage({
     type BuyLeg = { key: string; buyPriceCents: number; qty: number; profitCents: number; date: string }
     type PriceGroup = { key: string; sellPriceCents: number | null; sellQty: number; buyLegs: BuyLeg[] }
     const map = new Map<string, PriceGroup>()
-    if (!sandbox.active) {
-      for (const o of orders) {
-        if (o.stockName !== effectiveStock || o.strategyMode !== 'baseT') continue
-        if (o.execQty <= 0 || o.remainingQty !== 0) continue
-        const execs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
-        if (execs.length === 0) continue
-        const lotIds = new Set(execs.map((e) => `lot:exec:${e.id}`))
-        const sellTarget = view.targets.find((t) => lotIds.has(t.lotId) && t.qty > 0)
-        const sellPriceCents = sellTarget ? sellTarget.priceCents : null
-        const gk = sellPriceCents != null ? `p:${sellPriceCents}` : `o:${o.id}`
-        let g = map.get(gk)
-        if (!g) {
-          g = { key: gk, sellPriceCents, sellQty: 0, buyLegs: [] }
-          map.set(gk, g)
-        }
-        for (const e of execs) {
-          g.buyLegs.push({
-            key: `bt-buy:${e.id}`,
-            buyPriceCents: e.priceCents,
-            qty: e.qty,
-            profitCents: sellPriceCents != null ? (sellPriceCents - e.priceCents) * e.qty : 0,
-            date: new Date(e.at).toISOString().slice(0, 10),
-          })
-          g.sellQty += e.qty
-        }
+    for (const o of orders) {
+      if (o.stockName !== effectiveStock || o.strategyMode !== 'baseT') continue
+      if (o.execQty <= 0 || o.remainingQty !== 0) continue
+      const execs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
+      if (execs.length === 0) continue
+      const lotIds = new Set(execs.map((e) => `lot:exec:${e.id}`))
+      const sellTarget = view.targets.find((t) => lotIds.has(t.lotId) && t.qty > 0)
+      const sellPriceCents = sellTarget ? sellTarget.priceCents : null
+      const gk = sellPriceCents != null ? `p:${sellPriceCents}` : `o:${o.id}`
+      let g = map.get(gk)
+      if (!g) {
+        g = { key: gk, sellPriceCents, sellQty: 0, buyLegs: [] }
+        map.set(gk, g)
+      }
+      for (const e of execs) {
+        g.buyLegs.push({
+          key: `bt-buy:${e.id}`,
+          buyPriceCents: e.priceCents,
+          qty: e.qty,
+          profitCents: sellPriceCents != null ? (sellPriceCents - e.priceCents) * e.qty : 0,
+          date: new Date(e.at).toISOString().slice(0, 10),
+        })
+        g.sellQty += e.qty
       }
     }
     const groups = [...map.values()]
@@ -493,23 +397,7 @@ export function OrdersPage({
       return b.sellPriceCents - a.sellPriceCents
     })
     return groups
-  }, [orders, executions, view.targets, effectiveStock, sandbox.active])
-  /**
-   * 沙盒预览不走 buildBuySuggestions（模拟行要保留自己的「记为成交/删除」按钮），按同一口径切两组：
-   * 先卖后买单 → 应该买入；其余买单 + 下一轮档 → 锦上添花。
-   */
-  const sbBuyAll = capBuySplitRewardCash(buySplits, view.groups, plans).filter((b) => b.qty > 0).sort(compareBuyPrice)
-  const { today: sbBuyIn, outside: sbBuyOut, excluded: sbExcluded } = selectBuyWindow(sbBuyAll, buyWindow)
-  const sbMustIn = sbBuyIn.filter((b) => b.sellFirst === true)
-  const sbBonusIn = sbBuyIn.filter((b) => b.sellFirst !== true)
-  const sbMustOut = sbBuyOut.filter((b) => b.sellFirst === true)
-  const sbBonusOut = sbBuyOut.filter((b) => b.sellFirst !== true)
-  const { today: levelIn, outside: levelOut, excluded: levelExcluded } = selectBuyWindow(nextRound, buyWindow)
-  const sbBonusRows = [...sbBonusIn, ...levelIn].sort(compareBuyPrice)
-  const sbBonusOutRows = [...sbBonusOut, ...levelOut].sort(compareBuyPrice)
-  const sbMustAmount = sbMustIn.reduce((a, b) => a + b.priceCents * b.qty, 0)
-  const sbBonusAmount =
-    sbBonusIn.reduce((a, b) => a + b.priceCents * b.qty, 0) + levelIn.reduce((a, r) => a + r.amountCents, 0)
+  }, [orders, executions, view.targets, effectiveStock])
   /** V9.58：越界档无法成交，折叠行只报数量与价格界 */
   const outSummary = (rows: readonly { priceCents: number; qty: number }[]) => {
     const lo = Math.min(...rows.map((r) => r.priceCents))
@@ -686,54 +574,6 @@ export function OrdersPage({
       </div>
     )
   }
-  /** 下一轮应买的一行：沙盒/区间外展开区里用；正常的锦上添花档走 buySuggestionLine（V9.58） */
-  const levelLine = (r: NextRoundBuyRow, inToday: boolean) => {
-    const z = zone(r.priceCents)
-    const link = tradeSourceLink(r.stockName, r.rows.filter(row => (r.sourceQty?.[row] ?? r.baseQty ?? r.qty) + (r.sourceRewardQty?.[row] ?? 0) > 0), sourceIndex)
-    return (
-      <div
-        key={r.key}
-        className={`line wrap-row pending-buy${link.query ? ' clickable' : ''}`}
-        data-buy-level={r.anchorRow}
-        data-price={r.priceCents}
-        data-merge-group={r.merged ? r.key : undefined}
-        data-testid={inToday ? undefined : 'next-round-row'}
-        onClick={() => openSources(link)}
-      >
-        <div className="left">
-          <div className="t1 num">
-            {r.merged && <span className="merge-mark">合并 · </span>}
-            买 {price(r.priceCents)} × {qty(r.qty)}
-          </div>
-          <OriginalRecommendation shares={r.qty} amountCents={r.amountCents} />
-          <div className="t2">
-            {r.merged
-              ? `合并 ${r.rows.length} 笔 · 最早 ${r.earliestBuyDate ?? '—'}`
-              : `${recordNoLabel(r.anchorRow, recordNo)} · 买入 ${r.earliestBuyDate ?? '—'}`}
-            {r.lastSoldAt && ` · 已卖完于 ${r.lastSoldAt}`}
-            {r.repaid && ' · 回补过一轮'}
-          </div>
-          <div className="tag-row" style={{ marginTop: 4 }}>
-            <Tag size="small" variant="soft" color="app-blue">下一轮</Tag>
-            {(r.rewardQty ?? 0) > 0 && <Tag size="small" variant="soft" color="app-green">含盈利奖励 {qty(r.rewardQty!)} 股</Tag>}
-            <Tag
-              size="small"
-              variant="soft"
-              color={z === '区间内' ? 'app-green' : z === '无区间' ? 'default' : 'app-red'}
-            >
-              {z}
-            </Tag>
-            {r.merged && <Tag size="small" variant="soft" color="purple">同价 {r.rows.length} 笔</Tag>}
-          </div>
-          <SourceDetails link={link} goTrades={goTrades} />
-        </div>
-        <div className="right num" style={{ fontWeight: 600 }}>
-          {money(r.amountCents)}
-        </div>
-      </div>
-    )
-  }
-
   /** 待卖行的身份文案：合并行报「合并 N 笔 + 最早买入日期」，单笔行还是「第 N 笔 · 买入价」 */
   const sellRowLabel = (r: TargetRow) =>
     r.merged
@@ -744,13 +584,6 @@ export function OrdersPage({
     r.merged
       ? `合并 ${r.lotRows.length} 笔（${r.lotRows.map((row) => recordNoLabel(row, recordNo)).join(' + ')}）`
       : lotLabel(r.targets[0].lotId, recordNo)
-
-  /** V9.49：卖单行 → 它所属的回本链（待买行上标「回本链 第 N 笔」） */
-  const chainOfSell = useMemo(() => {
-    const m = new Map<number, (typeof view.repairChains)[number]>()
-    for (const c of view.repairChains) for (const row of c.relatedSellRows) m.set(row, c)
-    return m
-  }, [view])
 
   /**
    * V9.79：还没回本（已实现盈利没盖住高买低卖亏损）的回本链所牵连的明细行。
@@ -780,125 +613,24 @@ export function OrdersPage({
     return { rows: s, lots }
   }, [view])
 
-  /**
-   * V9.58：沙盒买档行（原「今日挂单」内联渲染抽出）。沙盒不走 buildBuySuggestions——
-   * 模拟行要保留「记为成交 / 删除」，且模拟/真实同价不能并成一条。
-   */
-  const sbBuyLine = (b: BuySplit) => {
-    const sim = sandboxByRow.get(b.sourceRow)
-    const o = orderById.get(b.orderId)
-    const link = tradeSourceLink(b.stockName, [b.sourceRow], sourceIndex)
-    const chainOpen = !sim && openChainRows.rows.has(b.sourceRow)
-    return (
-      <div
-        key={`t-${b.key}`}
-        // V9.29.1：左侧状态边框（蓝=买 / 红=卖），与明细页 trade-item 同一套语义
-        className={`line wrap-row pending-buy ${sim ? 'sandbox-row' : link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
-        data-row={b.sourceRow}
-        data-price={b.priceCents}
-        data-chain-open={chainOpen ? '1' : undefined}
-        data-split-key={b.split ? b.key : undefined}
-        data-sandbox-row={sim ? b.sourceRow : undefined}
-        onClick={sim ? undefined : () => openSources(link)}
-      >
-        <div className="left">
-          <div className="t1 num">
-            {sim && <span className="sandbox-mark">模拟 · </span>}
-            买 {price(b.priceCents)} × {qty(b.qty)}
-            {b.split && <span className="merge-mark"> · 拆档</span>}
-          </div>
-          <OriginalRecommendation shares={b.qty} amountCents={(b.originalPriceCents ?? b.priceCents) * b.qty} />
-          <div className="t2">
-            {sim ? `沙盒模拟单 · 计划 ${b.plannedQty} 股` : `${recordNoLabel(b.sourceRow, recordNo)} · 计划 ${b.plannedQty}`}
-            {!b.split && (o?.rewardQty ?? 0) > 0 && ` · 含奖励 ${o!.rewardQty}`}
-            {b.executedQty > 0 && ` · 已回补 ${b.executedQty}`}
-          </div>
-          {!b.split && o?.planPriceCents != null && (
-            <div className="tag-row" style={{ marginTop: 4 }}>
-              <Tag size="small" variant="soft" color="purple">
-                计划 {price(o.planPriceCents)} × {qty(o.planQty ?? o.remainingQty)}
-              </Tag>
-            </div>
-          )}
-          {/* V9.49：这笔待买的身份——回补哪一笔卖出；属于回本链的再标出来 */}
-          <div className="tag-row" style={{ marginTop: 4 }}>
-            <Tag size="small" variant="soft" color="app-teal" data-testid="rebuy-of">
-              回补 {recordNoLabel(b.sourceRow, recordNo)}
-            </Tag>
-            {b.sellFirst && (
-              <Tag size="small" variant="soft" color="app-teal" data-testid="split-sell-first">先卖后买</Tag>
-            )}
-            {chainOfSell.has(b.sourceRow) && (
-              <Tag size="small" variant="soft" color="app-yellow" data-testid="rebuy-chain">
-                回本链 {recordNoLabel(chainOfSell.get(b.sourceRow)!.anchorRow, recordNo)}
-              </Tag>
-            )}
-          </div>
-        </div>
-        <div className="right num" style={{ fontWeight: 600 }}>
-          {money(b.priceCents * b.qty)}
-        </div>
-        <div className="acts">
-          {sim ? (
-            <>
-              <Button
-                size="small"
-                type="primary" data-emphasis="true"
-                data-action="sandbox-commit"
-                disabled={committing === sim.id}
-                onClick={stopWith(() => void commitSandbox(sim))}
-              >
-                记为成交
-              </Button>
-              <Button size="small" onClick={stopWith(() => removeSandbox(sim))}>删除</Button>
-            </>
-          ) : (
-            <>
-              <SourceDetails link={link} goTrades={goTrades} />
-              {!b.split && o && (
-                <Button
-                  size="small"
-                  data-action="buy-plan"
-                  onClick={stopWith(() => openPlan('buy', o.id, `买 ${o.stockName}`, o.rebuyPriceCents, o.remainingQty, o.planPriceCents, o.planQty))}
-                >
-                  改单
-                </Button>
-              )}
-              <Button data-emphasis="true"
-                size="small"
-                disabled={!o}
-                onClick={stopWith(() => o && openExec(o, { qty: b.qty, priceCents: b.priceCents, splitKey: b.key }))}
-              >
-                记成交
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  /** V9.58：卖出行渲染（原「今日挂单·可挂卖」内联渲染抽出），真实/模拟共用 */
+  /** V9.58：卖出行渲染（原「今日挂单·可挂卖」内联渲染抽出） */
   const sellLine = (r: TargetRow) => {
-    const sim = sandboxByRow.get(r.anchorRow)
     const link = tradeSourceLink(r.targets[0].stockName, r.targets.filter(target => target.qty > 0).map(target => ({ sourceRow: r.anchorRow, lotId: target.lotId })), sourceIndex)
     // V9.79：待卖批次属于一条还没回本的回本链（锚点或归进来的成员）→ 橙色阴影
-    const chainOpen = !sim && (openChainRows.rows.has(r.anchorRow)
+    const chainOpen = openChainRows.rows.has(r.anchorRow)
       || r.lotRows.some((row) => openChainRows.rows.has(row))
-      || r.lotIds.some((id) => openChainRows.lots.has(id)))
+      || r.lotIds.some((id) => openChainRows.lots.has(id))
     return (
       <div
         key={`s-${r.key}`}
-        className={`line wrap-row pending-sell ${sim ? 'sandbox-row' : link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
+        className={`line wrap-row pending-sell ${link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
         data-row={r.anchorRow}
         data-chain-open={chainOpen ? '1' : undefined}
         data-merge-group={r.merged ? r.key : undefined}
-        data-sandbox-row={sim ? r.anchorRow : undefined}
-        onClick={sim ? undefined : () => openSources(link)}
+        onClick={() => openSources(link)}
       >
         <div className="left">
           <div className="t1 num">
-            {sim && <span className="sandbox-mark">模拟 · </span>}
             {r.merged && <span className="merge-mark">合并 · </span>}
             卖 {price(r.priceCents)} × {qty(r.qty)}
           </div>
@@ -906,7 +638,7 @@ export function OrdersPage({
           <div className="t2">
             {r.merged
               ? `${sellRowLabel(r)} · 预期 ${signedMoney(r.expectProfitCents)}`
-              : `${sim ? '沙盒模拟批次' : lotLabel(r.targets[0].lotId, recordNo)} · 预期 ${signedMoney(r.expectProfitCents)}`}
+              : `${lotLabel(r.targets[0].lotId, recordNo)} · 预期 ${signedMoney(r.expectProfitCents)}`}
           </div>
           {/* V9.80 同价合并的卖出挂单逐条列数量；V9.90（§4.1.3）成员明细收进 <details> 默认收起，减少首屏行数 */}
           {r.merged && (
@@ -942,41 +674,26 @@ export function OrdersPage({
           {money(r.amountCents)}
         </div>
         <div className="acts">
-          {sim ? (
-            <>
-              <Button
-                size="small"
-                type="primary" data-emphasis="true"
-                data-action="sandbox-commit"
-                disabled={committing === sim.id}
-                onClick={stopWith(() => void commitSandbox(sim))}
-              >
-                记为成交
-              </Button>
-              <Button size="small" onClick={stopWith(() => removeSandbox(sim))}>删除</Button>
-            </>
-          ) : (
-            <><SourceDetails link={link} goTrades={goTrades} /><Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(()=>openTrade('sell',r))}>记卖出</Button><Button
-              size="small"
-              data-action="sell-plan"
-              onClick={stopWith(() =>
-                openPlan(
-                  'sell',
-                  r.key,
-                  `卖 ${r.targets[0].stockName}`,
-                  r.priceCents,
-                  r.qty,
-                  r.planPriceCents,
-                  r.planQty ?? (r.merged ? r.qty : null),
-                  undefined,
-                  r.planRefs,
-                ),
-              )}
-            >
-              改单
-            </Button>
-            </>
-          )}
+          <><SourceDetails link={link} goTrades={goTrades} /><Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(()=>openTrade('sell',r))}>记卖出</Button><Button
+            size="small"
+            data-action="sell-plan"
+            onClick={stopWith(() =>
+              openPlan(
+                'sell',
+                r.key,
+                `卖 ${r.targets[0].stockName}`,
+                r.priceCents,
+                r.qty,
+                r.planPriceCents,
+                r.planQty ?? (r.merged ? r.qty : null),
+                undefined,
+                r.planRefs,
+              ),
+            )}
+          >
+            改单
+          </Button>
+          </>
         </div>
       </div>
     )
@@ -1016,30 +733,13 @@ export function OrdersPage({
   const [savingExec, setSavingExec] = useState(false)
   const execCheck = useBookingCheck('order-rebuy', { side: 'buy', stockName: execOrder?.stockName ?? '', date: todayIso(), priceCents: toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))), qty: Number(inputOrDefault(execQty, String(execDefaults.qty))) }, [execOrder?.id, execSplitKey, execQty, execPrice, execReward])
 
-  // 沙盒：新增模拟待买 / 待卖（只活在内存，刷新即清空）
-  const [sbKind, setSbKind] = useState<SandboxKind | null>(null)
-  const [sbDate, setSbDate] = useState(todayIso())
-  const [sbPrice, setSbPrice] = useState('')
-  const [sbQty, setSbQty] = useState('100')
-  const [sbExtra, setSbExtra] = useState('')
-  const [committing, setCommitting] = useState<string | null>(null)
   /**
-   * V9.55：这一页所有编辑弹层（记成交 / 改单 / 记回补 / 沙盒 / 挂钩）合并成一个开关，
+   * V9.55：这一页所有编辑弹层（记成交 / 改单 / 记回补 / 挂钩）合并成一个开关，
    * 关掉后把页面滚回原处——不然改完一笔要从顶上重新往下找。
    */
   useScrollHold(
-    trade !== null || planRef !== null || execOrder !== null || sbKind !== null || hedgeRow !== null || sandboxHedgeRow !== null || execEdit !== null,
+    trade !== null || planRef !== null || execOrder !== null || hedgeRow !== null || execEdit !== null,
   )
-
-  const sbDefaults = {
-    date: todayIso(),
-    price: confirmedCents == null ? '8.10' : centsToYuan(confirmedCents),
-    qty: '100',
-  }
-  const sbEffectivePrice = toCents(inputOrDefault(sbPrice, sbDefaults.price))
-  const sbStep = cfg?.intervalCents ?? 0
-  const sbDerivedExtra = sbEffectivePrice === null || sbStep <= 0 ? null : sbEffectivePrice + (sbKind === 'sell' ? -sbStep : sbStep)
-  const sbDefaultExtra = sbDerivedExtra !== null && sbDerivedExtra > 0 ? centsToYuan(sbDerivedExtra) : ''
 
   function openPlan(
     kind: 'buy' | 'sell',
@@ -1141,78 +841,6 @@ export function OrdersPage({
     }catch(e){notificationOpen({message:'无法撤销',description:e instanceof Error?e.message:String(e),type:'error'})}
   }
 
-  function openSandboxForm(kind: SandboxKind) {
-    setSbKind(kind)
-    setSbDate(todayIso())
-    // V9.79：价/量留空，placeholder 就是默认值（昨收、100 股、按间隔推的另一侧价）。
-    setSbPrice('')
-    setSbQty('')
-    setSbExtra('')
-  }
-
-  function saveSandboxForm() {
-    if (!sbKind) return
-    const serial = isoToSerial(inputOrDefault(sbDate, sbDefaults.date))
-    const p = toCents(inputOrDefault(sbPrice, sbDefaults.price))
-    const q = Number(inputOrDefault(sbQty, sbDefaults.qty))
-    const extraText = inputOrDefault(sbExtra, sbDefaultExtra)
-    const extra = extraText === '' ? null : toCents(extraText)
-    try {
-      if (serial === null) throw new Error('日期写成 YYYY-MM-DD，或点日历选')
-      if (p === null || p <= 0) throw new Error('价格要填大于 0 的数')
-      if (!Number.isInteger(q) || q <= 0) throw new Error('股数要填正整数')
-      if (extraText !== '' && (extra === null || extra <= 0)) {
-        throw new Error(sbKind === 'sell' ? '回补价要填大于 0 的数' : '目标售价要填大于 0 的数')
-      }
-      addSandboxItem({
-        kind: sbKind,
-        stockName: effectiveStock,
-        date: serialToIso(serial) ?? sbDate,
-        priceCents: p,
-        qty: q,
-        targetPriceCents: sbKind === 'buy' ? extra : null,
-        rebuyPriceCents: sbKind === 'sell' ? extra : null,
-      })
-      notificationOpen({
-        message: '已加入沙盒',
-        description:
-          sbKind === 'sell'
-            ? '模拟待买只用于预演；点右侧「记为成交」才写进明细'
-            : '模拟待卖只用于预演；点右侧「记为成交」才写进明细',
-        type: 'success',
-      })
-      setSbKind(null)
-    } catch (e) {
-      notificationOpen({ message: '加不进沙盒', description: e instanceof Error ? e.message : String(e), type: 'error' })
-    }
-  }
-
-  async function commitSandbox(item: SandboxItem) {
-    if (committing) return
-    setCommitting(item.id)
-    try {
-      const res = await commitSandboxItem(item.id)
-      if (res) {
-        notificationOpen({
-          message: '已记为成交',
-          description: `已写入明细（第 ${recordNo.total + res.committed} 笔）${
-            res.committed > 1 ? `，连同 ${res.committed - 1} 笔模拟批次一起转正` : ''
-          }`,
-          type: 'success',
-        })
-      }
-    } catch (e) {
-      notificationOpen({ message: '记为成交失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
-    } finally {
-      setCommitting(null)
-    }
-  }
-
-  function removeSandbox(item: SandboxItem) {
-    removeSandboxItem(item.id)
-    notificationOpen({ message: '已从沙盒移除', type: 'info' })
-  }
-
   function confirmClose() {
     const cents = toCents(lastClose)
     if (cents === null || cents <= 0) {
@@ -1228,16 +856,13 @@ export function OrdersPage({
       return
     }
     // 昨收按股票记在会话（V9.10）：切股 / 切页 / 刷新都保留，关标签页才清
-    patchOrdersSession({
-      closes: { ...ordersSession.closes, [effectiveStock]: lastClose },
-      confirmedCents: { ...ordersSession.confirmedCents, [effectiveStock]: cents },
-      overrides: dropStock(ordersSession.overrides, effectiveStock),
-    })
+    autoClose.cancel()
+    patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, lastClose, cents))
     setEditingLimit(false)
   }
 
   function copyList() {
-    const lines: string[] = [`${effectiveStock} 挂单清单${sandbox.active ? '（沙盒预览）' : ''}`]
+    const lines: string[] = [`${effectiveStock} 挂单清单`]
     if (range && confirmed && confirmed.stock === effectiveStock) {
       lines.push(
         `昨收 ${(confirmed.closeCents / 100).toFixed(2)} · 区间 ${(range.downCents / 100).toFixed(2)}~${(range.upCents / 100).toFixed(2)}`,
@@ -1282,7 +907,7 @@ export function OrdersPage({
       const p = r.planPriceCents ?? r.priceCents
       const q = r.planQty ?? r.qty
       rows.push([
-        r.sandbox ? '应该卖出（模拟）' : '应该卖出',
+        '应该卖出',
         sellRowShort(r),
         price(p),
         q,
@@ -1311,12 +936,12 @@ export function OrdersPage({
     )
   }
 
-  if (!sandbox.active && ledger.targets.length === 0 && ledger.orders.length === 0 && nextRound.length === 0) {
+  if (ledger.targets.length === 0 && ledger.orders.length === 0 && nextRound.length === 0) {
     return (
       <Card>
         <div className="empty-box">
           <strong>没有可挂的单</strong>
-          先去「管理 · 导入」把交易记录写进本地；想先预演，可以打开页面右上角的「沙盒」。
+          先去「管理 · 导入」把交易记录写进本地。
         </div>
       </Card>
     )
@@ -1360,7 +985,6 @@ export function OrdersPage({
                 ) : (
                   <span className="oc-piece oc-muted">涨跌停未确认</span>
                 )}
-                {sandbox.active && <span className="oc-chip">沙盒</span>}
                 <span className="oc-expand" aria-hidden="true">▾</span>
               </>
             )}
@@ -1373,72 +997,10 @@ export function OrdersPage({
       <div className="page-title">
         <h2>挂单</h2>
         <div className="row" style={{ gap: 6 }}>
-          <Button
-            size="small"
-            type={sandbox.active ? 'primary' : 'default'}
-            data-sandbox-toggle
-            onClick={() => transitionView(() => {
-              setSandboxActive(!sandbox.active)
-              setSandboxHedgeRow(null)
-            })}
-          >
-            {sandbox.active ? '退出沙盒' : '沙盒'}
-          </Button>
           <Button size="small" onClick={copyList}>复制</Button>
           <Button size="small" onClick={exportCsv}>CSV</Button>
         </div>
       </div>
-
-      {/* 0. 沙盒预览条：模拟条目只改这里的数字与概览图，不动真实台账 */}
-      {sandbox.active && (
-        <Card className="sandbox-panel" data-testid="sandbox-panel">
-          <div className="sec-head">
-            <strong>沙盒预览</strong>
-            <Tag size="small" variant="soft" color="purple">未写库</Tag>
-            <div className="spacer" />
-            {/* V9.58：模拟入口从原待买/待卖卡挪进沙盒面板，三组卡片不再各挂一套 */}
-            <Button size="small" type="text" data-action="sandbox-add-sell" onClick={() => openSandboxForm('sell')}>
-              ＋ 模拟待买
-            </Button>
-            <Button size="small" type="text" data-action="sandbox-add-buy" onClick={() => openSandboxForm('buy')}>
-              ＋ 模拟待卖
-            </Button>
-            {goOverview && (
-              <Button size="small" onClick={goOverview}>去概览看树</Button>
-            )}
-            <Button size="small" onClick={clearSandbox}>清空模拟</Button>
-          </div>
-          <div className="grid-4 metric-strip two-col">
-            <div>
-              <div className="k">已实现盈利</div>
-              <div className={`v money ${tone(summary?.profitCents ?? 0)}`} data-sandbox-metric="profit">
-                {signedMoney(summary?.profitCents ?? 0)}
-              </div>
-            </div>
-            <div>
-              <div className="k">理想可卖到</div>
-              <div className="v money" data-sandbox-metric="max">
-                {summary?.targetMaxPriceCents != null ? `${price(summary.targetMaxPriceCents)} 元` : '—'}
-              </div>
-            </div>
-            <div>
-              <div className="k">理想剩余可赚</div>
-              <div className={`v money ${tone(summary?.expectProfitCents ?? 0)}`} data-sandbox-metric="expect">
-                {signedMoney(summary?.expectProfitCents ?? 0)}
-              </div>
-            </div>
-            <div>
-              <div className="k">模拟条目</div>
-              <div className="v" data-sandbox-metric="count">{sandboxCount}</div>
-            </div>
-          </div>
-          <p className="tiny muted" style={{ margin: '8px 0 0' }}>
-            自动给出的待买/待卖也一起算进沙盒：加几条模拟单、再和真实/模拟买单挂钩，就能看到
-            已实现盈利、理想可卖到和剩余可赚怎么变。只有点每行右侧「记为成交」才写进明细，
-            其余刷新即清空。
-          </p>
-        </Card>
-      )}
 
       {/* 1. 选股 + 昨收 + 确认 */}
       <Card>
@@ -1461,23 +1023,16 @@ export function OrdersPage({
               className="grow"
               value={lastClose}
               onChange={(e) => {
-                patchOrdersSession({
-                  closes: { ...ordersSession.closes, [effectiveStock]: e.target.value },
-                  confirmedCents: dropStock(ordersSession.confirmedCents, effectiveStock),
-                  overrides: dropStock(ordersSession.overrides, effectiveStock),
-                  closeDates: dropStock(ordersSession.closeDates, effectiveStock),
-                })
+                const text = e.target.value
+                autoClose.cancel()
+                patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, text))
                 setEditingLimit(false)
               }}
               placeholder="昨收价，如 8.10"
               allowClear
               onClear={() => {
-                patchOrdersSession({
-                  closes: { ...ordersSession.closes, [effectiveStock]: '' },
-                  confirmedCents: dropStock(ordersSession.confirmedCents, effectiveStock),
-                  overrides: dropStock(ordersSession.overrides, effectiveStock),
-                  closeDates: dropStock(ordersSession.closeDates, effectiveStock),
-                })
+                autoClose.cancel()
+                patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, ''))
                 setEditingLimit(false)
               }}
               aria-label="昨收价"
@@ -1489,13 +1044,13 @@ export function OrdersPage({
               size="small"
               type="text"
               data-action="auto-close"
-              disabled={autoLoading}
-              onClick={() => void loadAutoClose(effectiveStock, { force: true, enroll: true })}
+              disabled={autoClose.loading}
+              onClick={() => void autoClose.refresh()}
             >
-              {autoLoading ? '获取中…' : '自动获取昨收'}
+              {autoClose.loading ? '获取中…' : '自动获取昨收'}
             </Button>
-            {autoHint && (
-              <span className="tiny muted" data-testid="auto-close-hint">{autoHint}</span>
+            {autoClose.hint && (
+              <span className="tiny muted" data-testid="auto-close-hint">{autoClose.hint}</span>
             )}
           </div>
 
@@ -1627,16 +1182,16 @@ export function OrdersPage({
           <span>上次最低未完成买单</span>
           <strong className="num" data-testid="buy-reference-price">{buyWindow.referenceCents !== null ? price(buyWindow.referenceCents) : '暂无'}</strong>
         </div>
-        <p className="tiny muted">取{sandbox.active ? '预览' : '当前'}仍有持仓的最低买入成本，含回补批次；卖光的批次不作参考。</p>
+        <p className="tiny muted">取当前仍有持仓的最低买入成本，含回补批次；卖光的批次不作参考。</p>
         <div className="buy-reference-values">
           <div><span className="k">下一档参考{cfg?.intervalCents ? `（间隔 ${price(cfg.intervalCents)}）` : ''}</span><b className="num" data-testid="next-buy-reference">{buyWindow.nextGridCents !== null ? price(buyWindow.nextGridCents) : '—'}</b></div>
           <div><span className="k">今日推荐买入范围</span><b className="num" data-testid="buy-window-range">{buyWindow.todayRange ? `${price(buyWindow.todayRange.downCents)} ~ ${price(buyWindow.todayRange.upCents)}` : range ? '无符合范围' : '先确认昨收与涨跌幅'}</b></div>
         </div>
         <p className="tiny muted" style={{ marginBottom: 0 }}>
           {buyWindow.referenceCents !== null ? `只推荐严格低于 ${price(buyWindow.referenceCents)} 且在今日涨跌幅区间内的现有档位；下一档仅供参考，不自动生成订单。` : '暂无未完成持仓，不猜测上一档价格；仅按已确认的今日涨跌幅区间筛选。'}
-          {(sandbox.active ? sbExcluded.length + levelExcluded.length : mustExcluded.length + bonusExcluded.length) > 0 && ' 较高或同价档位未纳入推荐，原欠股与回补记录仍在下方台账中保留。'}
+          {(mustExcluded.length + bonusExcluded.length) > 0 && ' 较高或同价档位未纳入推荐，原欠股与回补记录仍在下方台账中保留。'}
         </p>
-        {!sandbox.active && excludedBuyPlans.length > 0 && (
+        {excludedBuyPlans.length > 0 && (
           <details className="divider-top" data-testid="excluded-buy-plans">
             <summary className="tiny muted">{excludedBuyPlans.length} 条改单未纳入推荐 · 调整计划</summary>
             <p className="tiny muted">可调低或清除原改单；这里只管理计划，不提供成交入口。</p>
@@ -1663,7 +1218,7 @@ export function OrdersPage({
         </div>
         {sellShown.length === 0 ? (
           <div className="empty-box">
-            {sandbox.active ? '该股批次已全部卖完，沙盒面板可加模拟待卖' : '今日没有可挂的卖单'}
+            今日没有可挂的卖单
           </div>
         ) : (
           <div className="data-block">{sellShown.map(sellLine)}</div>
@@ -1693,22 +1248,16 @@ export function OrdersPage({
         <div className="sec-head">
           <strong>应该买入</strong>
           <Tag size="small" variant="soft" color="app-red">
-            {sandbox.active ? sbMustIn.length : mustToday.length} 档
+            {mustToday.length} 档
           </Tag>
           <div className="spacer" />
           <span className="sec-sub">
             {effectiveStock}
-            {!sandbox.active && mustQty > 0 && ` · ${qty(mustQty)} 股`}
-            {(sandbox.active ? sbMustAmount : mustAmount) > 0 && ` · ${money(sandbox.active ? sbMustAmount : mustAmount)}`}
+            {mustQty > 0 && ` · ${qty(mustQty)} 股`}
+            {mustAmount > 0 && ` · ${money(mustAmount)}`}
           </span>
         </div>
-        {sandbox.active ? (
-          sbMustIn.length === 0 ? (
-            <div className="empty-box">{range ? '没有符合当前买入范围的欠股档位' : '先确认昨收与涨跌幅，再筛选推荐买入'}</div>
-          ) : (
-            <div className="data-block">{sbMustIn.map(sbBuyLine)}</div>
-          )
-        ) : mustRender.length === 0 ? (
+        {mustRender.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
           /* V9.95（用户口径）：应该买入里「已买回（回本链已完成）」的行不予显示——保留 DOM 供派生核对，界面上隐藏 */
@@ -1720,13 +1269,7 @@ export function OrdersPage({
             )}
           </div>
         )}
-        {sandbox.active && sbMustOut.length > 0 && (
-          <details className="divider-top" data-testid="must-out">
-            <summary className="tiny muted">区间外 · {outSummary(sbMustOut)}</summary>
-            <div className="data-block">{sbMustOut.map(sbBuyLine)}</div>
-          </details>
-        )}
-        {!sandbox.active && mustOut.length > 0 && (
+        {mustOut.length > 0 && (
           <details className="divider-top" data-testid="must-out">
             <summary className="tiny muted">区间外 · {outSummary(mustOut)}</summary>
             <div className="data-block">{mustOut.map(buySuggestionLine)}</div>
@@ -1750,43 +1293,27 @@ export function OrdersPage({
         <div className="sec-head">
           <strong>锦上添花</strong>
           <Tag size="small" variant="soft" color="app-blue">
-            {sandbox.active ? sbBonusIn.length + levelIn.length : bonusToday.length} 档
+            {bonusToday.length} 档
           </Tag>
           <div className="spacer" />
           <span className="sec-sub">
             {effectiveStock}
-            {!sandbox.active && bonusQty > 0 && ` · ${qty(bonusQty)} 股`}
-            {(sandbox.active ? sbBonusAmount : bonusAmount) > 0 && ` · ${money(sandbox.active ? sbBonusAmount : bonusAmount)}`}
+            {bonusQty > 0 && ` · ${qty(bonusQty)} 股`}
+            {bonusAmount > 0 && ` · ${money(bonusAmount)}`}
           </span>
         </div>
-        {sandbox.active ? (
-          sbBonusIn.length + levelIn.length === 0 ? (
-            <div className="empty-box">{range ? '没有符合当前买入范围的再买档位' : '先确认昨收与涨跌幅，再筛选锦上添花'}</div>
-          ) : (
-            <>
-              <div className="data-block">{sbBonusRows.map((r) => 'orderId' in r ? sbBuyLine(r) : levelLine(r, true))}</div>
-            </>
-          )
-        ) : bonusToday.length === 0 ? (
+        {bonusToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('bonus')}</div>
         ) : (
           <div className="data-block">{bonusToday.map(buySuggestionLine)}</div>
         )}
-        {sandbox.active && sbBonusOut.length + levelOut.length > 0 && (
-          <details className="divider-top" data-testid="bonus-out">
-            <summary className="tiny muted">区间外 · {outSummary([...sbBonusOut, ...levelOut])}</summary>
-            <div className="data-block">
-              {sbBonusOutRows.map((r) => 'orderId' in r ? sbBuyLine(r) : levelLine(r, false))}
-            </div>
-          </details>
-        )}
-        {!sandbox.active && bonusOut.length > 0 && (
+        {bonusOut.length > 0 && (
           <details className="divider-top" data-testid="bonus-out">
             <summary className="tiny muted">区间外 · {outSummary(bonusOut)}</summary>
             <div className="data-block">{bonusOut.map(buySuggestionLine)}</div>
           </details>
         )}
-        {!sandbox.active && baseTDonePriceGroups.length > 0 && (
+        {baseTDonePriceGroups.length > 0 && (
           <details className="divider-top base-t-done-section" data-testid="base-t-done-section" open>
             <summary className="tiny muted">已完成底仓做T · {baseTDonePriceGroups.length} 轮</summary>
             <div className="data-block">
@@ -1845,32 +1372,29 @@ export function OrdersPage({
           <summary className="tiny muted">台账 · 逐笔回补 {orders.length} 条（状态 / 撤销 / 挂钩）</summary>
           {orders.length === 0 ? (
             <div className="empty-box">
-              {sandbox.active ? '该股没有待买单，沙盒面板可加一条模拟待买' : '该股没有待买单'}
+              该股没有待买单
             </div>
           ) : (
             <div className="data-block">
               {orderedRebuys.map((o) => {
                 const z = zone(o.rebuyPriceCents)
-                const sim = sandboxByRow.get(o.sourceRow)
                 const link = view.effectiveHedges.find((h) => h.sellRow === o.sourceRow && h.items.length > 0)
                 const source = tradeSourceLink(o.stockName, [o.sourceRow], sourceIndex)
                 // V9.75：逐笔台账里的底仓做T未完成买单同样加粗，方便和挂单区对上。
                 const baseTBuy = o.strategyMode === 'baseT' && o.remainingQty > 0
                 // 逐笔列出这笔回补单已经记录的回补成交（先卖后买部分回补后可逐笔改/删）
-                const relatedExecs = sim ? [] : executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
+                const relatedExecs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
                 return (
                   <div
                     key={o.id}
-                    className={`line${baseTBuy ? ' base-t-buy' : ''}${sim ? ' sandbox-row' : source.query ? ' clickable' : ''}`}
+                    className={`line${baseTBuy ? ' base-t-buy' : ''}${source.query ? ' clickable' : ''}`}
                     data-row={o.sourceRow}
                     data-base-t-buy={baseTBuy ? '1' : undefined}
-                    data-sandbox-row={sim ? o.sourceRow : undefined}
                     data-anim={justRebought.has(o.sourceRow) ? 'done' : undefined}
-                    onClick={sim ? undefined : () => openSources(source)}
+                    onClick={() => openSources(source)}
                   >
                     <div className="left">
                       <div className="t1 num">
-                        {sim && <span className="sandbox-mark">模拟 · </span>}
                         {price(o.rebuyPriceCents)}
                         <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
                           {' '}× {qty(o.remainingQty)} 股
@@ -1884,15 +1408,15 @@ export function OrdersPage({
                         </span>
                       </div>
                       <div className="t2">
-                        {sim ? `沙盒模拟单 · 计划 ${o.baseQty}` : `${recordNoLabel(o.sourceRow, recordNo)} · 计划 ${o.baseQty}`}
+                        {`${recordNoLabel(o.sourceRow, recordNo)} · 计划 ${o.baseQty}`}
                         {o.rewardQty > 0 && ` + 奖励 ${o.rewardQty}`}
                         {o.execQty > 0 && ` · 已回补 ${o.execQty}`}
                         {/* V9.33：这笔卖已挂到高位买单上，那这张买入单其实可以撤（买了也会自动解挂） */}
-                        {link && !sim && ' · 已挂高位，这张买单可撤'}
-                        {sim ? ' · 只用于沙盒预览' : ` · 组池 ${money(o.grossProfitCents)} / ${o.hands} 手`}
+                        {link && ' · 已挂高位，这张买单可撤'}
+                        {` · 组池 ${money(o.grossProfitCents)} / ${o.hands} 手`}
                       </div>
                       <div className="tag-row" style={{ marginTop: 4 }}>
-                        {!sim && <SourceDetails link={source} goTrades={goTrades} />}
+                        <SourceDetails link={source} goTrades={goTrades} />
                         {/* V9.54：先卖后买的待买单独标出来（明细页/明细卡同一个标签），敞口照旧提醒 */}
                         {o.sellFirst ? (
                           <Tag size="small" variant="soft" color="app-teal" data-testid="rebuys-sell-first">先卖后买</Tag>
@@ -1911,46 +1435,21 @@ export function OrdersPage({
                         >
                           {z}
                         </Tag>
-                        {!sim && o.remainingQty > 0 && <Button data-emphasis="true" size="small" data-action="rebuy-execution" onClick={stopWith(()=>openExec(o))}>记成交</Button>}
-                        {!sim && o.execQty > 0 && (
+                        {o.remainingQty > 0 && <Button data-emphasis="true" size="small" data-action="rebuy-execution" onClick={stopWith(()=>openExec(o))}>记成交</Button>}
+                        {o.execQty > 0 && (
                           <Button size="small" type="text" onClick={stopWith(() => void undoExec(o.id))}>撤销最后一笔</Button>
                         )}
                         {/* V9.30 裸卖待挂钩：还没回补的裸卖，点一下就能挂到未完成买单上 */}
-                        {sim ? (
-                          <>
-                            <Tag
-                              size="small"
-                              variant="soft"
-                              color={link ? 'app-teal' : 'app-yellow'}
-                              onClick={stopWith(() => setSandboxHedgeRow(o.sourceRow))}
-                              className="hedge-entry"
-                              data-sandbox-hedge={o.sourceRow}
-                            >
-                              {link ? '模拟已挂钩 · 改挂' : '模拟待挂钩'}
-                            </Tag>
-                            <Button
-                              size="small"
-                              type="primary" data-emphasis="true"
-                              data-action="sandbox-commit"
-                              disabled={committing === sim.id}
-                              onClick={stopWith(() => void commitSandbox(sim))}
-                            >
-                              记为成交
-                            </Button>
-                            <Button size="small" type="text" onClick={stopWith(() => removeSandbox(sim))}>删除</Button>
-                          </>
-                        ) : (
-                          nakedOpenRows.has(o.sourceRow) && (
-                            <Tag
-                              size="small"
-                              variant="soft"
-                              color={link ? 'app-teal' : 'app-yellow'}
-                              onClick={stopWith(() => setHedgeRow(o.sourceRow))}
-                              className="hedge-entry"
-                            >
-                              {link ? '已挂钩 · 改挂' : '裸卖待挂钩'}
-                            </Tag>
-                          )
+                        {nakedOpenRows.has(o.sourceRow) && (
+                          <Tag
+                            size="small"
+                            variant="soft"
+                            color={link ? 'app-teal' : 'app-yellow'}
+                            onClick={stopWith(() => setHedgeRow(o.sourceRow))}
+                            className="hedge-entry"
+                          >
+                            {link ? '已挂钩 · 改挂' : '裸卖待挂钩'}
+                          </Tag>
                         )}
                       </div>
                       {relatedExecs.length > 0 && (
@@ -2131,78 +1630,11 @@ export function OrdersPage({
         )}
       </Modal>
 
-      <Modal
-        open={sbKind !== null}
-        title={sbKind === 'sell' ? '模拟一笔待买（先卖后买）' : '模拟一笔待卖（假设买入）'}
-        typewriter={false}
-        onClose={() => setSbKind(null)}
-        footer={
-          <div className="row nowrap" style={{ gap: 8 }}>
-            <Button type="primary" data-emphasis="true" style={{ flex: 1 }} data-action="sandbox-save" onClick={saveSandboxForm}>
-              加到沙盒
-            </Button>
-            <Button onClick={() => setSbKind(null)}>取消</Button>
-          </div>
-        }
-      >
-        {sbKind && (
-          <div className="stack tight" onKeyDown={enterSubmit(saveSandboxForm)}>
-            <p className="hint-block" style={{ margin: 0 }}>
-              {sbKind === 'sell'
-                ? `只做预览：${effectiveStock} 先按成交价卖出一笔，再按回补价留一张待买单；还能挂到未卖的高位批次上预演这笔亏损。`
-                : `只做预览：${effectiveStock} 假设买入一批，目标价出现在待卖里，也能被模拟的「先卖后买」挂在头上。`}
-              点这一行的「记为成交」之前，不写明细、不进备份。
-            </p>
-            <div className="form-grid">
-              <label>
-                <span>{sbKind === 'sell' ? '卖出日期' : '买入日期'}</span>
-                <DateField value={sbDate} placeholder={sbDefaults.date} onChange={setSbDate} data-field="sandboxDate" aria-label="沙盒日期" />
-              </label>
-              <label>
-                <span>{sbKind === 'sell' ? '卖出成交价' : '买入价'}</span>
-                <Input
-                  value={sbPrice}
-                  onChange={(e) => setSbPrice(e.target.value)}
-                  data-field="sandboxPrice"
-                  placeholder={sbDefaults.price}
-                />
-              </label>
-              <label>
-                <span>股数</span>
-                <Input
-                  value={sbQty}
-                  onChange={(e) => setSbQty(e.target.value)}
-                  data-field="sandboxQty"
-                  placeholder={sbDefaults.qty}
-                />
-              </label>
-              <label>
-                <span>{sbKind === 'sell' ? '回补价 P（可空，按间隔推）' : '目标售价（可空，按间隔推）'}</span>
-                <Input
-                  value={sbExtra}
-                  placeholder={sbDefaultExtra || '按该股间隔推导'}
-                  onChange={(e) => setSbExtra(e.target.value)}
-                  data-field="sandboxExtra"
-                />
-              </label>
-            </div>
-            <p className="tiny muted" style={{ margin: 0 }}>
-              留空采用框内默认值。
-              {sbKind === 'sell'
-                ? '回补价留空时，按「卖出价 − 该股间隔」自动生成待买。'
-                : '目标价留空时，按「买入价 + 该股间隔」自动生成待卖。'}
-            </p>
-          </div>
-        )}
-      </Modal>
-
       {/* 回补成交逐笔：行内编辑 / 删除（先卖后买部分回补后可改价改量或删掉重挂） */}
       {execEdit && <RebuyExecModal editing={execEdit} startDelete={execEditDelete} onClose={() => { setExecEdit(null); setExecEditDelete(false) }} />}
 
       {/* V9.30 裸卖待挂钩弹层（与明细页同一个面板） */}
       <HedgeSheet sellRow={hedgeRow} onClose={() => setHedgeRow(null)} />
-      {/* 沙盒模拟行的挂钩预演：只改模拟挂钩 */}
-      <HedgeSheet sellRow={sandboxHedgeRow} onClose={() => setSandboxHedgeRow(null)} mode="sandbox" />
     </div>
   )
 }

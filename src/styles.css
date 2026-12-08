@@ -1877,33 +1877,8 @@ button:not(:disabled):active {
   }
 }
 
-/* ---------- 沙盒模式（V9.39）：模拟条目不写库，用紫色虚线把它和真实台账分开 ---------- */
-.sandbox-mark { color: #8a5bd6; font-weight: 600; }
-/* V9.45：合并同价买单的提醒行前缀（与沙盒紫区分开，用暖棕） */
+/* V9.45：合并同价买单的提醒行前缀（暖棕） */
 .merge-mark { color: #b07a3a; font-weight: 600; }
-.line.sandbox-row {
-  cursor: default;
-  padding-left: 8px;
-  border-radius: 0 6px 6px 0;
-  border-left: 3px dashed rgba(138, 91, 214, 0.6);
-  background-image: linear-gradient(90deg, rgba(138, 91, 214, 0.06), transparent 46%);
-}
-.sandbox-panel { box-shadow: inset 0 0 0 1px rgba(138, 91, 214, 0.28); }
-.sandbox-banner { box-shadow: inset 0 0 0 1px rgba(138, 91, 214, 0.34); }
-.sandbox-deltas { display: flex; flex-wrap: wrap; gap: 8px; }
-.sandbox-delta {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(138, 91, 214, 0.08);
-  font-size: 12px;
-}
-.sandbox-delta .k { font-size: 11px; color: var(--animal-text-color-secondary, #9f927d); }
-.sandbox-delta .was { text-decoration: line-through; opacity: 0.55; font-variant-numeric: tabular-nums; }
-.sandbox-delta .arrow { opacity: 0.45; }
-.sandbox-delta b { font-variant-numeric: tabular-nums; }
 
 /* 默认扁平；只有明确标记的关键执行操作使用阴影。
    覆盖组件库自带的悬浮/按下阴影与位移，避免Tab选中后自动变成立体按钮。
