@@ -15,6 +15,7 @@ import type { ManualInput } from '../domain/manual'
 import { inputOrDefault, manualFormDefaults, resolveManualForm } from '../domain/formDefaults'
 import type { BuySplit, RawRecord, RepairChain, SellExecution } from '../domain/types'
 import { buildSellLevelProfit, dominantSellPriceCents } from '../domain/sellLevelProfit'
+import { buildTradeDataGroups } from '../domain/tradeDataGroups'
 import { isoDate, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
 import { replaceRoute, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
@@ -559,6 +560,22 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     return s.remainingQty === 0 && s.boughtQty === r.sell.qty
   }
   const currentBaseTDone = current !== null && baseTDoneOf(current)
+  /** V9.105（用户口径）：抽屉「成交数据」按成交组逐行——每组 买入价×买入数量｜卖出价×卖出数量｜累计盈利｜买入日期-卖出日期 */
+  const currentProfitCents = current === null ? null
+    : currentPureT ? currentPureTProfit
+      : currentBaseT ? currentBaseTSummary?.profitCents ?? null
+        : current.sell?.profitCents ?? null
+  const tradeDataGroups = current === null ? [] : buildTradeDataGroups({
+    sourceRow: current.rec.sourceRow,
+    buyPriceCents: current.rec.buyPriceCents,
+    buyQty: current.lot?.qty ?? current.rec.buyQtyRaw,
+    buyDate: current.lot?.buyDate ?? serialToIso(current.rec.buyDateSerial),
+    profitCents: currentProfitCents,
+    sells: ledger.sells,
+    profitOf: (sell) => currentPureT ? simpleTProfitCents(sell)
+      : currentBaseT ? currentBaseTSummary?.profitCents ?? null
+        : sell.profitCents,
+  })
   /** 可切换模式：先卖后买、不是来源批次的子卖出、未删除、未自动判定为单纯做T（已完整买回） */
   const canSwitchMode = current !== null && !current.rec.deletedAt && !current.rec.soldLotId
     && current.sell?.sellBeforeBuy === true && !currentPureT
@@ -1303,9 +1320,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               kind={kind}
               done={done}
               ordinalText={ordinalText}
-              // m00139：全部回补的底仓做T不提供左滑删除；V9.79 改成露出「编辑」——
-              // 子单填错（价/量/日期）时不必先点开详情再找按钮。
-              onSwipeEdit={baseTDoneOf(r) ? () => open(r) : undefined}
+              // V9.106：所有条目左滑都露出「编辑」（与删除并排）；全部回补的底仓做T没有删除
+              // （V9.79 起没有删除入口），只露编辑去改子单（见 TradeItem 的 onSwipeEdit）。
+              onSwipeEdit={() => open(r)}
               onSwipeDelete={baseTDoneOf(r) ? undefined : () => {
                 // 行上左滑直接删/恢复：不必先打开详情抽屉。已删除行露出的是「恢复」。
                 if (r.rec.deletedAt) void onRestore(r.rec.sourceRow)
@@ -1533,7 +1550,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 {!currentPureT && levelProfitOf(current) && !current.rec.deletedAt && <LevelProfit {...levelProfitOf(current)!} />}
                 {!currentPureT && current.sell?.hedgedHold === true && (
                   <p className="tiny muted" style={{ margin: '0 0 4px' }}>
-                    已挂钩：盈利暂缓计算——买回后由高位批次按卖出价了结，亏损进「回本链」，
+                    已挂钩 · {current.sell.rebuyStatus === 'pending' ? '待回补' : '已回补'}——买回后由高位批次按卖出价了结，亏损进「回本链」，
                     靠低位继续做T的价差冲平；一直不买回则挂钩暂记就是真实亏损。
                   </p>
                 )}
@@ -1933,51 +1950,31 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                   )}
                 </div>
 
-                {/* 买入日期→实现盈利两列是回溯数据，用户口径：挪到弹窗最下方，上方先给可操作/关键信息 */}
-                <div className="divider-top detail-kv-wrap">
+                {/* V9.105（用户口径）：成交数据改一行一组——买入价×买入数量｜卖出价格×卖出数量｜累计盈利｜买入日期-卖出日期 */}
+                <div className="divider-top detail-trade-data">
                   <div className="sec-head sm">
                     <strong>成交数据</strong>
                   </div>
-                  <div className="detail-kv">
-                    <div className="item">
-                      <div className="k">买入日期</div>
-                      <div className="v">{isoDate(current.lot?.buyDate ?? serialToIso(current.rec.buyDateSerial))}</div>
-                    </div>
-                    <div className="item">
-                      <div className="k">买入价 / 份额</div>
-                      <div className="v">
-                        {price(current.rec.buyPriceCents)} / {qty(current.lot?.qty ?? current.rec.buyQtyRaw)}
+                  <div className="trade-data-groups" data-testid="trade-data-groups">
+                    {tradeDataGroups.map((g) => (
+                      <div className="trade-data-group" data-testid="trade-data-group" data-key={g.key} key={g.key}>
+                        <span className="tdg-main">
+                          <span className="tdg-seg tdg-buy">{price(g.buyPriceCents)}×{qty(g.buyQty)}</span>
+                          <span className="tdg-bar">｜</span>
+                          <span className="tdg-seg tdg-sell">{g.sellPriceCents === null ? '—' : `${price(g.sellPriceCents)}×${qty(g.sellQty)}`}</span>
+                          <span className="tdg-bar">｜</span>
+                          <span className={`tdg-seg tdg-profit num ${tone(g.profitCents)}`}>累计盈利 {signedMoney(g.profitCents)}</span>
+                        </span>
+                        <span className="tdg-dates">
+                          <span className="tdg-bar">｜</span>
+                          <span className="tdg-seg tdg-date">{g.buyDate ?? '—'}-{g.sellDate ?? '—'}</span>
+                        </span>
                       </div>
-                    </div>
-                    <div className="item">
-                      <div className="k">目标售价</div>
-                      <div className="v">{price(current.lot?.targetPriceCents ?? current.rec.targetPriceCents)}</div>
-                    </div>
-                    <div className="item">
-                      <div className="k">回补价 P</div>
-                      <div className="v">{price(current.rec.earlyBuyPriceCents)}</div>
-                    </div>
-                    <div className="item">
-                      <div className="k">已卖 / 剩余</div>
-                      <div className="v">
-                        {qty(current.rec.soldQty)} / {current.lot ? qty(current.lot.remainingQty) : '—'}
-                      </div>
-                    </div>
-                    <div className="item">
-                      <div className="k">成交价</div>
-                      <div className="v">{price(current.sell?.priceCents)}</div>
-                    </div>
-                    <div className="item">
-                      <div className="k">卖出日期</div>
-                      <div className="v">{current.sell ? isoDate(current.sell.soldAt) : '—'}</div>
-                    </div>
-                    <div className="item">
-                      <div className="k">{currentPureT || currentBaseT ? '做T盈利' : '实现盈利'}</div>
-                      <div className={`v ${tone(currentPureT ? currentPureTProfit : currentBaseT ? currentBaseTSummary?.profitCents ?? null : current.sell?.profitCents ?? null)}`}>
-                        {signedMoney(currentPureT ? currentPureTProfit : currentBaseT ? currentBaseTSummary?.profitCents ?? null : current.sell?.profitCents)}
-                      </div>
-                    </div>
+                    ))}
                   </div>
+                  <p className="tiny muted detail-trade-extra">
+                    目标售价 {price(current.lot?.targetPriceCents ?? current.rec.targetPriceCents)} · 回补价 P {price(current.rec.earlyBuyPriceCents)} · 已卖 / 剩余 {qty(current.rec.soldQty)} / {current.lot ? qty(current.lot.remainingQty) : '—'}
+                  </p>
                 </div>
               </>
             )}

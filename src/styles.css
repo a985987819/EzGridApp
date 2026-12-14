@@ -390,11 +390,16 @@ button { font-family: inherit; }
   margin: -3px -4px -8px;
 }
 .trade-swipe[data-swipe='off'] { display: contents; }
-.trade-swipe-action {
+/* V9.106：左滑动作容器可并排（编辑 + 删除）；动作按钮不再各自绝对定位 */
+.trade-swipe-actions {
   position: absolute;
   top: 3px;
   right: 4px;
   bottom: 8px;
+  display: flex;
+  gap: 6px;
+}
+.trade-swipe-action {
   width: 72px;
   border: 0;
   border-radius: 12px;
@@ -634,9 +639,14 @@ button { font-family: inherit; }
 .pricegrid tr:active td { background: rgba(25, 200, 185, 0.08); }
 
 /* ---------- 抽屉里的明细 ---------- */
-.detail-kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 12px; }
-.detail-kv .item .k { font-size: 11px; color: var(--animal-text-color-secondary, #9f927d); }
-.detail-kv .item .v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* V9.105：成交数据一行一组——买入价×买入数量｜卖出价格×卖出数量｜累计盈利｜买入日期-卖出日期 */
+.detail-trade-data .trade-data-groups { display: flex; flex-direction: column; gap: 6px; }
+.detail-trade-data .trade-data-group { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.detail-trade-data .trade-data-group .tdg-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.detail-trade-data .trade-data-group .tdg-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.detail-trade-data .trade-data-group .tdg-bar { color: var(--animal-text-color-secondary, #9f927d); font-weight: 400; }
+.detail-trade-data .trade-data-group .tdg-date { font-size: 12px; font-weight: 400; color: var(--animal-text-color-secondary, #9f927d); }
+.detail-trade-data .detail-trade-extra { margin: 6px 0 0; }
 
 .form-grid { display: flex; flex-direction: column; gap: 10px; }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }

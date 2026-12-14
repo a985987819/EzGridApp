@@ -5,7 +5,7 @@
  * 红 = 待卖（目标价 / 剩余量），蓝 = 待回补买（买入 / 回补价 + 量），已完成不标色。
  */
 import { Card, Tag } from '../ui/kit'
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
 import type { TradeKind } from '../domain/tradeKind'
@@ -79,7 +79,7 @@ export function TradeItem({
   /**
    * V9.79：左滑露出「编辑」——底仓做T全部回补的行没有删除入口（已锁定），
    * 但子单填错了还得能改，所以改成露出编辑、打开详情去改子单。
-   * 与 onSwipeDelete 互斥（同一时刻只露一个动作）。
+   * V9.106：所有条目左滑都露出「编辑」，与 onSwipeDelete 并排（可同时存在）。
    */
   onSwipeEdit?: () => void
 }) {
@@ -93,16 +93,17 @@ export function TradeItem({
   const stateCls = holding ? ' pending-sell' : awaitingBuy ? ' pending-buy' : ''
   const targetP = lot?.targetPriceCents ?? rec.targetPriceCents
 
-  // —— 左滑动作（删除 / 编辑）：给出 onSwipeDelete 或 onSwipeEdit 时启用 ——
-  const swipeAction = onSwipeDelete ? 'delete' : onSwipeEdit ? 'edit' : null
-  const REVEAL = 76
+  // —— 左滑动作（删除 / 编辑）：给出 onSwipeDelete 或 onSwipeEdit 时启用，二者并排 ——
+  const swipeActionCount = (onSwipeEdit ? 1 : 0) + (onSwipeDelete ? 1 : 0)
+  const swipeEnabled = swipeActionCount > 0
+  const REVEAL = swipeActionCount * 72 + Math.max(0, swipeActionCount - 1) * 6
   const [dx, setDx] = useState(0)
   const drag = useRef<{ x: number; y: number; axis: 'x' | 'y' | '?'; baseDx: number } | null>(null)
   /** V9.73：滑动后浏览器可能补一个 click，别让它把刚露出的按钮又收回去 */
   const movedRef = useRef(false)
   const suppressClick = useRef(false)
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!swipeAction || (e.pointerType === 'mouse' && e.button !== 0)) return
+    if (!swipeEnabled || (e.pointerType === 'mouse' && e.button !== 0)) return
     drag.current = { x: e.clientX, y: e.clientY, axis: '?', baseDx: dx }
     movedRef.current = false
   }
@@ -119,8 +120,8 @@ export function TradeItem({
     if (Math.abs(mx) >= 8) movedRef.current = true
     // V9.74：从当前露出量继续拖——按钮露出后向右滑是连续收回，而不是第一下就弹回去
     const raw = d.baseDx + mx
-    // 已删除行只允许右滑露出「恢复」，未删除行只允许左滑露出「删除」
-    const next = deleted ? Math.min(REVEAL, Math.max(0, raw)) : Math.max(-REVEAL, Math.min(0, raw))
+    // 统一左滑露出动作（V9.106：删除/编辑并排，已删除行的「恢复」也走左滑）
+    const next = Math.max(-REVEAL, Math.min(0, raw))
     setDx(next)
   }
   const onPointerUp = () => {
@@ -130,17 +131,22 @@ export function TradeItem({
       suppressClick.current = true
       window.setTimeout(() => { suppressClick.current = false }, 400)
     }
-    setDx((cur) => (Math.abs(cur) >= REVEAL / 2 ? (deleted ? REVEAL : -REVEAL) : 0))
+    setDx((cur) => (Math.abs(cur) >= REVEAL / 2 ? -REVEAL : 0))
   }
   const revealed = Math.abs(dx) >= REVEAL / 2
   // V9.73：左滑进度——动作按钮随之从小浮起并长到整行高
   const swipeProgress = Math.min(1, Math.abs(dx) / REVEAL)
-  const actionRgb = swipeAction === 'edit' ? '43, 122, 233' : deleted ? '25, 200, 185' : '208, 69, 63'
+  const actionStyle = (rgb: string): CSSProperties => ({
+    transform: `scale(${0.48 + swipeProgress * 0.52})`,
+    opacity: swipeProgress,
+    pointerEvents: revealed ? 'auto' : 'none',
+    boxShadow: `0 ${4 + 10 * swipeProgress}px ${10 + 16 * swipeProgress}px rgba(${rgb}, ${0.16 + 0.22 * swipeProgress})`,
+  })
 
   return (
     <div
       className="trade-swipe"
-      data-swipe={swipeAction ? 'enabled' : 'off'}
+      data-swipe={swipeEnabled ? 'enabled' : 'off'}
       data-swiping={dx !== 0 ? '1' : undefined}
       data-revealed={revealed ? '1' : undefined}
       onPointerDown={onPointerDown}
@@ -148,27 +154,43 @@ export function TradeItem({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
     >
-      {swipeAction && (
-        <button
-          type="button"
-          className={`trade-swipe-action${deleted && swipeAction === 'delete' ? ' restore' : ''}${swipeAction === 'edit' ? ' edit' : ''}`}
-          tabIndex={revealed ? 0 : -1}
-          aria-hidden={!revealed}
-          style={{
-            transform: `scale(${0.48 + swipeProgress * 0.52})`,
-            opacity: swipeProgress,
-            pointerEvents: revealed ? 'auto' : 'none',
-            boxShadow: `0 ${4 + 10 * swipeProgress}px ${10 + 16 * swipeProgress}px rgba(${actionRgb}, ${0.16 + 0.22 * swipeProgress})`,
-          }}
-          onClick={(e) => {
-            e.stopPropagation()
-            setDx(0)
-            if (swipeAction === 'edit') onSwipeEdit?.()
-            else onSwipeDelete?.()
-          }}
-        >
-          {swipeAction === 'edit' ? '编辑' : deleted ? '恢复' : '删除'}
-        </button>
+      {swipeEnabled && (
+        <div className="trade-swipe-actions">
+          {onSwipeEdit && (
+            <button
+              type="button"
+              className="trade-swipe-action edit"
+              tabIndex={revealed ? 0 : -1}
+              aria-hidden={!revealed}
+              aria-label="编辑"
+              style={actionStyle('43, 122, 233')}
+              onClick={(e) => {
+                e.stopPropagation()
+                setDx(0)
+                onSwipeEdit()
+              }}
+            >
+              {/* 仅滑出时渲染文字：避免全局按文本找「编辑」按钮时命中隐藏的滑出按钮 */}
+              {dx !== 0 ? '编辑' : ''}
+            </button>
+          )}
+          {onSwipeDelete && (
+            <button
+              type="button"
+              className={`trade-swipe-action${deleted ? ' restore' : ''}`}
+              tabIndex={revealed ? 0 : -1}
+              aria-hidden={!revealed}
+              style={actionStyle(deleted ? '25, 200, 185' : '208, 69, 63')}
+              onClick={(e) => {
+                e.stopPropagation()
+                setDx(0)
+                onSwipeDelete()
+              }}
+            >
+              {deleted ? '恢复' : '删除'}
+            </button>
+          )}
+        </div>
       )}
       <div
         className="trade-swipe-front"
@@ -203,11 +225,11 @@ export function TradeItem({
         <div className="spacer" />
         {baseTDone && <span className="base-t-done" data-testid="base-t-done" title="已全部回补">✅</span>}
         <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
-          {/* V9.33：被全额挂住的裸卖盈利暂缓——写「暂缓」比写「—」更像回事
+          {/* V9.33：被全额挂住的裸卖盈利状态——V9.106 起不再写「暂缓」，按回补状态写「待回补 / 已回补」
               V9.70：底仓做T 用已实现价差覆盖（没有成交时显示 —） */}
           {profitCents !== undefined
             ? signedMoney(profitCents)
-            : sell ? (sell.hedgedHold ? '暂缓' : signedMoney(sell.profitCents)) : '—'}
+            : sell ? (sell.hedgedHold ? (sell.rebuyStatus === 'pending' ? '待回补' : '已回补') : signedMoney(sell.profitCents)) : '—'}
         </span>
       </div>
       {/* 中部信息一律默认色（V9.26.1）：方向语义交给左边框与右下角挂单角标 */}
