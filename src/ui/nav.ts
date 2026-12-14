@@ -32,7 +32,9 @@ export interface TradesQuery {
   sort?: string
   /** 显示已删除行 */
   del?: boolean
-  /** 放开「隐藏已完成」：默认隐藏已完成行，勾上 = 已完成的也显示 */
+  /** V9.107：隐藏已完成（默认不隐藏，只降透明度）；勾上 = 隐藏已完成行 */
+  hideDone?: boolean
+  /** 旧参数（V9.107 前：放开隐藏已完成），现已无效果，仅为旧链接兼容保留解析 */
   showDone?: boolean
 }
 
@@ -107,6 +109,7 @@ export function serializeTradesQuery(q: TradesQuery): string {
   if (ids.length) p.set('id', ids.join(','))
   if (q.sort) p.set('sort', q.sort)
   if (q.del) p.set('del', '1')
+  if (q.hideDone) p.set('hideDone', '1')
   if (q.showDone) p.set('showDone', '1')
   return p.toString()
 }
@@ -143,6 +146,7 @@ export function parseTradesQuery(search: string): TradesQuery {
   const sort = p.get('sort')
   if (sort) q.sort = sort
   if (p.get('del') === '1') q.del = true
+  if (p.get('hideDone') === '1') q.hideDone = true
   if (p.get('showDone') === '1') q.showDone = true
   return q
 }

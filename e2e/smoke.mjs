@@ -581,7 +581,7 @@ try {
         (soldHash.includes(`price=${repCents}`) || (soldHash.includes('priceLo=') && soldHash.includes('priceHi='))),
       soldHash,
     )
-    if (sp.lonely) check('枯枝跳转放开隐藏已完成（showDone=1）', soldHash.includes('showDone=1'), soldHash)
+    if (sp.lonely) check('枯枝跳转（V9.107 起默认不隐藏已完成，无需 showDone）', soldHash.startsWith('#/trades'), soldHash)
     check('清掉枯枝留下的筛选', await clickByText('[data-testid="active-chips"] .filter-chip', '清空筛选'))
     await sleep(400)
   }
@@ -641,13 +641,7 @@ try {
   const cardText = await evaluate(`document.querySelector('[data-row="63"] .dates')?.textContent.trim() ?? ''`)
   console.log('  R63 日期行:', cardText || '(无日期行)')
   check('R63 买卖日期都缺时不渲染日期行', cardText === '', cardText)
-  // R2 是已完成行，默认被「隐藏已完成」藏起来：临时放开再验证双日期显示与买卖配色
-  const toggleHideDoneHere = async () => {
-    const ok = await clickByText('.status-chips .filter-chip', '隐藏已完成')
-    await sleep(400)
-    return ok
-  }
-  check('临时放开「隐藏已完成」', await toggleHideDoneHere())
+  // V9.107：默认不隐藏已完成（只降透明度），R2 已完成行默认就在
   const r2Text = await evaluate(`document.querySelector('[data-row="2"] .dates')?.textContent.trim() ?? ''`)
   check('R2 两个日期都有值', /买入 \d{4}-\d{2}-\d{2}/.test(r2Text) && /卖出 \d{4}-\d{2}-\d{2}/.test(r2Text), r2Text)
   check(
@@ -661,7 +655,6 @@ try {
   check('待回补行待买蓝边框 + 挂买角标', Boolean(await evaluate(`Boolean(document.querySelector('.trade-item.pending-buy') && document.querySelector('.trade-item.pending-buy .order-chip.buy'))`)))
   check('R63 先卖后买是待买行（蓝边框）', Boolean(await evaluate(`Boolean(document.querySelector('[data-row="63"].pending-buy'))`)))
   check('挂单角标带价格与股数', Boolean(await evaluate(`(() => { const c = document.querySelector('.order-chip'); return Boolean(c && /\\d/.test(c.textContent) && c.textContent.includes('×')) })()`)))
-  check('恢复「隐藏已完成」', await toggleHideDoneHere())
 
   // 状态多选 chips（V9）：可叠加取交集，已生效条件 chip 可点掉，一键复位
   const toggleStatus = async (label) => {
@@ -671,8 +664,8 @@ try {
   }
   check('筛选「缺卖出日期」', await toggleStatus('缺卖出日期'))
   const sellMissingCount = await headCount()
-  // V9.5 起默认隐藏已完成：9 笔缺日期里的 5 笔（R44-50/57 中已卖完的）被排除，只剩待回补的 4 行
-  check('缺卖出日期 4 行（已完成的被默认隐藏）', sellMissingCount === 4, String(sellMissingCount))
+  // V9.107 起默认不隐藏已完成：9 笔缺日期全部可见（不再被默认隐藏）
+  check('缺卖出日期 9 行（默认不隐藏已完成）', sellMissingCount === 9, String(sellMissingCount))
   const hashWithStatus = await evaluate('location.hash')
   check('筛选写进 URL（S7）', hashWithStatus.includes('status=sellDateMissing'), hashWithStatus)
   check('叠加「缺买入日期」', await toggleStatus('缺买入日期'))
@@ -713,16 +706,15 @@ try {
   check('清掉先卖后买筛选', await clickByText('[data-testid="active-chips"] .filter-chip', '先卖后买'))
   await sleep(400)
 
-  // V9.5：默认隐藏已完成，chip 一键找回，URL 记住 showDone=1
-  // V9.46：奥佳华第 26/30 笔亏着清仓、当场成了回本链的锚点——还欠着账，不算完成，新口径保留先卖后买的实际回补持仓，33 → 36
-  check('默认隐藏已完成（62 行里可见 36 行）', allCount === 36, String(allCount))
-  check('点「隐藏已完成」chip 放开', await toggleStatus('隐藏已完成'))
-  const withDone = await headCount()
-  check('放开后已完成行回来（62 行）', withDone === 62, String(withDone))
-  check('URL 记住 showDone=1', (await evaluate('location.hash')).includes('showDone=1'), await evaluate('location.hash'))
-  check('已完成行出现（R2 已卖完）', Boolean(await evaluate(`Boolean(document.querySelector('[data-row="2"]'))`)))
-  check('再点恢复隐藏', await toggleStatus('隐藏已完成'))
-  check('恢复隐藏后回到 36 行', (await headCount()) === allCount, String(await headCount()))
+  // V9.107：默认不隐藏已完成（只降透明度），点「隐藏已完成」chip 才收起，URL 记住 hideDone=1
+  check('默认显示全部（62 行里可见 62 行）', allCount === 62, String(allCount))
+  check('已完成行默认可见且透明度降低（R2 已卖完）', Boolean(await evaluate(`(() => { const el = document.querySelector('[data-row="2"]'); return Boolean(el) && Number(getComputedStyle(el).opacity) < 0.99 })()`)))
+  check('点「隐藏已完成」chip 收起', await toggleStatus('隐藏已完成'))
+  const withDoneHidden = await headCount()
+  check('收起后只剩 36 行', withDoneHidden === 36, String(withDoneHidden))
+  check('URL 记住 hideDone=1', (await evaluate('location.hash')).includes('hideDone=1'), await evaluate('location.hash'))
+  check('再点恢复显示', await toggleStatus('隐藏已完成'))
+  check('恢复后回到 62 行', (await headCount()) === allCount, String(await headCount()))
   check('明细顶部吸顶', (await stickyOf('trades')) === 'sticky')
   const tradePills = await evaluate(`JSON.stringify([...document.querySelectorAll('.stock-tabs > *')].map(e => e.textContent.trim()))`)
   check('明细也有股票药丸（含「全部」）', JSON.parse(tradePills)[0] === '全部' && JSON.parse(tradePills).length === 5, tradePills)

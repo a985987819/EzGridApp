@@ -231,8 +231,8 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     SORT_KEYS.includes(urlQuery.sort ?? '') ? (urlQuery.sort as SortBy) : 'rowDesc',
   )
   const [showDeleted, setShowDeleted] = useState(urlQuery.del === true)
-  // V9.5：默认隐藏「已完成」行（卖完且无待回补），URL 带 showDone=1 时放开
-  const [hideDone, setHideDone] = useState(urlQuery.showDone !== true)
+  // V9.107：默认不隐藏「已完成」行（只降透明度）；点「隐藏已完成」可收起，URL 带 hideDone=1 记住
+  const [hideDone, setHideDone] = useState(urlQuery.hideDone === true)
   /** V9.88 批次二：按类型快速分组（纯展示入口，不改其它筛选语义；仅会话内，不入 URL） */
   const [kindFilter, setKindFilter] = useState<'all' | TradeKind>('all')
   const stickyRef = useScrollHeader('is-condensed')
@@ -306,7 +306,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     setIdFilter(typeof q.id === 'string' && q.id ? q.id : null)
     setSortBy(SORT_KEYS.includes(q.sort ?? '') ? (q.sort as SortBy) : 'rowDesc')
     setShowDeleted(q.del === true)
-    setHideDone(q.showDone !== true)
+    setHideDone(q.hideDone === true)
   }, [urlKey])
 
   // 反向同步：筛选变化写回 hash（replaceState，不产生历史条目）
@@ -322,7 +322,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       id: idFilter ?? undefined,
       sort: sortBy === 'rowDesc' ? undefined : sortBy,
       del: showDeleted || undefined,
-      showDone: !hideDone || undefined,
+      hideDone: hideDone || undefined,
     })
     }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, sortBy, showDeleted, hideDone])
 
@@ -434,9 +434,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         })
         if (rKind !== kindFilter) return false
       }
-      // V9.5：默认隐藏已完成；勾「已卖完」或深链带该状态时自动放开，避免空列表陷阱
+      // V9.107：默认不隐藏已完成（只降透明度）；点「隐藏已完成」才过滤，勾「已卖完」时自动放开避免空列表
       // V9.36：回本链锚点不算完成（还欠着一笔要补），继续显示
-      // m00139：底仓做T全部回补的行带 ✅，即使默认隐藏已完成也要留着，否则用户看不到完成标记
+      // m00139：底仓做T全部回补的行带 ✅，即使开了「隐藏已完成」也要留着，否则用户看不到完成标记
       const baseTDone = r.sell?.strategyMode === 'baseT' && (r.sell.qty ?? 0) > 0
         && (() => { const s = baseTRowSummary(r.sell!); return s.remainingQty === 0 && s.boughtQty === r.sell!.qty })()
       if (hideDone && !deepLink && !statuses.includes('soldout') && (isDone(r) || sellFirstFullyBought(r)) && !chainRows.has(r.rec.sourceRow) && !baseTDone) { doneHidden += 1; return false }
@@ -494,7 +494,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     return chips
   }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, selectedIds, nano, recordNo])
 
-  /** 一键复位：股票 / 状态 / 日期 / 价格（含区间）/ nanoId 全清（排序与已删除开关不动），已完成恢复默认隐藏 */
+  /** 一键复位：股票 / 状态 / 日期 / 价格（含区间）/ nanoId 全清（排序与已删除开关不动），已完成恢复默认显示 */
   function resetFilters() {
     setStockFilter('all')
     setStatuses([])
@@ -504,7 +504,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     setFromDate('')
     setToDate('')
     setIdFilter(null)
-    setHideDone(true)
+    setHideDone(false)
   }
 
   /** 排序后的可见列表（S3：录入顺序 / 买入日期 / 卖出日期 / 盈利，各升降一档） */
@@ -1065,7 +1065,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               {STATUS_LABEL[k]}
             </button>
           ))}
-          {/* V9.5：已完成默认排除，点一下找回（URL 记住 showDone=1） */}
+          {/* V9.107：默认显示全部（已完成只降透明度），点一下收起已完成（URL 记住 hideDone=1） */}
           <button
             type="button"
             className={`filter-chip toggle${hideDone ? ' on' : ''}`}

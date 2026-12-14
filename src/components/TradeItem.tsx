@@ -255,15 +255,16 @@ export function TradeItem({
               </>
             ) : null}
           </span>
-          <span className="path-target path-line">
-            {holding ? (
-              <>→ 计划卖 {price(targetP)}{ordinalText ? `（${ordinalText}）` : ''}</>
-            ) : awaitingBuy ? (
-              <>→ 计划回补 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)}</>
-            ) : (
-              <>已卖出</>
-            )}
-          </span>
+          {/* V9.107：待回补行右上「挂买」已写明回补价，「→ 计划回补」这一行删掉 */}
+          {!awaitingBuy && (
+            <span className="path-target path-line">
+              {holding ? (
+                <>→ 计划卖 {price(targetP)}{ordinalText ? `（${ordinalText}）` : ''}</>
+              ) : (
+                <>已卖出</>
+              )}
+            </span>
+          )}
         </span>
       </div>
       {/* V9.97：只显示已经发生的日期，未发生的日期不出现（未完成不会有对应日期） */}
