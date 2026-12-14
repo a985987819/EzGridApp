@@ -8,6 +8,7 @@ import { IconDownload, IconUpload } from '../../ui/icons'
 
 import { exportLedgerWorkbook, parseLedgerWorkbook, type LedgerWorkbookPreview } from '../../io/ledgerWorkbook'
 import type { LedgerSnapshot } from '../../domain/ledgerSnapshot'
+import { dailySnapshotBytes, describeDailySnapshotChange } from '../../domain/dailySnapshot'
 import { LedgerRestorePreview } from '../../components/LedgerRestorePreview'
 
 export function ManageBackup() {
@@ -25,6 +26,8 @@ export function ManageBackup() {
     setSystemFont,
     uiSkin,
     setUiSkin,
+    dailySnapshots,
+    reloadDailySnapshots,
   } = useApp()
   const [excelPreview, setExcelPreview] = useState<LedgerWorkbookPreview | null>(null)
   const [excelBusy, setExcelBusy] = useState(false)
@@ -206,6 +209,52 @@ export function ManageBackup() {
               : '还没备份过'}
           </b>
         </p>
+      </Card>
+
+      <Card data-testid="daily-snapshot-card">
+        <div className="sec-head">
+          <strong>每日快照</strong>
+          <div className="spacer" />
+          <Tag size="small" variant="soft">
+            {dailySnapshots.length} 份 · 约 {(dailySnapshotBytes(dailySnapshots) / 1024).toFixed(1)} KB
+          </Tag>
+        </div>
+        <p className="hint-block" style={{ margin: '4px 0 8px' }}>
+          每天第一次打开应用时，会随自动获取昨收同步保存一份本地快照（最多保留最近 30 份）。
+          记录条数没变就不保存；新增、修改或删除后，会把当天的快照更新并标出变动。
+        </p>
+        {dailySnapshots.length === 0 ? (
+          <p className="hint-block">还没有每日快照。</p>
+        ) : (
+          <div className="daily-snapshot-list" data-testid="daily-snapshot-list">
+            {dailySnapshots.map((s) => (
+              <div className="daily-snapshot-row" data-testid="daily-snapshot-row" data-date={s.date} key={s.date}>
+                <div className="daily-snapshot-info">
+                  <b>{s.date}</b>
+                  <span className="hint-block">{s.recordCount} 条记录</span>
+                  <span className="daily-snapshot-change">{describeDailySnapshotChange(s.change)}</span>
+                </div>
+                <Button
+                  data-action="restore-daily-snapshot"
+                  onClick={() => {
+                    if (!window.confirm(`恢复 ${s.date} 的每日快照？会整库覆盖当前数据，建议先导出备份。`)) return
+                    void (async () => {
+                      try {
+                        await restoreBackup(JSON.stringify(s.data))
+                        await reloadDailySnapshots()
+                        notificationOpen({ message: '已恢复到每日快照', description: `${s.date} · ${s.recordCount} 条记录`, type: 'success' })
+                      } catch (err) {
+                        notificationOpen({ message: '恢复每日快照失败', description: err instanceof Error ? err.message : String(err), type: 'error' })
+                      }
+                    })()
+                  }}
+                >
+                  恢复
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       <Card>

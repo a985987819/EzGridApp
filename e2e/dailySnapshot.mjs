@@ -1,0 +1,82 @@
+/**
+ * 每日快照 E2E（V9.108）：首份基线 → 改数据后当天快照更新并标变动 → 刷新仍在 → 同日再改只更新同一份。
+ *   node e2e/dailySnapshot.mjs http://127.0.0.1:5183
+ */
+import { openBrowser, pause } from './lib/browser.mjs'
+
+const BASE = (process.argv[2] ?? 'http://127.0.0.1:5173').replace(/\/+$/, '')
+const sleep = pause
+
+let ok = true
+function check(name, cond, extra = '') {
+  if (cond) console.log(`  PASS  ${name}`)
+  else { ok = false; console.log(`  FAIL  ${name} ${extra}`) }
+}
+
+let session
+try {
+  session = await openBrowser({ name: 'grid-daily-snapshot', timeout: 60_000 })
+  const send = session.send
+  const problems = []
+  session.onEvent((m) => {
+    if (m.method === 'Runtime.exceptionThrown') problems.push('exception: ' + (m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text))
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push('console.error: ' + m.params.args.map(a => a.description ?? a.value ?? a.type).join(' '))
+  })
+  await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+
+  const evaluate = async (expression) => {
+    const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails) + '\n' + problems.join('\n'))
+    return r.result.value
+  }
+  const until = async (expression, ms = 15000) => {
+    const end = Date.now() + ms
+    while (Date.now() < end) {
+      if (await evaluate(expression)) return true
+      await sleep(100)
+    }
+    return false
+  }
+
+  await send('Page.navigate', { url: BASE + '/' })
+  await sleep(2500)
+  await until(`document.body.innerText.includes('概览')`)
+  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
+  await sleep(800)
+  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
+  await sleep(800)
+  check('设置 → 备份页有「每日快照」卡', await evaluate(`Boolean(document.querySelector('[data-testid="daily-snapshot-card"]'))`))
+  check('首次进入有 1 份基线快照', await until(`document.querySelectorAll('[data-testid="daily-snapshot-row"]').length === 1`, 8000))
+  const first = await evaluate(`document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? ''`)
+  check('基线显示首份快照与 0 条记录', first.includes('首份快照') && first.includes('0 条记录'), JSON.stringify(first))
+
+  const rec = { sourceRow: 990001, stockName: '三一重工', buyDateSerial: 46000, buyPriceCents: 1000, buyQtyRaw: 100, qtyNeedsDerive: false, targetPriceCents: 1100, targetNeedsDerive: false, soldQty: 0, sellDateSerial: null, earlyBuyPriceCents: null, rawProfitCents: null, importKey: 'e2e-snapshot-1', origin: 'manual' }
+  await evaluate(`new Promise((res, rej) => { const rq = indexedDB.open('grid-trading'); rq.onerror = () => rej(rq.error); rq.onsuccess = () => { const db = rq.result; const tx = db.transaction('records', 'readwrite'); tx.objectStore('records').put(${JSON.stringify(rec)}); tx.oncomplete = () => { db.close(); res(true) }; tx.onerror = () => rej(tx.error) } })`)
+  // 外部直写 IndexedDB 不会触发 Dexie liveQuery；派发 visibilitychange 走回前台重新检查的同一路径
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`)
+  check('新增一条后当天快照更新并标「新增 1 条」', await until(`(document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? '').includes('新增 1 条')`, 8000))
+  check('当天仍只有 1 份快照（不新增记录）', await evaluate(`document.querySelectorAll('[data-testid="daily-snapshot-row"]').length === 1`))
+
+  await send('Page.navigate', { url: BASE + '/' })
+  await sleep(2500)
+  await until(`document.body.innerText.includes('概览')`)
+  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
+  await sleep(800)
+  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
+  await sleep(800)
+  check('刷新后快照仍在（1 份 · 新增 1 条）', await until(`(document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? '').includes('新增 1 条') && document.querySelectorAll('[data-testid="daily-snapshot-row"]').length === 1`, 8000))
+
+  const patched = { ...rec, buyPriceCents: 1001 }
+  await evaluate(`new Promise((res, rej) => { const rq = indexedDB.open('grid-trading'); rq.onerror = () => rej(rq.error); rq.onsuccess = () => { const db = rq.result; const tx = db.transaction('records', 'readwrite'); tx.objectStore('records').put(${JSON.stringify(patched)}); tx.oncomplete = () => { db.close(); res(true) }; tx.onerror = () => rej(tx.error) } })`)
+  await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`)
+  check('修改同一条改为「修改 1 条」', await until(`(document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? '').includes('修改 1 条')`, 8000))
+  check('没有页面异常', problems.length === 0, problems.join(' | '))
+} catch (err) {
+  ok = false
+  console.log('  FAIL  ' + (err?.stack ?? err))
+} finally {
+  if (session) await session.close?.()
+  console.log(ok ? '\nDONE dailySnapshot PASS' : '\nDONE dailySnapshot FAIL')
+  process.exit(ok ? 0 : 1)
+}

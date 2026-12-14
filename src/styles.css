@@ -2035,3 +2035,8 @@ html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content 
 html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content .cal-day-stat { width: 100%; }
 html[data-ui-skin='antd'] button[data-emphasis='true'][class*='ant-btn-loading'] { box-shadow: none !important; }
 .skin-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.daily-snapshot-list { display: flex; flex-direction: column; gap: 8px; }
+.daily-snapshot-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--block-bg); }
+.daily-snapshot-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.daily-snapshot-change { font-size: 12px; color: var(--animal-text-color-secondary); }
+
