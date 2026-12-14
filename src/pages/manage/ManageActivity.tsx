@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Card, Input, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Card, Input, Tag, notificationOpen } from '../../ui/kit'
 import { tradeFacts } from '../../domain/booking'
 import { useApp } from '../../store/useApp'
 import { money, price, qty } from '../../ui/format'

@@ -9,7 +9,7 @@
  * 这个用于台账/明细里任意一笔回补成交的行内编辑与删除。
  */
 import { useState } from 'react'
-import { Button, Input, Modal, notificationOpen } from 'animal-island-ui'
+import { Button, Input, Modal, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { centsToYuan, toCents } from '../domain/money'
 import { inputOrDefault } from '../domain/formDefaults'

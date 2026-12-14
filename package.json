@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "animal-island-ui": "^2.3.0",
+    "antd": "^5.29.3",
+    "dayjs": "^1.11.23",
     "dexie": "^4.0.11",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Card, Tag } from 'animal-island-ui'
+import { Button, Card, Tag } from '../ui/kit'
 import { activeStockNames } from '../domain/stocks'
 import { recordNoLabel } from '../domain/recordNo'
 import type { StockSummary } from '../domain/types'

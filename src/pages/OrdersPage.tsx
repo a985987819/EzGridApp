@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { allocatePlan, bookingContributions } from '../domain/booking'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
-import { Button, Card, Input, Modal, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Card, Input, Modal, Tag, notificationOpen } from '../ui/kit'
 import { Select } from '../ui/Select'
 import { useApp } from '../store/useApp'
 import { activeStocks } from '../domain/stocks'

@@ -10,7 +10,7 @@
  *   值博率口径见 domain/moneyPlan.ts 与 docs/规划用钱.md——只回答位置赔率，不构成买卖指令。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Card, Input, Tag } from 'animal-island-ui'
+import { Button, Card, Input, Tag } from '../../ui/kit'
 import { activeStockNames } from '../../domain/stocks'
 import { toCents } from '../../domain/money'
 import { manualCloseSessionPatch } from '../../domain/quoteSession'

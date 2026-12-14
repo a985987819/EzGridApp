@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button, Card, Collapse, Switch, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Card, Collapse, Switch, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
 import { downloadText, downloadBytes } from '../../ui/csv'
 import { openFilePicker } from '../../ui/pickFile'
@@ -23,6 +23,8 @@ export function ManageBackup() {
     lastBackupAt,
     systemFont,
     setSystemFont,
+    uiSkin,
+    setUiSkin,
   } = useApp()
   const [excelPreview, setExcelPreview] = useState<LedgerWorkbookPreview | null>(null)
   const [excelBusy, setExcelBusy] = useState(false)
@@ -229,6 +231,33 @@ export function ManageBackup() {
             </p>
           </div>
           <Switch checked={systemFont} onChange={(v) => void setSystemFont(v)} aria-label="使用系统字体" />
+        </div>
+      </Card>
+
+      <Card>
+        <strong style={{ fontSize: 14 }}>界面风格</strong>
+        <p className="hint-block" style={{ margin: '4px 0 8px' }}>
+          默认沿用现有的动森风格（animal-island-ui）。切到 antd 风格后，按钮、卡片、弹窗、日历等组件改用 antd 组件版本；业务口径、数据与备份结构都不变。
+        </p>
+        <div className="skin-options" role="radiogroup" aria-label="界面风格">
+          <Button
+            role="radio"
+            aria-checked={uiSkin === 'animal'}
+            type={uiSkin === 'animal' ? 'primary' : 'default'}
+            data-testid="skin-animal"
+            onClick={() => void setUiSkin('animal')}
+          >
+            动森风格
+          </Button>
+          <Button
+            role="radio"
+            aria-checked={uiSkin === 'antd'}
+            type={uiSkin === 'antd' ? 'primary' : 'default'}
+            data-testid="skin-antd"
+            onClick={() => void setUiSkin('antd')}
+          >
+            antd 风格
+          </Button>
         </div>
       </Card>
 

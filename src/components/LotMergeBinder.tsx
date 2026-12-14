@@ -6,7 +6,7 @@
  * 关联存在 merges 表，备份 schemaVersion 8 一起带走。
  */
 import { useMemo, useState } from 'react'
-import { Button, notificationOpen } from 'animal-island-ui'
+import { Button, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { recordNoLabel } from '../domain/recordNo'
 import type { Lot } from '../domain/types'

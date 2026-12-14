@@ -5,7 +5,7 @@
  * 不参与任何计算；现价用挂单页已确认昨收，未确认时回退快照最后收盘并注明。
  * 刻线 20/40/60/80 分区：<20 极冷 / <40 偏冷 / <60 中性 / <80 偏热 / ≥80 过热。
  */
-import { Card, Tag } from 'animal-island-ui'
+import { Card, Tag } from '../ui/kit'
 import { computeValuationBand, valuationZone, type ValuationFile } from '../domain/valuation'
 import { price } from '../ui/format'
 

@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { Input } from 'animal-island-ui'
+import { Input } from './kit'
 import { isoToSerial } from '../domain/edit'
 import { serialToIso } from '../domain/defaults'
 import { todayIso } from './format'

@@ -6,7 +6,7 @@
  * 链上的「＋ 新增一笔」会把新行自动归入本链（链发起的交易自动继承归属）。
  */
 import { useMemo, useState } from 'react'
-import { Button, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Tag, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { recordNoLabel } from '../domain/recordNo'
 import { realizedProfitOf } from '../domain/chain'

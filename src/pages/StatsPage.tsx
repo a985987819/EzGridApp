@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Calendar, Card, Tag } from 'animal-island-ui'
+import { Button, Calendar, Card, Tag } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { activeStocks } from '../domain/stocks'
 import { buildGridStats } from '../domain/gridStats'

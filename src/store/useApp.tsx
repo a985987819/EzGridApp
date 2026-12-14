@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { notificationOpen } from 'animal-island-ui'
+import { notificationOpen } from '../ui/kit'
+import type { UiSkin } from '../ui/kit/types'
 import Dexie, { liveQuery } from 'dexie'
 import { readLedgerInputs, readLedgerSnapshot, readStoredAppState } from './readSnapshot'
 import { bookingPayload, similarFacts, tradeFacts, type BookingOptions, type BookingReceipt } from '../domain/booking'
@@ -210,6 +211,8 @@ interface AppContextValue {
   lastBackupAt: number | null
   systemFont: boolean
   setSystemFont: (v: boolean) => Promise<void>
+  uiSkin: UiSkin
+  setUiSkin: (skin: UiSkin) => Promise<void>
   ordersSession: OrdersSession
   patchOrdersSession: (p: Partial<OrdersSession> | ((session: OrdersSession) => Partial<OrdersSession>)) => void
   previousClose: PreviousCloseCoordinator
@@ -269,6 +272,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const lastSourceBatch = useRef<string | undefined>(undefined)
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(null)
   const [systemFont, setSystemFontState] = useState(false)
+  const [uiSkin, setUiSkinState] = useState<UiSkin>('animal')
   const [ordersSession, setOrdersSession] = useState<OrdersSession>(loadOrdersSession)
   const quoteSecids = useMemo(() => Object.fromEntries(stocks.flatMap(stock => {
     const secid = deriveSecid(stock.code)
@@ -316,6 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLastBackupAt(state.lastBackupAt)
     setSystemFontState(state.systemFont)
     applySystemFont(state.systemFont)
+    setUiSkinState(state.uiSkin)
     setReady(true)
   }, [])
 
@@ -1404,6 +1409,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     applySystemFont(v)
   }, [])
 
+  const setUiSkin = useCallback(async (skin: UiSkin) => {
+    await db.meta.put({ key: 'uiSkin', value: skin })
+    setUiSkinState(skin)
+  }, [])
+
   const updateStock = useCallback(async (s: StockConfig) => {
     await db.stocks.put(s)
     setStocks(normalizeStocks(await db.stocks.toArray()))
@@ -1580,10 +1590,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     basename,
     lastBackupAt,
     systemFont,
+    uiSkin,
     ordersSession,
     patchOrdersSession,
     previousClose,
     setSystemFont,
+    setUiSkin,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

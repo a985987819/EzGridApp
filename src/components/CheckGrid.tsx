@@ -1,4 +1,4 @@
-import { Tag } from 'animal-island-ui'
+import { Tag } from '../ui/kit'
 import type { CheckResult } from '../domain/types'
 
 export function CheckList({ checks }: { checks: CheckResult[] }) {

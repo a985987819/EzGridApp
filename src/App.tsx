@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { BackTop } from 'animal-island-ui'
+import { BackTop } from './ui/kit'
 import 'animal-island-ui/style'
 import { AppProvider, useApp } from './store/useApp'
 import { IconChart, IconGear, IconGrid, IconList, IconTag } from './ui/icons'
@@ -8,6 +8,7 @@ import { transitionView } from './ui/transitions'
 import { usePageMotion } from './ui/pageMotion'
 import { downloadText } from './ui/csv'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
+import { SkinGate } from './components/SkinGate'
 import './styles.css'
 
 /**
@@ -149,7 +150,9 @@ function Shell() {
 export default function App() {
   return (
     <AppProvider>
-      <Shell />
+      <SkinGate>
+        <Shell />
+      </SkinGate>
     </AppProvider>
   )
 }

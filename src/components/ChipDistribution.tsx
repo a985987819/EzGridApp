@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Card } from 'animal-island-ui'
+import { Button, Card } from '../ui/kit'
 import { buildChipDistribution } from '../domain/chipDistribution'
 import type { BookingReceipt } from '../domain/booking'
 import type { Ledger, RawRecord, RebuyExecution } from '../domain/types'

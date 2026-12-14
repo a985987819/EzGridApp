@@ -4,17 +4,17 @@ import type { LedgerSnapshot } from '../domain/ledgerSnapshot'
 /** 同一个只读事务取得全部派生输入及计算设置；读取本身不更新备份时间。 */
 export async function readStoredAppState() {
   return db.transaction('r', db.tables, async () => {
-    const [stocks, records, batches, auditLogs, rebuyExecutions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, bookingReceipts, derive, backup, font] = await Promise.all([
+    const [stocks, records, batches, auditLogs, rebuyExecutions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, bookingReceipts, derive, backup, font, skin] = await Promise.all([
       db.stocks.toArray(), db.records.toArray(), db.batches.orderBy('importedAt').reverse().toArray(), db.auditLogs.toArray(),
       db.rebuyExecutions.toArray(), db.plans.toArray(), db.extraTargets.toArray(), db.buyTargets.toArray(),
       db.hedges.toArray(), db.merges.toArray(), db.chainLinks.toArray(), db.bookingReceipts.toArray(),
-      db.meta.get('deriveSellPrice'), db.meta.get('lastBackupAt'), db.meta.get('useSystemFont'),
+      db.meta.get('deriveSellPrice'), db.meta.get('lastBackupAt'), db.meta.get('useSystemFont'), db.meta.get('uiSkin'),
     ])
     const snapshot: LedgerSnapshot = {
       schemaVersion: 14, exportedAt: new Date().toISOString(), settings: { deriveSellPrice: derive?.value === 'true' },
       stocks, records, batches, auditLogs, rebuyExecutions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, bookingReceipts,
     }
-    return { snapshot, lastBackupAt: backup ? Number(backup.value) : null, systemFont: font?.value === '1' }
+    return { snapshot, lastBackupAt: backup ? Number(backup.value) : null, systemFont: font?.value === '1', uiSkin: skin?.value === 'antd' ? ('antd' as const) : ('animal' as const) }
   })
 }
 

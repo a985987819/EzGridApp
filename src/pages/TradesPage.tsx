@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Button, Card, Drawer, Input, Modal, Switch, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Card, Drawer, Input, Modal, Switch, Tag, notificationOpen } from '../ui/kit'
 import { Select } from '../ui/Select'
 import { KindChip } from '../ui/StatusChip'
 import { useApp } from '../store/useApp'
@@ -13,7 +13,8 @@ import { isSoldOut } from '../domain/tradeState'
 import { isHedgeable } from '../domain/hedge'
 import type { ManualInput } from '../domain/manual'
 import { inputOrDefault, manualFormDefaults, resolveManualForm } from '../domain/formDefaults'
-import type { BuySplit, RawRecord, RepairChain } from '../domain/types'
+import type { BuySplit, RawRecord, RepairChain, SellExecution } from '../domain/types'
+import { buildSellLevelProfit, dominantSellPriceCents } from '../domain/sellLevelProfit'
 import { isoDate, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
 import { replaceRoute, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
@@ -353,11 +354,24 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     }))
   }, [records, ledger])
   const profitByGroup = useMemo(() => new Map(ledger.groups.map(group => [group.groupKey, group])), [ledger.groups])
+  /**
+   * V9.104（用户口径）：抽屉的「当前价位累计盈利」改按**卖出价**归组，并逐笔列出。
+   * `group` 仍是买入成本价价位的奖励额度池（决定还能再买几股），`detail` 才是
+   * 同股同卖出价的实际价差累计——两者口径不同，各算各的，不互相替代。
+   * 底仓做T / 单纯做T / 挂钩暂记有自己的口径与展示块，这里不重复计入（避免同一笔价差被看两遍）。
+   */
+  const notPlainSpread = (sell: SellExecution) =>
+    sell.strategyMode === 'baseT' || sell.simpleT === true || sell.hedgedHold === true || sell.hedgeClosed === true
   const levelProfitOf = (row: Row) => {
     const priceCents = row.lot?.buyPriceCents ?? row.rec.buyPriceCents ?? row.sell?.costCents ?? row.sell?.rebuyPriceCents
     if (priceCents === null || priceCents === undefined || !Number.isSafeInteger(priceCents) || priceCents <= 0) return undefined
     const stockId = row.lot?.stockId ?? row.sell?.stockId ?? stocks.find(stock => stock.name === row.rec.stockName)?.id ?? stockIdOf(row.rec.stockName)
-    return { priceCents, group: profitByGroup.get(groupKeyOf(stockId, priceCents)) }
+    const sellPriceCents = dominantSellPriceCents(ledger.sells, row.rec.sourceRow)
+    return {
+      priceCents,
+      group: profitByGroup.get(groupKeyOf(stockId, priceCents)),
+      detail: sellPriceCents === null ? null : buildSellLevelProfit(ledger.sells, stockId, sellPriceCents, { skip: notPlainSpread }),
+    }
   }
 
   // 过滤 + 顺带统计「没有日期、被日期区间条件排除」的行数（空态时提示用）

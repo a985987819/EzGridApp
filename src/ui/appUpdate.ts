@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { notificationOpen } from 'animal-island-ui'
+import { notificationOpen } from './kit'
 import { parseRelease, type AppRelease } from './release'
 
 export const CURRENT_RELEASE = __APP_BUILD__

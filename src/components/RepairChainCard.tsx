@@ -1,4 +1,4 @@
-import { Tag } from 'animal-island-ui'
+import { Tag } from '../ui/kit'
 import type { Ledger, RepairChain } from '../domain/types'
 import { estimateRepairRounds } from '../domain/repairEstimate'
 import { money, price, qty, signedMoney, tone } from '../ui/format'

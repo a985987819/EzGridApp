@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button } from 'animal-island-ui'
+import { Button } from '../ui/kit'
 import { similarFacts, tradeFacts, type BookingOptions } from '../domain/booking'
 import { useApp } from '../store/useApp'
 import { bookingDraft, clearBookingDraft } from '../ui/bookingDraft'

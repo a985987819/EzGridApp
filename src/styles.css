@@ -1488,6 +1488,12 @@ button { font-family: inherit; }
 .level-profit b { white-space: nowrap; font-size: 13px; }
 .level-profit p { margin: 4px 0 0; font-size: 10px; color: #8d7f67; line-height: 1.6; }
 .level-profit .level-profit-locked { color: #a47c46; }
+/* V9.103：同股同卖出价的逐笔价差明细（右上角合计，下面逐笔「买入价 × 数量 + 该笔盈利」） */
+.level-profit-items { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px dashed #d8e0c8; display: grid; gap: 2px; }
+.level-profit-items li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 11px; color: #4a4438; font-variant-numeric: tabular-nums; }
+.level-profit-items .lp-buy { flex: 1 1 auto; min-width: 0; }
+.level-profit-items .lp-profit { font-weight: 600; white-space: nowrap; }
+.level-profit-items .lp-date { flex: 0 0 auto; color: #9a8a70; font-size: 10px; }
 @media (min-width: 520px) {
   .chip-summaries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chip-range { font-size: 18px; }
@@ -1970,3 +1976,51 @@ body button:focus-visible { outline: 2px solid #63866c; outline-offset: 3px; }
 .sec-head .sec-sub { flex-basis: 100%; }
 .orders-flowbar > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--animal-text-color,#794f27); }
 .orders-flowbar[open] > summary { margin-bottom: 6px; }
+
+/* ================= 界面风格 V9.103：antd 风格覆盖 =================
+   默认的动森风格（animal-island-ui）原样不动；<html data-ui-skin="antd"> 时把应用自己的
+   暖色 token 换成 antd 的中性配色，并给 antd 组件补少量间距 / 日历格样式。 */
+html[data-ui-skin='antd'] {
+  --animal-primary-color: #1677ff;
+  --animal-primary-color-hover: #4096ff;
+  --animal-primary-color-active: #0958d9;
+  --animal-primary-color-bg: #e6f4ff;
+  --animal-text-color: rgba(0, 0, 0, 0.88);
+  --animal-text-color-secondary: rgba(0, 0, 0, 0.45);
+  --animal-text-color-muted: rgba(0, 0, 0, 0.45);
+  --animal-text-color-disabled: rgba(0, 0, 0, 0.25);
+  --animal-bg-color: #f5f5f5;
+  --animal-bg-color-secondary: #ffffff;
+  --animal-bg-color-disabled: #f5f5f5;
+  --animal-border-color: #d9d9d9;
+  --animal-border-color-hover: #4096ff;
+  --animal-border-color-light: #f0f0f0;
+  --animal-border-radius-base: 6px;
+  --animal-border-radius-sm: 4px;
+  --animal-border-radius-lg: 8px;
+  --animal-border-width: 1px;
+  --animal-error-color: #ff4d4f;
+  --animal-success-color: #52c41a;
+  --animal-warning-color: #faad14;
+  --animal-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --line: #f0f0f0;
+  --line-strong: #d9d9d9;
+  --line-soft: #f5f5f5;
+  --block-bg: #ffffff;
+  --head-bg: #fafafa;
+  --button-shadow-color: #d9d9d9;
+  --up: #f5222d;
+  --down: #52c41a;
+  --buy: #1677ff;
+}
+html[data-ui-skin='antd'] .app { background: #f5f5f5; }
+html[data-ui-skin='antd'] .ant-card .ant-card-body { padding: 14px; }
+html[data-ui-skin='antd'] .ant-card { border-radius: 8px; }
+html[data-ui-skin='antd'] .ant-modal .ant-modal-content { padding: 16px; }
+html[data-ui-skin='antd'] .ant-modal .ant-modal-header { margin-bottom: 10px; }
+html[data-ui-skin='antd'] .ant-drawer .ant-drawer-body { padding: 12px 14px; }
+html[data-ui-skin='antd'] .antd-cal-day { display: flex; flex-direction: column; align-items: center; }
+html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content { height: auto; min-height: 30px; display: flex; align-items: center; justify-content: center; }
+html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content .cal-day-stat { width: 100%; }
+html[data-ui-skin='antd'] button[data-emphasis='true'][class*='ant-btn-loading'] { box-shadow: none !important; }
+.skin-options { display: flex; flex-wrap: wrap; gap: 8px; }

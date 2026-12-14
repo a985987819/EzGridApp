@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Button, Card, Input, Modal, Switch, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Card, Input, Modal, Switch, Tag, notificationOpen } from '../../ui/kit'
 import { Select } from '../../ui/Select'
 import { useApp } from '../../store/useApp'
 import { stockIdOf } from '../../domain/defaults'

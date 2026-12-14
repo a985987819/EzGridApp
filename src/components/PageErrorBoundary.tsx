@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from 'react'
-import { Button } from 'animal-island-ui'
+import { Button } from '../ui/kit'
 
 interface Props {
   children: ReactNode

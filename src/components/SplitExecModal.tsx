@@ -7,7 +7,7 @@
  * 于是可以连续把几档都记完（用户口径：补买入可以分为多笔）。
  */
 import { useState } from 'react'
-import { Button, Input, Modal, notificationOpen } from 'animal-island-ui'
+import { Button, Input, Modal, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { BookingCheck, useBookingCheck } from './BookingCheck'
 import { centsToYuan, toCents } from '../domain/money'

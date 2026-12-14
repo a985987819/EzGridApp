@@ -1,6 +1,6 @@
 /** 先卖后买的高位成本关联；默认分配可人工改挂，已回补份额仍保留原始亏损。 */
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Input, Modal, Tag, notificationOpen } from 'animal-island-ui'
+import { Button, Input, Modal, Tag, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { isHedgeable } from '../domain/hedge'
 import { recordNoLabel } from '../domain/recordNo'

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { notificationOpen } from 'animal-island-ui'
+import { notificationOpen } from './kit'
 import { deriveSecid, marketCloseWindow } from '../domain/prevClose'
 import { autoCloseSessionPatch, hasManualCloseForWindow, quoteInputKey, sanitizeAutoCloseSession } from '../domain/quoteSession'
 import { activeStocks } from '../domain/stocks'

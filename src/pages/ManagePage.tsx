@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { Card } from 'animal-island-ui'
+import { Card } from '../ui/kit'
 import { ManageImport } from './manage/ManageImport'
 import { ManageStocks } from './manage/ManageStocks'
 import { ManageBackup } from './manage/ManageBackup'

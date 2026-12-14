@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Card, notificationOpen } from 'animal-island-ui'
+import { Button, Card, notificationOpen } from '../ui/kit'
 import { exportLedgerWorkbook, type LedgerWorkbookPreview } from '../io/ledgerWorkbook'
 import { useApp } from '../store/useApp'
 import { downloadText, downloadBytes } from '../ui/csv'

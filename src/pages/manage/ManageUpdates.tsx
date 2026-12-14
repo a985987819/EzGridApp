@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Button, Card } from 'animal-island-ui'
+import { Button, Card } from '../../ui/kit'
 import { CURRENT_RELEASE, checkLatestVersion, updateToLatest, useAppUpdate } from '../../ui/appUpdate'
 import { releaseLabel } from '../../ui/release'
 import { navigateManage } from '../../ui/nav'

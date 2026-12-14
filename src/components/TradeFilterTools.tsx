@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Button, Input } from 'animal-island-ui'
+import { Button, Input } from '../ui/kit'
 import { toCents, centsToYuan } from '../domain/money'
 import { isoToSerial } from '../domain/edit'
 import { serialToIso } from '../domain/defaults'

@@ -10,7 +10,7 @@
  * 确认走 store 的 editRebuy 原地改（不新增批次）。日期允许晚于卖出日（先卖后买口径）。
  */
 import { useState } from 'react'
-import { Button, Input, Modal, notificationOpen } from 'animal-island-ui'
+import { Button, Input, Modal, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { BookingCheck, useBookingCheck } from './BookingCheck'
 import { centsToYuan, toCents } from '../domain/money'
