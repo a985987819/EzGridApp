@@ -103,14 +103,30 @@ export function TreeTrunk({
   }, [actualSells])
   const [year, setYear] = useState('all')
   const effYear = year !== 'all' && years.includes(year) ? year : 'all'
+  // V9.113 概览树视图：总览（原数轴）/ 成交（只看已成交价位与卖出次数）
+  const [viewMode, setViewMode] = useState<'overview' | 'deal'>('overview')
+  const [dealMode, setDealMode] = useState<'price' | 'freq'>('price')
   const scopedSells = useMemo(
     () => (effYear === 'all' ? actualSells : actualSells.filter((s) => (s.soldAt ?? '').startsWith(effYear))),
     [actualSells, effYear],
   )
-  const levels = useMemo(
+  const allLevels = useMemo(
     () => aggregate(stockName, scopedSells, ledger.targets, ledger.orders),
     [stockName, scopedSells, ledger.targets, ledger.orders],
   )
+  // 成交视图只留已成交档：不把待买/待卖的价位带进价格轴，也不参与视野裁剪
+  const levels = useMemo(
+    () => (viewMode === 'deal' ? allLevels.filter((l) => l.soldCount > 0) : allLevels),
+    [allLevels, viewMode],
+  )
+  // 频次模式：同一成交价按成功卖出次数从高到低倒序
+  const dealFreq = useMemo(() => {
+    const rows = levels
+      .filter((l) => l.soldCount > 0)
+      .map((l) => ({ cents: l.priceCents, times: l.soldCount }))
+    rows.sort((a, b) => b.times - a.times || a.cents - b.cents)
+    return rows
+  }, [levels])
   // V9.112：只保留数轴风，不再读 localStorage 里的旧风格偏好，也不提供切换入口
   const styleId = 'axis' as const
   const style = axisStyle
@@ -141,12 +157,16 @@ export function TreeTrunk({
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
+    // 频次模式用 DOM 列表（不是价格轴），不挂 canvas
+    if (viewMode === 'deal' && dealMode === 'freq') return
 
     const canvas = document.createElement('canvas')
     canvas.dataset.tree = 'price'
+    canvas.dataset.treeView = viewMode
     canvas.style.touchAction = 'none'
     host.appendChild(canvas)
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D
+    const dealView = viewMode === 'deal'
 
     // ---------- 视野状态：世界坐标 y = 价格（元），x 同单位；panX 把整棵树拖离中心 ----------
     const view = { span: 8, camY: 8, panX: 0 }
@@ -170,8 +190,8 @@ export function TreeTrunk({
       const prices = ls.map((l) => l.priceCents / 100)
       dataCache = {
         levels: ls,
-        buy: ls.filter((l) => l.buyQty > 0),
-        sell: ls.filter((l) => l.sellQty > 0),
+        buy: dealView ? [] : ls.filter((l) => l.buyQty > 0),
+        sell: dealView ? [] : ls.filter((l) => l.sellQty > 0),
         sold: ls.filter((l) => l.soldCount > 0),
         lo: prices.length ? Math.min(...prices) : 8,
         hi: prices.length ? Math.max(...prices) : 12,
@@ -275,8 +295,8 @@ export function TreeTrunk({
           levels: dataCache.levels,
           gap,
           sold: groupLevels(dataCache.sold, (l) => l.soldQty, gap, 'sold'),
-          sell: groupLevels(dataCache.sell, (l) => l.sellQty, gap, 'sell'),
-          buy: groupLevels(dataCache.buy, (l) => l.buyQty, gap, 'buy'),
+          sell: dealView ? [] : groupLevels(dataCache.sell, (l) => l.sellQty, gap, 'sell'),
+          buy: dealView ? [] : groupLevels(dataCache.buy, (l) => l.buyQty, gap, 'buy'),
         }
       }
       work.sold = groupCache.sold
@@ -287,6 +307,7 @@ export function TreeTrunk({
           ctx, W, H, k, span: view.span, camY: view.camY, panX: view.panX, sx, sy, y0, y1, boilSeed,
           closeCents: closeRef.current,
           idealCents: idealRef.current,
+          deal: dealView,
         },
         work,
       )
@@ -451,6 +472,9 @@ export function TreeTrunk({
       panX: () => view.panX,
       /** 当前绘制风格 id（'atlas' | 'sketch'），e2e 切换断言用 */
       style: () => style.id,
+      /** V9.113 树视图（'overview' 总览 | 'deal' 成交）与成交子模式（'price' | 'freq'） */
+      view: () => viewMode,
+      dealMode: () => dealMode,
       /** 当前已成交年份筛选（'all' 或 'YYYY'），e2e 断言用（V9.31） */
       year: () => effYearRef.current,
       /** 当前分档结果（V9.31 数轴格子）：count = 档数、over = 塞不下画成「+N」的档数、times = 卖出笔数 */
@@ -526,19 +550,95 @@ export function TreeTrunk({
     }
     // deps 不含 levels：台账刷新只 bump 重画（levelsRef），换股/换风格/换年份才重挂。
     // 首次挂载的 resetView 用当帧数据；数据更新不重置视角（2026-11-03）
-  }, [stockName, style, effYear])
+  }, [stockName, style, effYear, viewMode, dealMode])
 
   return (
-    <div className="tree-wrap" data-style={styleId}>
+    <div className="tree-wrap" data-style={styleId} data-tree-view={viewMode}>
+      {/* V9.113 树视图 tab：总览（原数轴） / 成交（成交价位 + 成功卖出次数） */}
+      <div className="tree-tabs" role="tablist" aria-label="价格树视图" data-testid="tree-view-tabs">
+        <button
+          type="button"
+          role="tab"
+          className="tree-tab"
+          aria-selected={viewMode === 'overview'}
+          data-tree-view="overview"
+          onClick={() => setViewMode('overview')}
+        >
+          总览
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="tree-tab"
+          aria-selected={viewMode === 'deal'}
+          data-tree-view="deal"
+          onClick={() => setViewMode('deal')}
+        >
+          成交
+        </button>
+      </div>
+      {viewMode === 'deal' && (
+        <div className="tree-tabs tree-subtabs" role="tablist" aria-label="成交视图模式" data-testid="tree-deal-tabs">
+          <button
+            type="button"
+            role="tab"
+            className="tree-tab"
+            aria-selected={dealMode === 'price'}
+            data-deal-mode="price"
+            onClick={() => setDealMode('price')}
+          >
+            价格模式
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="tree-tab"
+            aria-selected={dealMode === 'freq'}
+            data-deal-mode="freq"
+            onClick={() => setDealMode('freq')}
+          >
+            频次模式
+          </button>
+        </div>
+      )}
       <div ref={hostRef} className="tree-host">
-        {/* V9.29：数轴风把「理想可卖到」画成轴上的水平参考线；图鉴/手绘风没有价格刻度，
-            退回左上角只读角标（同一个股价口径） */}
+        {viewMode === 'deal' && dealMode === 'freq' ? (
+          <div className="tree-freq" role="list" aria-label="成交频次从高到低" data-testid="tree-freq-list">
+            <div className="tree-freq-head">成交频次 · 按卖出次数从高到低</div>
+            {dealFreq.map((row, i) => (
+              <button
+                type="button"
+                role="listitem"
+                className="tree-freq-row"
+                key={row.cents}
+                data-tree-freq-row="1"
+                data-freq-cents={row.cents}
+                data-freq-times={row.times}
+                onClick={() => pickRef.current({ loCents: row.cents, hiCents: row.cents, done: true })}
+              >
+                <span className="tree-freq-rank">{i + 1}</span>
+                <span className="tree-freq-price">{(row.cents / 100).toFixed(2)}</span>
+                <span className="tree-freq-track">
+                  <i style={{ width: `${Math.round((row.times / Math.max(1, dealFreq[0]?.times ?? 1)) * 100)}%` }} />
+                </span>
+                <span className="tree-freq-times">{row.times} 次</span>
+              </button>
+            ))}
+            {dealFreq.length === 0 && <div className="tree-freq-empty">没有已成交记录</div>}
+          </div>
+        ) : null}
       </div>
       <div className="tree-legend">
-        <span className="dot buy">待买 · 左</span>
-        <span className="dot sell">待卖 · 右</span>
-        <span className="dot fallen">已成交 · 已盈利</span>
-        <span className="dot agg">格子 · 一格一档</span>
+        {viewMode === 'overview' ? (
+          <>
+            <span className="dot buy">待买 · 左</span>
+            <span className="dot sell">待卖 · 右</span>
+            <span className="dot fallen">已成交 · 已盈利</span>
+            <span className="dot agg">格子 · 一格一档</span>
+          </>
+        ) : (
+          <span className="dot fallen">已成交 · 价位与次数</span>
+        )}
         {/* V9.31 年份限制：只筛已成交（按卖出日期），待买/待卖是当前挂单不受影响 */}
         {years.length > 0 && (
           <span className="tree-year" title="只筛已成交：按卖出日期年份；待买/待卖是当前挂单，不随年份变">
@@ -552,7 +652,13 @@ export function TreeTrunk({
             />
           </span>
         )}
-        <span className="hint">滚轮/捏合缩放对准指针 · 拖动平移 · 点击看明细</span>
+        <span className="hint">
+          {viewMode === 'overview'
+            ? '滚轮/捏合缩放对准指针 · 拖动平移 · 点击看明细'
+            : dealMode === 'price'
+              ? '价格模式 · 滚轮/捏合缩放 · 点击看明细'
+              : '频次模式 · 按卖出次数从高到低'}
+        </span>
       </div>
     </div>
   )

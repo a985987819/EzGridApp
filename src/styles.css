@@ -1640,6 +1640,44 @@ button { font-family: inherit; }
 /* 年份切换（V9.31）：借 Select，但压成图例条里的迷你尺寸 */
 .tree-year { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .tree-year .app-select { min-width: 78px; }
+/* V9.113 概览树视图 tab：总览（原数轴）/ 成交（下方再切 价格模式 / 频次模式） */
+.tree-tabs { display: flex; align-items: center; gap: 6px; padding: 3px 10px 0; }
+.tree-tabs .tree-tab {
+  border: 1px solid #d8d8dd;
+  background: #fff;
+  color: #1d1d1f;
+  border-radius: 8px;
+  padding: 3px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.tree-tabs .tree-tab[aria-selected="true"] { background: #1d1d1f; color: #fff; border-color: #1d1d1f; }
+.tree-subtabs { padding-top: 4px; }
+.tree-subtabs .tree-tab { font-size: 11px; font-weight: 500; padding: 2px 9px; }
+.tree-freq { height: 100%; overflow: auto; padding: 8px 16px 14px; }
+.tree-freq-head { margin: 2px 0 6px; font-size: 12px; color: #6e6e73; }
+.tree-freq-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 2px;
+  border: 0;
+  border-bottom: 1px solid #ececf0;
+  background: transparent;
+  font: inherit;
+  color: #1d1d1f;
+  text-align: left;
+  cursor: pointer;
+}
+.tree-freq-rank { width: 18px; text-align: right; font-size: 11px; color: #8e8e93; font-variant-numeric: tabular-nums; }
+.tree-freq-price { width: 52px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tree-freq-track { flex: 1; height: 8px; overflow: hidden; border-radius: 4px; background: #f2f2f7; }
+.tree-freq-track i { display: block; height: 100%; border-radius: 4px; background: #8e8e93; }
+.tree-freq-times { width: 44px; text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tree-freq-empty { padding: 12px 0; font-size: 12px; color: #8e8e93; }
 /* 风格切换：低调的文字按钮，藏在图例条里 */
 .tree-legend .style-toggle {
   border: 1px solid rgba(120, 104, 78, 0.35);

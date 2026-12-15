@@ -134,7 +134,7 @@ export const axisStyle: TreeStyle = {
       ctx.stroke()
     }
 
-    const drawSide = (list: BranchBin[], side: 1 | -1) => {
+    const drawSide = (list: BranchBin[], side: 1 | -1, deal = false) => {
       const kzLen = span / 8
       const notes: NoteSpec[] = []
       for (const bin of list) {
@@ -148,7 +148,12 @@ export const axisStyle: TreeStyle = {
         // 注记内容先定下来：格子能画几个要看注记占多宽（窄屏优先保格子，不许文字压数据）
         const segs: { text: string; color: string; bold?: boolean }[] = []
         if (isSold) {
-          if (bin.profitCents !== 0) {
+          if (deal) {
+            // V9.113 成交视图：只显示成交的价位、次数（把金额/份额等其它信息都省掉）
+            const priceText = bin.count > 1 ? `${bin.lo.toFixed(2)}–${bin.hi.toFixed(2)}` : `${(bin.repCents / 100).toFixed(2)}`
+            segs.push({ text: priceText, color: C.text, bold: true })
+            segs.push({ text: ` · 卖出 ${bin.times} 次`, color: C.sub })
+          } else if (bin.profitCents !== 0) {
             segs.push({ text: '已盈利 ', color: C.sub })
             segs.push({
               text: `${bin.profitCents > 0 ? '+' : '−'}¥${(Math.abs(bin.profitCents) / 100).toLocaleString('zh-CN')}`,
@@ -378,6 +383,12 @@ export const axisStyle: TreeStyle = {
     drawBg()
     drawGrid()
     drawAxis()
+    if (f.deal) {
+      // V9.113 成交视图（价格模式）：只画已成交的价位 + 次数，不画昨收/理想线/其它待买卖档
+      drawNotes(drawSide(bins.sold, 1, true))
+      drawNumbers()
+      return
+    }
     drawCloseLine()
     drawIdealLine()
     const soldNotes = drawSide(bins.sold, 1)

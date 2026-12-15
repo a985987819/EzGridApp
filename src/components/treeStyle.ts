@@ -62,6 +62,8 @@ export interface TreeFrame {
   closeCents?: number | null
   /** 理想可卖到的股价（分 = 最高待卖目标价）：数轴风画水平参考线 + 标签（V9.29） */
   idealCents?: number | null
+  /** V9.113 成交视图：只画已成交档（价位 + 卖出次数），不画参考线/其它档 */
+  deal?: boolean
 }
 
 export interface TreeStyle {

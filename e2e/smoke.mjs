@@ -450,6 +450,51 @@ try {
   const se = JSON.parse(styleEntry)
   check('概览树只保留数轴风，风格切换入口已隐藏', se.toggle === false && se.style === 'axis', styleEntry)
 
+  // V9.113 树视图 tab：总览 / 成交（默认价格模式 → 频次模式按次数从高到低）
+  const viewTabInfo = await evaluate(`JSON.stringify({
+    tabs: [...document.querySelectorAll('[data-testid="tree-view-tabs"] [role="tab"]')].map(e => e.textContent.trim()),
+    selected: document.querySelector('[data-testid="tree-view-tabs"] [role="tab"][aria-selected="true"]')?.textContent.trim() ?? '',
+    view: document.querySelector('canvas[data-tree="price"]').__tree.view(),
+  })`)
+  const vti = JSON.parse(viewTabInfo)
+  check('树顶有 总览 / 成交 两个 tab，默认总览', vti.tabs.includes('总览') && vti.tabs.includes('成交') && vti.selected === '总览' && vti.view === 'overview', viewTabInfo)
+  await evaluate(`document.querySelector('[data-testid="tree-view-tabs"] [data-tree-view="deal"]').click()`)
+  await sleep(600)
+  const dealPriceInfo = await evaluate(`(() => {
+    const c = document.querySelector('canvas[data-tree="price"]')
+    if (!c || !c.__tree) return null
+    const b = c.__tree.bins()
+    return JSON.stringify({
+      view: c.__tree.view(), dealMode: c.__tree.dealMode(),
+      buy: b.buy.length, sell: b.sell.length, sold: b.sold.length,
+      times: b.sold.reduce((s, x) => s + x.times, 0),
+      sub: document.querySelector('[data-testid="tree-deal-tabs"] [aria-selected="true"]')?.textContent.trim() ?? '',
+    })
+  })()`)
+  const dpi = JSON.parse(dealPriceInfo)
+  check('成交 → 默认价格模式，只留已成交档与次数', dpi.view === 'deal' && dpi.dealMode === 'price' && dpi.buy === 0 && dpi.sell === 0 && dpi.sold > 0 && dpi.times > 0, dealPriceInfo)
+  check('成交的子 tab 默认是价格模式', dpi.sub === '价格模式', dealPriceInfo)
+  await evaluate(`document.querySelector('[data-testid="tree-deal-tabs"] [data-deal-mode="freq"]').click()`)
+  await sleep(500)
+  const freqInfo = await evaluate(`(() => {
+    const rows = [...document.querySelectorAll('[data-tree-freq-row]')].map(e => ({ cents: +e.dataset.freqCents, times: +e.dataset.freqTimes }))
+    return JSON.stringify({ rows, hasCanvas: Boolean(document.querySelector('canvas[data-tree="price"]')) })
+  })()`)
+  const fq = JSON.parse(freqInfo)
+  check('频次模式列出成交价并按次数从高到低', fq.rows.length > 0 && fq.rows.every((r, i) => i === 0 || fq.rows[i - 1].times >= r.times), freqInfo)
+  check('频次模式次数合计 = 价格模式的卖出次数合计', fq.rows.reduce((s, r) => s + r.times, 0) === dpi.times, freqInfo)
+  await evaluate(`document.querySelector('[data-testid="tree-deal-tabs"] [data-deal-mode="price"]').click()`)
+  await sleep(500)
+  await evaluate(`document.querySelector('[data-testid="tree-view-tabs"] [data-tree-view="overview"]').click()`)
+  await sleep(500)
+  const backInfo = await evaluate(`(() => {
+    const c = document.querySelector('canvas[data-tree="price"]')
+    const b = c?.__tree?.bins()
+    return JSON.stringify({ view: c?.__tree?.view(), sell: b?.sell?.length ?? 0 })
+  })()`)
+  const bi = JSON.parse(backInfo)
+  check('切回总览后原数轴恢复', bi.view === 'overview' && bi.sell > 0, backInfo)
+
   // V9.26.2：hover 预览已移除（点击跳转保留）；枝梢注记文字区仍是点击热区（扩靶）
   const hoverPt = await evaluate(`(() => {
     const c = document.querySelector('canvas[data-tree="price"]')
