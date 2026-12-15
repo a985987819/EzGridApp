@@ -6,8 +6,7 @@
  *
  * V9.25：数轴风默认；点击传**价格区间**（合并组 lo~hi，分）——单档走 price= 精确
  * 跳转、聚合组走 priceLo/priceHi 区间筛选；缩放锚定指针（V9.23）。
- * 风格注册：数轴（treeStyleAxis，默认）↔ 图鉴素雅（treeStyleAtlas）↔ 手绘抖动
- * （treeStyleSketch，V9.18~V9.21 存档），图例按钮循环切换，偏好存 localStorage。
+ * 风格：V9.112 起只保留数轴风（treeStyleAxis）；其它风格版本的切换入口已隐藏。
  *
  * 逻辑层与样式层的分工（全方位改样式请去样式模块，别改这里）：
  *   - 本文件：aggregate（档位聚合）→ groupLevels（按当前风格的数据牌行高分档合并，
@@ -22,11 +21,8 @@ import { Select } from '../ui/Select'
 import { useApp } from '../store/useApp'
 import { saleFacts } from '../domain/booking'
 import type { Ledger, SellTarget } from '../domain/types'
-import { price } from '../ui/format'
-import { atlasStyle } from './treeStyleAtlas'
-import { sketchStyle } from './treeStyleSketch'
 import { axisStyle } from './treeStyleAxis'
-import { TRUNK_MAX, TRUNK_MIN, type BranchBin, type TreeLevel, type TreeStyle, type WorkBins } from './treeStyle'
+import { TRUNK_MAX, TRUNK_MIN, type BranchBin, type TreeLevel, type WorkBins } from './treeStyle'
 
 export type { TreeLevel } from './treeStyle'
 
@@ -43,13 +39,6 @@ const SPAN_MIN = 0.5
 const SPAN_MAX = 150
 /** 树干最多拖离画面中心 ±45% 画布宽：能看两侧的枝，又不至于整棵拖没 */
 const PAN_X_MAX = 0.45
-
-type TreeStyleId = TreeStyle['id']
-const STYLES: Record<TreeStyleId, TreeStyle> = { atlas: atlasStyle, sketch: sketchStyle, axis: axisStyle }
-/** 切换顺序：图鉴素雅 → 手绘插画 → 数轴 → 循环 */
-const STYLE_ORDER: TreeStyleId[] = ['atlas', 'sketch', 'axis']
-const STYLE_KEY = 'ezgrid.treeStyle'
-const STYLE_NAME: Record<TreeStyleId, string> = { atlas: '图鉴素雅', sketch: '手绘插画', axis: '数轴' }
 
 function aggregate(
   stockName: string,
@@ -122,27 +111,9 @@ export function TreeTrunk({
     () => aggregate(stockName, scopedSells, ledger.targets, ledger.orders),
     [stockName, scopedSells, ledger.targets, ledger.orders],
   )
-  const [styleId, setStyleId] = useState<TreeStyleId>(() => {
-    try {
-      // V9.25 起默认数轴风；localStorage 记住的偏好（旧值也算）优先
-      const v = localStorage.getItem(STYLE_KEY)
-      return v === 'atlas' || v === 'sketch' ? v : 'axis'
-    } catch {
-      return 'axis'
-    }
-  })
-  const switchStyle = () => {
-    setStyleId((s) => {
-      const next = STYLE_ORDER[(STYLE_ORDER.indexOf(s) + 1) % STYLE_ORDER.length]
-      try {
-        localStorage.setItem(STYLE_KEY, next)
-      } catch {
-        /* 隐私模式等存不了就只切会话内 */
-      }
-      return next
-    })
-  }
-  const style = STYLES[styleId]
+  // V9.112：只保留数轴风，不再读 localStorage 里的旧风格偏好，也不提供切换入口
+  const styleId = 'axis' as const
+  const style = axisStyle
   const hostRef = useRef<HTMLDivElement | null>(null)
   // onPick 是父组件的内联箭头，引用每次渲染都变——走 ref，避免整棵树反复重建
   const pickRef = useRef(onPick)
@@ -562,17 +533,12 @@ export function TreeTrunk({
       <div ref={hostRef} className="tree-host">
         {/* V9.29：数轴风把「理想可卖到」画成轴上的水平参考线；图鉴/手绘风没有价格刻度，
             退回左上角只读角标（同一个股价口径） */}
-        {idealPriceCents != null && styleId !== 'axis' && (
-          <div className="tree-stat ideal">理想可卖到 {price(idealPriceCents)}</div>
-        )}
       </div>
       <div className="tree-legend">
         <span className="dot buy">待买 · 左</span>
         <span className="dot sell">待卖 · 右</span>
-        <span className="dot fallen">{styleId === 'axis' ? '已成交 · 已盈利' : '枯枝 · 已盈利'}</span>
-        {styleId === 'atlas' && <span className="dot agg">枝上点 · 聚合档数</span>}
-        {styleId === 'sketch' && <span className="dot leaf">叶 · 聚合档数</span>}
-        {styleId === 'axis' && <span className="dot agg">格子 · 一格一档</span>}
+        <span className="dot fallen">已成交 · 已盈利</span>
+        <span className="dot agg">格子 · 一格一档</span>
         {/* V9.31 年份限制：只筛已成交（按卖出日期），待买/待卖是当前挂单不受影响 */}
         {years.length > 0 && (
           <span className="tree-year" title="只筛已成交：按卖出日期年份；待买/待卖是当前挂单，不随年份变">
@@ -586,15 +552,6 @@ export function TreeTrunk({
             />
           </span>
         )}
-        <button
-          type="button"
-          className="style-toggle"
-          data-testid="tree-style-toggle"
-          onClick={switchStyle}
-          title="切换绘制风格（偏好存在本机浏览器）"
-        >
-          风格 · {STYLE_NAME[styleId]}
-        </button>
         <span className="hint">滚轮/捏合缩放对准指针 · 拖动平移 · 点击看明细</span>
       </div>
     </div>

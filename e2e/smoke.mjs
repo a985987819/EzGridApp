@@ -365,7 +365,7 @@ try {
   await sleep(400)
   check('收起后面板消失', !(await bodyText()).includes('净持仓构成'))
 
-  console.log('\n[5] 2D 价格树（Canvas 双风格：图鉴素雅/手绘插画，替代价格表格）')
+  console.log('\n[5] 2D 价格树（Canvas 数轴风，替代价格表格）')
   await clickByText('.stock-tabs > *', '柳工')
   await sleep(800) // 首帧（Canvas 直绘，无需等 chunk）
   check(
@@ -442,34 +442,13 @@ try {
   await evaluate(`document.querySelector('canvas[data-tree="price"]').__tree.setView(${v0span}, ${v0center})`)
   await sleep(200)
 
-  // V9.23/24/25 多风格循环：数轴（默认）→ 图鉴素雅 → 手绘插画（V9.18~21 存档）→ 回数轴；
-  // 偏好落 localStorage
-  await evaluate(`document.querySelector('[data-testid="tree-style-toggle"]').click()`)
-  await sleep(700) // 重挂 effect + 首帧
-  const style1 = await evaluate(`(() => {
+  // V9.112：概览树只保留数轴风，数轴之外其他风格的切换入口已隐藏
+  const styleEntry = await evaluate(`(() => {
     const c = document.querySelector('canvas[data-tree="price"]')
-    return JSON.stringify({ style: c.__tree.style(), stored: localStorage.getItem('ezgrid.treeStyle') })
+    return JSON.stringify({ toggle: Boolean(document.querySelector('[data-testid="tree-style-toggle"]')), style: c.__tree.style() })
   })()`)
-  const s1 = JSON.parse(style1)
-  check('切到图鉴素雅并落 localStorage', s1.style === 'atlas' && s1.stored === 'atlas', style1)
-  await evaluate(`document.querySelector('[data-testid="tree-style-toggle"]').click()`)
-  await sleep(700)
-  const style2 = await evaluate(`(() => {
-    const c = document.querySelector('canvas[data-tree="price"]')
-    return JSON.stringify({ style: c.__tree.style(), stored: localStorage.getItem('ezgrid.treeStyle') })
-  })()`)
-  const s2 = JSON.parse(style2)
-  check('切到手绘插画（三风格循环）', s2.style === 'sketch' && s2.stored === 'sketch', style2)
-  const sketchShot = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(join(OUT, 'mobile-tree-sketch.png'), Buffer.from(sketchShot.data, 'base64'))
-  await evaluate(`document.querySelector('[data-testid="tree-style-toggle"]').click()`)
-  await sleep(700)
-  const style3 = await evaluate(`(() => {
-    const c = document.querySelector('canvas[data-tree="price"]')
-    return JSON.stringify({ style: c.__tree.style(), stored: localStorage.getItem('ezgrid.treeStyle') })
-  })()`)
-  const s3 = JSON.parse(style3)
-  check('切回数轴（默认风格）', s3.style === 'axis' && s3.stored === 'axis', style3)
+  const se = JSON.parse(styleEntry)
+  check('概览树只保留数轴风，风格切换入口已隐藏', se.toggle === false && se.style === 'axis', styleEntry)
 
   // V9.26.2：hover 预览已移除（点击跳转保留）；枝梢注记文字区仍是点击热区（扩靶）
   const hoverPt = await evaluate(`(() => {

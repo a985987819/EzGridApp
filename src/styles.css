@@ -1514,11 +1514,15 @@ button { font-family: inherit; }
   border: 1px solid #d9cfb6;
   border-radius: 12px;
   background: #f4eee0;
-  overflow: hidden;
+  /* V9.112：overflow 收起会把年份下拉的面板剪在树框内（滚到半屏时朝下开）——
+     剪角改由 tree-host / tree-legend 自己圆角裁切，容器不再裁面板 */
+  overflow: visible;
 }
 .tree-host {
   height: clamp(500px, 64vh, 680px);
   position: relative;
+  overflow: hidden;
+  border-radius: 12px 12px 0 0;
 }
 /* V9.41 概览首屏：股票 tab + 高频四项占顶，树填满到导航上沿；
    可卖/净持仓/全局指标等低频内容全部滚到树下 */
@@ -1599,6 +1603,7 @@ button { font-family: inherit; }
   gap: 6px 12px;
   padding: 8px 12px;
   border-top: 1px solid var(--line-soft);
+  border-radius: 0 0 12px 12px;
   font-size: 11.5px;
   color: var(--animal-text-color-secondary, #9f927d);
 }
@@ -2042,4 +2047,3 @@ html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body > .tree-wrap
 .daily-snapshot-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--block-bg); }
 .daily-snapshot-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .daily-snapshot-change { font-size: 12px; color: var(--animal-text-color-secondary); }
-
