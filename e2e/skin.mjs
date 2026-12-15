@@ -3,6 +3,7 @@
  *   node e2e/skin.mjs http://127.0.0.1:5183
  */
 import { openBrowser, pause } from './lib/browser.mjs'
+import { join } from 'node:path'
 
 const BASE = (process.argv[2] ?? 'http://127.0.0.1:5173').replace(/\/+$/, '')
 const sleep = pause
@@ -38,6 +39,22 @@ try {
     }
     return false
   }
+  const uploadFile = async (selector, filePath) => {
+    await send('DOM.enable')
+    const { root } = await send('DOM.getDocument', { depth: 0 })
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    if (!nodeId) return false
+    await send('DOM.setFileInputFiles', { nodeId, files: [filePath] })
+    return true
+  }
+  const clickByText = (sel, text) =>
+    evaluate(`(() => {
+      const candidates = [...document.querySelectorAll(${JSON.stringify(sel)})]
+      const el = candidates.find(x => x.textContent.trim() === ${JSON.stringify(text)})
+        ?? candidates.find(x => x.textContent.trim().includes(${JSON.stringify(text)}))
+      if (!el) return false
+      el.click(); return true
+    })()`)
 
   await send('Page.navigate', { url: BASE + '/' })
   await sleep(2500)
@@ -60,6 +77,30 @@ try {
   check('页面出现 antd 卡片', await evaluate(`document.querySelectorAll('.ant-card').length > 0`))
   check('antd 风格选中态', await evaluate(`document.querySelector('[data-testid="skin-antd"]').getAttribute('aria-checked') === 'true'`))
   check('开关用 antd Switch', await evaluate(`document.querySelectorAll('.ant-switch').length > 0`))
+
+  // V9.109 回归：antd Card 多包一层 .ant-card-body，曾打断概览数轴的高度 flex 链（数轴掉回 220px 撑不满）
+  await evaluate(`document.querySelector('[data-testid="manage-back"]')?.click()`)
+  await sleep(400)
+  check('antd 下切到导入入口', await clickByText('[data-manage-entry="import"]', '导入数据'))
+  await sleep(400)
+  check('antd 下选本地 fixture 文件', await uploadFile('input[type="file"]', join(process.cwd(), 'tests', 'fixtures', '26年网格记录.xlsx')))
+  await sleep(2500)
+  await clickByText('button', '写入本地')
+  await sleep(1800)
+  await evaluate(`document.querySelector('button[data-nav="overview"]').click()`)
+  await sleep(1200)
+  const treeInfo = await evaluate(`(() => {
+    const host = document.querySelector('.tree-host')
+    const card = document.querySelector('.tree-full')
+    if (!host || !card) return null
+    return JSON.stringify({
+      host: Math.round(host.getBoundingClientRect().height),
+      card: Math.round(card.getBoundingClientRect().height),
+    })
+  })()`)
+  const tree = treeInfo ? JSON.parse(treeInfo) : null
+  console.log('  antd 概览数轴高度:', treeInfo)
+  check('antd 概览数轴撑满（树高 ≥ 450 且接近卡片高）', Boolean(tree && tree.host >= 450 && tree.host >= tree.card - 120), treeInfo ?? '')
 
   await send('Page.navigate', { url: BASE + '/' })
   await sleep(2500)

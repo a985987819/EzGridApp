@@ -2034,6 +2034,9 @@ html[data-ui-skin='antd'] .antd-cal-day { display: flex; flex-direction: column;
 html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content { height: auto; min-height: 30px; display: flex; align-items: center; justify-content: center; }
 html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content .cal-day-stat { width: 100%; }
 html[data-ui-skin='antd'] button[data-emphasis='true'][class*='ant-btn-loading'] { box-shadow: none !important; }
+/* antd Card 的 .ant-card-body 多包了一层，会打断概览数轴的纵向 flex 链（tree-full → tree-wrap → tree-host）→ 数轴掉回 min-height 220 撑不满 */
+html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body > .tree-wrap { flex: 1; min-height: 0; }
 .skin-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .daily-snapshot-list { display: flex; flex-direction: column; gap: 8px; }
 .daily-snapshot-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--block-bg); }
