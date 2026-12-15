@@ -1617,6 +1617,22 @@ try {
     return el ? el.innerText.replace(/\\s+/g, ' ').trim() : ''
   })()`)
   check('合并卖单下方逐条列每笔买入价与数量', mergeMembers.includes('第 10 笔') && mergeMembers.includes('买入 10.09') && mergeMembers.includes('800 股'), mergeMembers)
+  // V9.119：点「N 笔明细」的 summary 或展开后的内容，只展开明细，不触发整行「跳明细页筛选」
+  const mergeToggleBefore = await evaluate('location.hash')
+  await evaluate(`(() => {
+    const d = document.querySelector('.line[data-merge-group] [data-testid="sell-merge-members"]')
+    d.open = false
+    d.querySelector('summary').click()
+  })()`)
+  await sleep(300)
+  const mergeToggle = JSON.parse(await evaluate(`JSON.stringify((() => {
+    const d = document.querySelector('.line[data-merge-group] [data-testid="sell-merge-members"]')
+    return { open: d?.open ?? null, hash: location.hash }
+  })())`))
+  check('点「N 笔明细」只展开不跳明细页', mergeToggle.open === true && mergeToggle.hash === mergeToggleBefore, JSON.stringify(mergeToggle))
+  await evaluate(`document.querySelector('.line[data-merge-group] [data-testid="sell-merge-members"] div')?.click()`)
+  await sleep(200)
+  check('点展开后的明细内容也不跳明细页', (await evaluate('location.hash')) === mergeToggleBefore)
   check('应该卖出把区间外卖档折进「区间外」小节', await evaluate(`Boolean(document.querySelector('[data-testid="sell-out"]'))`))
   check('卖档不再显示区间内/越界文字标签', !(await evaluate(`[...document.querySelectorAll('[data-testid="should-sell-card"] .line')].some((el) => el.textContent.includes('越界') || el.textContent.includes('区间内'))`)))
   const mergedShot = await send('Page.captureScreenshot', { format: 'png' })

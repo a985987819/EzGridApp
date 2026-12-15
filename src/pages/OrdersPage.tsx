@@ -489,7 +489,7 @@ export function OrdersPage({
       data-buy-level={r.sources.every((v) => v.kind === 'next') ? r.sources[0]?.row : undefined}
       onClick={(e) => {
         // 行上按钮（改单/记成交/来源明细跳转）各自有归宿，别整行跳走
-        if ((e.target as HTMLElement).closest('button, summary, a, input, label')) return
+        if ((e.target as HTMLElement).closest('button, summary, details, a, input, label')) return
         openSources(link)
       }}>
       <div className="left"><div className="t1 num">买 {price(r.priceCents)} × {qty(r.qty)}</div>
@@ -627,7 +627,11 @@ export function OrdersPage({
         data-row={r.anchorRow}
         data-chain-open={chainOpen ? '1' : undefined}
         data-merge-group={r.merged ? r.key : undefined}
-        onClick={() => openSources(link)}
+        onClick={(e) => {
+          // V9.119：点「N 笔明细」的 summary 或展开后的内容只展开，不跳明细页筛选
+          if ((e.target as HTMLElement).closest('button, summary, details, a, input, label')) return
+          openSources(link)
+        }}
       >
         <div className="left">
           <div className="t1 num">
