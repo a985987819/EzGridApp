@@ -120,6 +120,21 @@ try {
   await evaluate(`document.querySelector('.ant-modal-close')?.click()`)
   await sleep(500)
 
+  // V9.114：antd 的 ScrollLocker 在 useLayoutEffect 里把 scrollY 清成 0——打开明细抽屉时要钉在
+  // 原位置（body top = -scrollY），不能把背景跳回页顶。
+  await evaluate(`window.scrollTo(0, 1600)`)
+  await sleep(300)
+  const holdBefore = await evaluate(`Math.round(window.scrollY)`)
+  await evaluate(`document.querySelector('.trade-item').click()`)
+  await sleep(400)
+  const holdOpen = await evaluate(`JSON.stringify({ y: Math.round(window.scrollY), top: getComputedStyle(document.body).top, pos: getComputedStyle(document.body).position })`)
+  const holdOpenJson = JSON.parse(holdOpen)
+  check('antd 明细抽屉打开时背景不跳回页顶', holdBefore > 100 && holdOpenJson.pos === 'fixed' && holdOpenJson.top === `-${holdBefore}px`, holdOpen)
+  await evaluate(`(() => { const e = [...document.querySelectorAll('[aria-label="关闭"]')].find(x => x.offsetParent !== null); e?.click() })()`)
+  await sleep(900)
+  const holdAfter = await evaluate(`Math.round(window.scrollY)`)
+  check('antd 明细抽屉关掉后回到原滚动位置', Math.abs(holdAfter - holdBefore) <= 2, `${holdBefore} → ${holdAfter}`)
+
   await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
   await sleep(800)
   await evaluate(`document.querySelector('[data-manage-entry="settings"]').click()`)

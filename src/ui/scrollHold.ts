@@ -26,6 +26,13 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
  * 用 `useLayoutEffect` 是有意的：库锁 body 是在 `useEffect` 里做的，layout 阶段
  * 一定先跑完——这时 `scrollY` 还是打开前的真值，换成 `useEffect` 就记录到 0 了。
  *
+ * V9.114 修（antd 皮肤）：antd 的 ScrollLocker 用的是 `useLayoutEffect`，子组件的
+ * layout effect 比本页（父组件）的 layout effect 先跑，而且它写的是 stylesheet
+ * 规则（`html body { overflow-y: hidden }`）不是 inline style——本钩子跑到时
+ * `window.scrollY` 已经被它清成 0，于是把 0 当锚点、背景被钉在页顶。所以另用
+ * 一个 scroll 监听记住「弹层没开时的最后一次滚动位置」：锁定期间（holding）不
+ * 覆盖，open 分支读到 scrollY 已是 0 时用这个最后的真值兜底。
+ *
  * V9.55 修（重入）：关掉一个弹层后 400ms 内又打开另一个时，别把「还没滚到位的
  * 当前位置」当成新的锚点——那会把人留在半路。回滚没落地（`restoring`）就沿用
  * 上一次记下的位置，等这一轮也关掉再一起补回去。
@@ -51,6 +58,7 @@ function unpinBody(): void {
 
 export function useScrollHold(open: boolean): void {
   const savedY = useRef(0)
+  const lastY = useRef(0)
   const holding = useRef(false)
   const restoring = useRef(false)
   const frame = useRef(0)
@@ -66,13 +74,25 @@ export function useScrollHold(open: boolean): void {
     [],
   )
 
+  // V9.114：弹层没开时跟着 scroll 事件记下"最后一次"的滚动位置。antd 的
+  // ScrollLocker 在自己的 useLayoutEffect 里就把 scrollY 清成 0（先于本页的
+  // useLayoutEffect），靠这个值才能还原打开前的锚点。
+  useEffect(() => {
+    const read = () => {
+      if (!holding.current) lastY.current = window.scrollY
+    }
+    read()
+    window.addEventListener('scroll', read, { passive: true })
+    return () => window.removeEventListener('scroll', read)
+  }, [])
+
   useLayoutEffect(() => {
     if (open) {
       if (holding.current) return
       holding.current = true
       const locked = document.body.style.overflow === 'hidden'
       // 已被别的弹层锁住（scrollY 已经是 0）或上一轮回滚还没落地时，不要重记
-      if (!locked && !restoring.current) savedY.current = window.scrollY
+      if (!locked && !restoring.current) savedY.current = window.scrollY || lastY.current
       // 重入路径（restoring）沿用旧锚点重新钉上；钉子是幂等的
       pinBody(savedY.current)
       return
@@ -95,14 +115,18 @@ export function useScrollHold(open: boolean): void {
         return
       }
       // 钉子还挂着时文档高度恒为一屏，只能用「库清没清 overflow」判断能不能滚；
-      // 摘钉 + 滚回必须同一帧，否则背景闪一下页顶
-      if (document.body.style.overflow === 'hidden' && tries < 5) {
+      // 摘钉 + 滚回必须同一帧，否则背景闪一下页顶。
+      // V9.114：antd 的锁是 stylesheet 规则（computed overflowY），不是 inline style。
+      const lockedByLib =
+        document.body.style.overflow === 'hidden' ||
+        window.getComputedStyle(document.body).overflowY === 'hidden'
+      if (lockedByLib && tries < 15) {
         timer.current = window.setTimeout(step, 80)
         return
       }
       unpinBody()
       window.scrollTo(0, top)
-      if (Math.abs(window.scrollY - top) <= 2 || tries >= 5) {
+      if (Math.abs(window.scrollY - top) <= 2 || tries >= 15) {
         // 落地（或这次滚不动了——通常是被新弹层重新锁住），放过下一轮
         restoring.current = false
         return

@@ -659,7 +659,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   /** 点标签打开的「裸卖待挂钩」弹层（null = 关着） */
   const [hedgeRow, setHedgeRow] = useState<number | null>(null)
   // V9.55：抽屉 / 新增弹窗 / 挂钩弹层 / 底仓做T子单弹窗统一保滚动位置（嵌套要传合并布尔）
-  useScrollHold(drawerOpen || adding || hedgeRow !== null || baseTChildSeed !== null || baseTChildEdit !== null || execEdit !== null)
+  useScrollHold(drawerOpen || adding || hedgeRow !== null || baseTChildSeed !== null || baseTChildEdit !== null || execEdit !== null || execSplit !== null)
 
   /** V9.46 回本链：高位批次行号 → 那条链（用于行上标签 + 抽屉里的进度卡） */
   const repairByAnchor = useMemo(
