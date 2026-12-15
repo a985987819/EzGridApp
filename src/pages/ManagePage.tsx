@@ -3,10 +3,11 @@ import { Card } from '../ui/kit'
 import { ManageImport } from './manage/ManageImport'
 import { ManageStocks } from './manage/ManageStocks'
 import { ManageBackup } from './manage/ManageBackup'
+import { ManageSettings } from './manage/ManageSettings'
 import { ManageActivity } from './manage/ManageActivity'
 import { ManageUpdates } from './manage/ManageUpdates'
 import { ManageMoney } from './manage/ManageMoney'
-import { IconBook, IconChart, IconChevron, IconDownload, IconGrid, IconUpload, IconRefresh } from '../ui/icons'
+import { IconBook, IconChart, IconChevron, IconDownload, IconGear, IconGrid, IconUpload, IconRefresh } from '../ui/icons'
 import { navigateManage, type ManageQuery, type ManageSection, type TradesQuery } from '../ui/nav'
 
 const SECTIONS: { key: ManageSection; label: string; desc: string; Icon: typeof IconGrid }[] = [
@@ -15,6 +16,7 @@ const SECTIONS: { key: ManageSection; label: string; desc: string; Icon: typeof 
   { key: 'activity', label: '成交流水', desc: '实际买卖 · 来源分配 · 凭据核对', Icon: IconChart },
   { key: 'updates', label: '版本与更新', desc: '当前与线上版本 · 检查 · 强制更新', Icon: IconRefresh },
   { key: 'stocks', label: '股票设置', desc: '网格间隔 · 涨跌幅规则 · 启用开关', Icon: IconGrid },
+  { key: 'settings', label: '设置', desc: '界面风格 · 系统字体 · 成交价推定', Icon: IconGear },
   { key: 'import', label: '导入数据', desc: 'Excel / CSV 批量写入本地台账', Icon: IconUpload },
   { key: 'backup', label: '备份', desc: '完整 Excel / JSON 备份与恢复', Icon: IconDownload },
 ]
@@ -82,6 +84,8 @@ export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => 
         <ManageActivity goTrades={goTrades} />
       ) : current.key === 'stocks' ? (
         <ManageStocks />
+      ) : current.key === 'settings' ? (
+        <ManageSettings />
       ) : current.key === 'import' ? (
         <ManageImport goTrades={goTrades} />
       ) : (

@@ -65,7 +65,7 @@ try {
 
   await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
   await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
+  await evaluate(`document.querySelector('[data-manage-entry="settings"]').click()`)
   await sleep(800)
   check('设置里有界面风格选项', await evaluate(`Boolean(document.querySelector('[data-testid="skin-animal"]')) && Boolean(document.querySelector('[data-testid="skin-antd"]'))`))
   check('当前选中动森风格', await evaluate(`document.querySelector('[data-testid="skin-animal"]').getAttribute('aria-checked') === 'true'`))
@@ -122,7 +122,7 @@ try {
 
   await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
   await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
+  await evaluate(`document.querySelector('[data-manage-entry="settings"]').click()`)
   await sleep(800)
   await evaluate(`document.querySelector('[data-testid="skin-animal"]').click()`)
   check('切回动森风格', await until(`document.documentElement.dataset.uiSkin === 'animal'`, 20000))

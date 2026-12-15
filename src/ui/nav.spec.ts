@@ -59,6 +59,10 @@ describe('管理页和指南的深链', () => {
     expect(buildManageHash({ section: 'updates' })).toBe('#/manage?section=updates')
     expect(parseManageQuery('section=updates')).toEqual({ section: 'updates' })
   })
+  it('独立设置入口可以分享和刷新', () => {
+    expect(buildManageHash({ section: 'settings' })).toBe('#/manage?section=settings')
+    expect(parseManageQuery('section=settings')).toEqual({ section: 'settings' })
+  })
   it('刷新/分享保留文档、搜索和阅读锚点', () => {
     const query = { section: 'guide' as const, doc: 'boundaries', anchor: 'c01', mode: 'issues' as const, q: '回本 库存', category: '回本链' }
     const hash = buildManageHash(query)
