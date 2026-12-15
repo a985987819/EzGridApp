@@ -59,4 +59,14 @@ export default tseslint.config(
       ],
     },
   },
+  // V9.116: asset-planner 原样迁入的代码沿用其原有实现风格，仅对这块放宽历史 lint 规则。
+  {
+    files: ['src/asset-planner/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      'no-empty': 'off',
+      'prefer-const': 'off',
+      'react-hooks/exhaustive-deps': 'off',
+    },
+  },
 )

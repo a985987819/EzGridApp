@@ -172,12 +172,12 @@ try {
   check('切到管理页', await nav('manage'))
   check(
     '管理页是按钮入口',
-    (await evaluate(`document.querySelectorAll('[data-manage-entry]').length`)) === 8 &&
+    (await evaluate(`document.querySelectorAll('[data-manage-entry]').length`)) === 9 &&
       Boolean(await evaluate(`Boolean(document.querySelector('[data-manage-entry="settings"]') && document.querySelector('[data-manage-entry="guide"]'))`)),
   )
   check(
-    '我的页只显示 5 个功能组',
-    (await evaluate(`document.querySelectorAll('[data-manage-group]').length`)) === 5,
+    '我的页只显示 6 个功能组',
+    (await evaluate(`document.querySelectorAll('[data-manage-group]').length`)) === 6,
   )
   text = await bodyText()
   check('入口列表不展开内容', !text.includes('默认间隔') && text.includes('股票设置'))

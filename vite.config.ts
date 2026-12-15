@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { type Plugin } from 'vite'
 import { buildVersion } from './scripts/buildVersion'
+import { fileURLToPath } from 'node:url'
 
 // GitHub Pages 是项目子路径（/EzGridApp/）；本地 dev / e2e 保持根路径，
 // 部署工作流里设 GITHUB_PAGES=true 才启用子路径 base
@@ -41,6 +42,7 @@ export default defineConfig(({ mode }) => {
   const release = buildVersion(base, mode)
   return {
   base,
+  resolve: { alias: { '@': fileURLToPath(new URL('./src/asset-planner', import.meta.url)) } },
   plugins: [react(), stripChineseFontFaces(), release.plugin, VitePWA({
     // 保持手动启用；注册、SKIP_WAITING与刷新后核对统一由ui/appUpdate管理。
     registerType: 'prompt',

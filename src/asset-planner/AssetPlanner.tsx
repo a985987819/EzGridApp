@@ -1,0 +1,57 @@
+// ============================================================
+// 资产规划入口 — 从「我的」页面的资产规划入口进入
+// 页面内部用本地 tab 状态切换（原项目 HashRouter 的等价替换）
+// ============================================================
+
+import { useEffect, useState } from 'react'
+import { initSync } from './lib/sync'
+import { mergeDuplicateCategories } from './lib/categoryMerge'
+import { migrateLegacyData } from './lib/dataMigration'
+import TabBar, { type AssetTab } from './components/layout/TabBar'
+import DashboardPage from './pages/DashboardPage'
+import BasePage from './pages/BasePage'
+import DCAPage from './pages/DCAPage'
+import TrendPage from './pages/TrendPage'
+import SettingsPage from './pages/SettingsPage'
+import WatchlistPage from './pages/WatchlistPage'
+import './index.css'
+
+export function AssetPlanner() {
+  const [tab, setTab] = useState<AssetTab>('dashboard')
+
+  useEffect(() => {
+    // 先归并品类脏数据，再迁移旧全局数据到当前身份命名空间，最后启动同步，
+    // 避免迁移完成前把空文档推上云端
+    mergeDuplicateCategories()
+    let cancelled = false
+    let cleanup: (() => void) | null = null
+    ;(async () => {
+      try {
+        await migrateLegacyData()
+      } catch {
+        // 迁移失败不阻塞同步启动；下次启动会重试
+      }
+      if (!cancelled) cleanup = initSync()
+    })()
+    return () => {
+      cancelled = true
+      cleanup?.()
+    }
+  }, [])
+
+  return (
+    <div id="asset-planner-root" className="asset-planner">
+      <div className="mx-auto max-w-lg min-h-screen bg-gray-50 px-4 pt-3">
+        {tab === 'dashboard' && <DashboardPage />}
+        {tab === 'base' && <BasePage />}
+        {tab === 'dca' && <DCAPage />}
+        {tab === 'trend' && <TrendPage />}
+        {tab === 'watchlist' && <WatchlistPage />}
+        {tab === 'settings' && <SettingsPage onOpenWatchlist={() => setTab('watchlist')} />}
+        <div className="pt-4 pb-4">
+          <TabBar tab={tab} onChange={setTab} />
+        </div>
+      </div>
+    </div>
+  )
+}

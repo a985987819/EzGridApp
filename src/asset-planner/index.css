@@ -1,0 +1,163 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /* V9.116: Tailwind preflight 全局关闭（会洗掉主应用的样式），这里只给资产规划根节点做同样的基础重置。 */
+  :where(#asset-planner-root), :where(#asset-planner-root) :where(*),
+  :where(#asset-planner-root) ::before, :where(#asset-planner-root) ::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: #e5e7eb;
+  }
+  :where(#asset-planner-root) { line-height: 1.5; -webkit-text-size-adjust: 100%; tab-size: 4; }
+  :where(#asset-planner-root) :where(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  :where(#asset-planner-root) :where(h1, h2, h3, h4, h5, h6, p, pre, blockquote, dl, dd, figure, hr) { margin: 0; }
+  :where(#asset-planner-root) :where(a) { color: inherit; text-decoration: inherit; }
+  :where(#asset-planner-root) :where(b, strong) { font-weight: bolder; }
+  :where(#asset-planner-root) :where(small) { font-size: 80%; }
+  :where(#asset-planner-root) :where(table) { text-indent: 0; border-color: inherit; border-collapse: collapse; }
+  :where(#asset-planner-root) :where(button, input, optgroup, select, textarea) {
+    font-family: inherit;
+    font-size: 100%;
+    font-weight: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    margin: 0;
+    padding: 0;
+  }
+  :where(#asset-planner-root) :where(button, input[type='button'], input[type='reset'], input[type='submit']) {
+    -webkit-appearance: button;
+    background-color: transparent;
+    background-image: none;
+  }
+  :where(#asset-planner-root) :where(button, [role='button']) { cursor: pointer; }
+  :where(#asset-planner-root) :where(:disabled) { cursor: default; }
+  :where(#asset-planner-root) :where(img, svg, video, canvas, audio, iframe, embed, object) {
+    display: block;
+    vertical-align: middle;
+  }
+  :where(#asset-planner-root) :where(img, video) { max-width: 100%; height: auto; }
+  :where(#asset-planner-root) :where(input::placeholder, textarea::placeholder) { opacity: 1; color: #9ca3af; }
+  :where(#asset-planner-root) :where(ul, ol, menu) { list-style: none; margin: 0; padding: 0; }
+  :where(#asset-planner-root) :where(fieldset) { margin: 0; padding: 0; }
+  :where(#asset-planner-root) :where(legend) { padding: 0; }
+  :where(#asset-planner-root) :where([hidden]:not([hidden='until-found'])) { display: none; }
+
+  #asset-planner-root {
+    @apply text-gray-900 antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+      'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
+      sans-serif;
+  }
+
+  /* Custom scrollbar */
+  #asset-planner-root ::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  #asset-planner-root ::-webkit-scrollbar-track {
+    @apply bg-gray-100;
+  }
+  #asset-planner-root ::-webkit-scrollbar-thumb {
+    @apply bg-gray-300 rounded-full;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-white rounded-xl shadow-sm border border-gray-100 p-5;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg
+      text-sm font-medium transition-all duration-150
+      focus:outline-none focus:ring-2 focus:ring-offset-2
+      disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-primary {
+    @apply btn bg-primary-600 text-white hover:bg-primary-700
+      focus:ring-primary-500 active:bg-primary-800;
+  }
+
+  .btn-secondary {
+    @apply btn bg-gray-100 text-gray-700 hover:bg-gray-200
+      focus:ring-gray-400 active:bg-gray-300;
+  }
+
+  .btn-danger {
+    @apply btn bg-danger-500 text-white hover:bg-danger-600
+      focus:ring-danger-500;
+  }
+
+  .btn-ghost {
+    @apply btn text-gray-600 hover:bg-gray-100 focus:ring-gray-400;
+  }
+
+  .input {
+    @apply w-full px-3 py-2 rounded-lg border border-gray-200
+      text-sm placeholder:text-gray-400
+      focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent
+      transition-all duration-150;
+  }
+
+  .select {
+    @apply input appearance-none bg-white cursor-pointer;
+  }
+
+  .label {
+    @apply block text-sm font-medium text-gray-700 mb-1;
+  }
+
+  .badge {
+    @apply inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .badge-blue {
+    @apply badge bg-primary-50 text-primary-700;
+  }
+
+  .badge-green {
+    @apply badge bg-success-50 text-success-600;
+  }
+
+  .badge-red {
+    @apply badge bg-danger-50 text-danger-600;
+  }
+
+  .badge-yellow {
+    @apply badge bg-warning-50 text-warning-600;
+  }
+
+  .tab-bar {
+    @apply fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200
+      flex items-center justify-around py-1 safe-area-bottom z-50;
+  }
+
+  .tab-item {
+    @apply flex flex-col items-center gap-0.5 px-3 py-1.5 text-xs
+      transition-colors duration-150;
+  }
+
+  .tab-item-active {
+    @apply tab-item text-primary-600;
+  }
+
+  .tab-item-inactive {
+    @apply tab-item text-gray-400 hover:text-gray-600;
+  }
+}
+
+@layer utilities {
+  .safe-area-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+.asset-planner { background: #f9fafb; }

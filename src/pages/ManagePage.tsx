@@ -30,6 +30,12 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    key: 'assets', label: '资产规划', desc: '资产管理 · 基金自选 · 快照对比', Icon: IconChart,
+    entries: [
+      { key: 'assets', label: '资产规划', desc: '资产管理 · 基金自选 · 快照对比', Icon: IconChart },
+    ],
+  },
+  {
     key: 'data', label: '数据与备份', desc: '导入台账 · 本地备份与恢复', Icon: IconDownload,
     entries: [
       { key: 'import', label: '导入数据', desc: 'Excel / CSV 批量写入本地台账', Icon: IconUpload },
@@ -56,6 +62,7 @@ const ENTRIES = GROUPS.flatMap((g) => g.entries)
 export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => void; query?: ManageQuery }) {
   // A page retry remounts ManagePage and must also retry a rejected guide import.
   const [ManageGuide] = useState(() => lazy(() => import('./manage/ManageGuide')))
+  const [AssetPlannerPage] = useState(() => lazy(() => import('../asset-planner/AssetPlanner').then((m) => ({ default: m.AssetPlanner }))))
   const current = ENTRIES.find((s) => s.key === query?.section)
   const currentGroup = GROUPS.find((g) => g.entries.some((s) => s.key === query?.section))
 
@@ -142,7 +149,11 @@ export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => 
           ))}
         </div>
       )}
-      {current.key === 'money' ? (
+      {current.key === 'assets' ? (
+        <Suspense fallback={<div className="empty-box" role="status">正在打开资产规划…</div>}>
+          <AssetPlannerPage />
+        </Suspense>
+      ) : current.key === 'money' ? (
         <ManageMoney />
       ) : current.key === 'guide' ? (
         <Suspense fallback={<div className="empty-box" role="status">正在打开操作指南…</div>}>
