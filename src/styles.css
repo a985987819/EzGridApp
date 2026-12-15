@@ -1284,6 +1284,60 @@ button { font-family: inherit; }
 }
 .manage-back:active { background: rgba(121, 79, 39, 0.08); }
 
+/* V9.115：我的页 5 个功能组 + 折叠的直达入口 + 组内子标签（沿用动森纸感与圆角） */
+.manage-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.manage-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(255, 252, 238, 0.96), rgba(246, 238, 214, 0.82));
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--dur-1) var(--ease-soft), box-shadow var(--dur-1) var(--ease-soft);
+}
+.manage-group .manage-ico {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.manage-group:active { transform: translateY(1px); box-shadow: 0 2px 8px rgba(61, 52, 40, 0.08); }
+.manage-all { border: 1px solid var(--line-soft); border-radius: 14px; background: rgba(255, 255, 255, 0.56); }
+.manage-all > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  color: #8a7c68;
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.manage-all > summary::-webkit-details-marker { display: none; }
+.manage-all > summary::after { content: '⌄'; margin-left: auto; margin-right: 8px; color: #bcae97; }
+.manage-all[open] > summary::after { transform: rotate(180deg); }
+.manage-all > summary span { order: 3; color: #b3a58f; font-size: 11px; }
+.manage-all .manage-menu { padding: 0 14px 10px; }
+.manage-subtabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.manage-subtab {
+  padding: 7px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.7);
+  color: #8a7c68;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.manage-subtab.on { border-color: #19c8b9; background: #e6faf5; color: #137a70; font-weight: 600; }
+
 /* 抽屉/小卡片里的小节标题 */
 .sec-head.sm { margin-bottom: 8px; padding-bottom: 6px; }
 .sec-head.sm > strong { font-size: 13px; }

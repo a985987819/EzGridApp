@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 /**
  * 页内下拉选择器。
  *
  * 组件库的 Select 把面板横向浮在触发框右侧（空间不够翻到左侧），手机上一整行宽时
- * 两边都会出屏。这里改成：面板在触发框正下方就地展开，左右夹进视口，下方空间不够
- * 向上翻转，面板自己滚，不会把内容顶出页面。
+ * 两边都会出屏。这里改成：面板在触发框正下方展开，左右夹进视口，下方空间不够
+ * 向上翻转，面板自己滚。面板通过 portal 挂到 body 并用 fixed 定位，避免在弹窗的
+ * overflow:hidden / clip-path 容器内被裁掉；同时保留原来的 DOM 选择器入口。
  */
 
 export interface SelectOption {
@@ -39,6 +41,7 @@ const EDGE = 8
 const MAX_VH = 0.5
 /** 下方不足这个高度就考虑向上翻转 */
 const MIN_BELOW = 220
+type Position = { top: number; left: number; maxHeight: number; width: number; up: boolean }
 
 export function Select({
   options,
@@ -54,9 +57,7 @@ export function Select({
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false)
-  const [up, setUp] = useState(false)
-  const [shift, setShift] = useState(0)
-  const [maxHeight, setMaxHeight] = useState<number | null>(null)
+  const [pos, setPos] = useState<Position | null>(null)
   const [active, setActive] = useState(0)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -65,9 +66,8 @@ export function Select({
   const selectedIndex = options.findIndex((o) => o.key === value)
   const selected = selectedIndex < 0 ? undefined : options[selectedIndex]
 
-  // 展开时量一次：朝上还是朝下、可用高度、左右偏移（相对触发框）
-  useLayoutEffect(() => {
-    if (!open) return
+  // 展开时量一次：朝上还是朝下、可用高度、左右位置；滚动/缩放时重新量。
+  const measure = useCallback(() => {
     const t = triggerRef.current
     const p = panelRef.current
     if (!t || !p) return
@@ -78,20 +78,46 @@ export function Select({
     const above = r.top - GAP - EDGE
     const need = p.scrollHeight
     const useUp = below < Math.min(need, MIN_BELOW) && above > below
-    setUp(useUp)
-    setMaxHeight(Math.round(Math.max(96, Math.min(useUp ? above : below, vh * MAX_VH))))
+    const maxHeight = Math.round(Math.max(96, Math.min(useUp ? above : below, vh * MAX_VH)))
+    const top = useUp
+      ? Math.max(EDGE, r.top - maxHeight - GAP)
+      : Math.min(vh - EDGE - maxHeight, r.bottom + GAP)
     const pw = p.offsetWidth
     let left = r.left
     if (left + pw > vw - EDGE) left = vw - EDGE - pw
     if (left < EDGE) left = EDGE
-    setShift(Math.round(left - r.left))
+    setPos({ top: Math.round(top), left: Math.round(left), maxHeight, width: Math.round(r.width), up: useUp })
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    measure()
+  }, [open, options.length, selectedIndex, measure])
+
+  useEffect(() => {
+    if (!open) return
+    const remeasure = () => measure()
+    window.addEventListener('scroll', remeasure, true)
+    window.addEventListener('resize', remeasure)
+    return () => {
+      window.removeEventListener('scroll', remeasure, true)
+      window.removeEventListener('resize', remeasure)
+    }
+  }, [open, measure])
+
+  useEffect(() => {
+    if (!open) {
+      setPos(null)
+      return
+    }
     setActive(Math.max(0, selectedIndex))
   }, [open, options.length, selectedIndex])
 
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (!wrapRef.current?.contains(target) && !panelRef.current?.contains(target)) setOpen(false)
     }
     document.addEventListener('pointerdown', onDown)
     return () => document.removeEventListener('pointerdown', onDown)
@@ -192,16 +218,21 @@ export function Select({
         )}
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
           ref={panelRef}
-          className={`app-select-panel${up ? ' up' : ''}`}
+          className={`app-select-panel${pos?.up ? ' up' : ''}`}
           role="listbox"
           aria-label={ariaLabel}
           style={{
-            maxHeight: maxHeight === null ? undefined : `${maxHeight}px`,
-            left: maxHeight === null ? undefined : `${shift}px`,
-            visibility: maxHeight === null ? 'hidden' : undefined,
+            position: 'fixed',
+            top: pos?.top ?? 0,
+            bottom: 'auto',
+            left: pos?.left ?? 0,
+            minWidth: pos?.width,
+            zIndex: 1100,
+            maxHeight: pos?.maxHeight,
+            visibility: pos ? undefined : 'hidden',
           }}
         >
           {options.length === 0 ? (
@@ -225,7 +256,7 @@ export function Select({
             ))
           )}
         </div>
-      )}
+      , document.body)}
     </div>
   )
 }

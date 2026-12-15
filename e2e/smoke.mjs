@@ -175,6 +175,10 @@ try {
     (await evaluate(`document.querySelectorAll('[data-manage-entry]').length`)) === 8 &&
       Boolean(await evaluate(`Boolean(document.querySelector('[data-manage-entry="settings"]') && document.querySelector('[data-manage-entry="guide"]'))`)),
   )
+  check(
+    '我的页只显示 5 个功能组',
+    (await evaluate(`document.querySelectorAll('[data-manage-group]').length`)) === 5,
+  )
   text = await bodyText()
   check('入口列表不展开内容', !text.includes('默认间隔') && text.includes('股票设置'))
   check(
@@ -1449,7 +1453,7 @@ try {
   check('点摘要打开换股下拉', await evaluate(`document.querySelector('[data-testid="orders-compact"]')?.click() ?? true`))
   await sleep(500)
   const dropRaw = await evaluate(`(() => {
-    const panel = document.querySelector('[data-scroll-summary] .app-select-panel')
+    const panel = document.querySelector('.app-select-panel')
     const opts = panel ? [...panel.querySelectorAll('[role="option"]')].map(o => o.textContent.trim()) : []
     const r = panel?.getBoundingClientRect()
     return JSON.stringify({
@@ -1467,7 +1471,7 @@ try {
   check('下拉列出全部启用股票', drop.opts.length === 4 && drop.opts.includes('柳工') && drop.opts.includes('三一重工'), dropRaw)
   check('下拉面板不出屏', drop.inView === true, dropRaw)
   check('换股时页面仍停在原滚动位置（不回顶）', drop.y > 96 && drop.compact === true, dropRaw)
-  check('选「三一重工」', await clickByText('[data-scroll-summary] [role="option"]', '三一重工'))
+  check('选「三一重工」', await clickByText('.app-select-panel [role="option"]', '三一重工'))
   await sleep(900)
   const switched = await evaluate(`JSON.stringify((() => ({
     stock: document.querySelector('[data-testid="orders-compact"] .oc-stock')?.textContent ?? '',
@@ -1482,7 +1486,7 @@ try {
     return true
   })()`))
   await sleep(400)
-  check('重新选回柳工', await clickByText('[data-scroll-summary] [role="option"]', '柳工'))
+  check('重新选回柳工', await clickByText('.app-select-panel [role="option"]', '柳工'))
   await sleep(800)
   await evaluate(`window.scrollTo(0, 0)`)
   await sleep(900)

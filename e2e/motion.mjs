@@ -125,14 +125,14 @@ try {
     if (page === 'orders') {
       // V9.78：挂单页收起后点摘要条不再回顶，而是直接展开换股下拉
       await click(`[data-testid="${page}-compact"]`)
-      await until(`Boolean(document.querySelector('[data-scroll-summary] .app-select-panel'))`)
+      await until(`Boolean(document.querySelector('.app-select-panel'))`)
       check(page + ' 收起后点摘要展开换股下拉', true)
       // Esc 要打在 Select 包裹层上（onKeyDown 挂在那儿，document 上的 keydown 不会向下冒泡）
       await run(`(() => {
         const el = document.querySelector('[data-scroll-summary] .app-select')
         el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       })()`)
-      await until(`!document.querySelector('[data-scroll-summary] .app-select-panel')`)
+      await until(`!document.querySelector('.app-select-panel')`)
       await run(`window.scrollTo(0, 0)`)
       await until(`scrollY===0 && document.querySelector('[data-sticky="${page}"]').dataset.compact==='false'`)
     } else {
@@ -191,12 +191,12 @@ try {
   // V9.78：挂单页摘要条点击是展开换股下拉，不再回顶——减少动态效果下下拉也应当场出现
   await click('[data-testid="orders-compact"]')
   await pause(50)
-  check('减少动态效果下点摘要即展开换股下拉', await run(`Boolean(document.querySelector('[data-scroll-summary] .app-select-panel')) && scrollY===900`))
+  check('减少动态效果下点摘要即展开换股下拉', await run(`Boolean(document.querySelector('.app-select-panel')) && scrollY===900`))
   await run(`(() => {
     const el = document.querySelector('[data-scroll-summary] .app-select')
     el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })()`)
-  await until(`!document.querySelector('[data-scroll-summary] .app-select-panel')`)
+  await until(`!document.querySelector('.app-select-panel')`)
   check('减少动态效果下无隐藏模块', await run(`[...document.querySelectorAll('[data-reveal="pending"]')].every(e=>getComputedStyle(e).opacity==='1')`))
   await shot('reduced-motion')
 

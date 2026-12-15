@@ -35,7 +35,7 @@ const TABS: { key: 'overview' | 'trades' | 'orders' | 'stats' | 'manage'; label:
   { key: 'trades', label: '明细', Icon: IconList },
   { key: 'orders', label: '挂单', Icon: IconTag },
   { key: 'stats', label: '统计', Icon: IconChart },
-  { key: 'manage', label: '管理', Icon: IconGear },
+  { key: 'manage', label: '我的', Icon: IconGear },
 ]
 
 function Shell() {
