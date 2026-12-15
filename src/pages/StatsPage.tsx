@@ -9,6 +9,7 @@ import { recordNoLabel } from '../domain/recordNo'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { saleFacts } from '../domain/booking'
 import { buildTradingStatistics, type StatisticsEvent, type TradingStatistics } from '../domain/statistics'
+import { buildChainLossRows, type ChainLossRow } from '../domain/chainLoss'
 
 /** 回补完成日可能不同于原卖出日，按实际来源跳转，不能再用卖出日期筛掉它。 */
 function eventQuery(events: readonly StatisticsEvent[], rowToId: ReadonlyMap<number, string>): TradesQuery {
@@ -19,6 +20,7 @@ function eventQuery(events: readonly StatisticsEvent[], rowToId: ReadonlyMap<num
 
 export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) {
   const { ledger, records, stocks, bookingReceipts } = useApp()
+  const [chainLossOpen, setChainLossOpen] = useState(false)
   const actualSales = useMemo(() => saleFacts(ledger.sells, bookingReceipts), [ledger.sells, bookingReceipts])
   const statistics = useMemo(() => buildTradingStatistics(ledger, records, bookingReceipts), [ledger, records, bookingReceipts])
   const nano = useMemo(() => buildNanoIdIndex(records), [records])
@@ -44,6 +46,9 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
     )
   }, [ledger.lots, ledger.sells, enabledIds])
   const pendingRebuyQty = ledger.orders.reduce((a, o) => a + o.remainingQty, 0)
+  const chainLossRows = useMemo(() => buildChainLossRows(ledger), [ledger])
+
+  if (chainLossOpen) return <ChainLossView rows={chainLossRows} goTrades={goTrades} onBack={() => setChainLossOpen(false)} />
 
   return (
     <div className="stack">
@@ -53,6 +58,27 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
       </div>
 
       <CalendarCard goTrades={goTrades} statistics={statistics} rowToId={nano.rowToId} />
+
+      <Card data-testid="chain-loss-entry">
+        <div className="sec-head">
+          <strong>回本链浮亏</strong>
+          <div className="spacer" />
+          <span className="sec-sub">先卖后买 · 按卖出价逐笔</span>
+        </div>
+        <div className="line clickable" data-testid="chain-loss-open" onClick={() => setChainLossOpen(true)}>
+          <div className="left">
+            <div className="t1">
+              查看回本链浮亏 <span className="tiny muted">→</span>
+            </div>
+            <div className="t2 num">
+              {chainLossRows.length} 笔 · 浮亏合计 {signedMoney(chainLossRows.reduce((a, r) => a + r.lossCents, 0))}
+            </div>
+          </div>
+          <div className="right num down" style={{ fontWeight: 700 }}>
+            {signedMoney(chainLossRows.reduce((a, r) => a + r.lossCents, 0))}
+          </div>
+        </div>
+      </Card>
 
       <Card data-testid="stats-monthly">
         <div className="sec-head">
@@ -480,5 +506,60 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
         )}
       </div>
     </Card>
+  )
+}
+
+/** V9.110 回本链浮亏：统计页入口的二级页——先卖后买相关回本链，按卖出价逐笔列浮亏。 */
+function ChainLossView({ rows, goTrades, onBack }: { rows: ChainLossRow[]; goTrades: (q: TradesQuery) => void; onBack: () => void }) {
+  const total = rows.reduce((a, r) => a + r.lossCents, 0)
+  return (
+    <div className="stack" data-testid="chain-loss-page">
+      <div className="page-title">
+        <div className="row">
+          <Button size="small" onClick={onBack} data-testid="chain-loss-back">← 返回统计</Button>
+          <h2>回本链浮亏</h2>
+        </div>
+        <p>先卖后买 · 以卖出价为准逐笔显示（卖出的一笔即便关联多笔高位也只算一笔）</p>
+      </div>
+      <Card data-testid="chain-loss-list">
+        <div className="sec-head">
+          <strong>按笔浮亏</strong>
+          <div className="spacer" />
+          <span className="sec-sub">{rows.length} 笔 · 合计 {signedMoney(total)}</span>
+        </div>
+        {rows.length === 0 ? (
+          <div className="empty-box">没有先卖后买相关的回本链浮亏</div>
+        ) : (
+          <div className="data-block">
+            {rows.map((r) => (
+              <div
+                key={`${r.chainId}:${r.sourceRow}`}
+                className="line clickable"
+                data-testid="chain-loss-row"
+                data-chain={r.chainId}
+                data-loss-cents={r.lossCents}
+                onClick={() => goTrades({ stock: r.stockName, ...(r.sellPriceCents !== null ? { price: r.sellPriceCents } : {}), showDone: true })}
+              >
+                <div className="left">
+                  <div className="t1 num">
+                    {r.stockName} {price(r.sellPriceCents)} × {qty(r.qty)}
+                  </div>
+                  <div className="t2 num">
+                    {r.soldAt ?? '待补日期'} · 高位成本 {price(r.anchorCostCents)}
+                    {r.unlinkedQty > 0 ? ` · 待关联高位成本 ${qty(r.unlinkedQty)} 股` : ` · 已回本 ${Math.round(r.covered * 100)}%`}
+                  </div>
+                </div>
+                <div className="right num">
+                  <div className={tone(r.lossCents)} style={{ fontWeight: 700 }}>
+                    {r.unlinkedQty > 0 ? '待关联' : signedMoney(r.lossCents)}
+                  </div>
+                  <div className="tiny muted">浮亏 · 还差 {money(r.gapCents)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
   )
 }

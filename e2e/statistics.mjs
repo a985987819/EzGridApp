@@ -199,6 +199,18 @@ try {
   await act('showStatistics()')
   await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   check('统计日历默认定位东八区当月', await run(`!!document.querySelector('[data-stat-month-total="${new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 7)}"]')`))
+  // V9.110：统计页「回本链浮亏」入口跳转 → 按笔显示先卖后买相关回本链浮亏
+  await act('await testApp.restoreBackup(fullBackup);showStatistics()')
+  await until(`!!document.querySelector('#statistics-root [data-testid=chain-loss-entry]')`)
+  check('统计页有回本链浮亏入口', await run(`document.querySelector('[data-testid=chain-loss-entry]').textContent.includes('回本链浮亏')&&document.querySelector('[data-testid=chain-loss-entry]').textContent.includes('1 笔')`))
+  await click('[data-testid=chain-loss-open]')
+  await until(`!!document.querySelector('#statistics-root [data-testid=chain-loss-page]')`)
+  check('回本链浮亏按每笔显示先卖后买相关浮亏', await run(`document.querySelectorAll('[data-testid=chain-loss-row]').length===1&&document.querySelector('[data-testid=chain-loss-row]').textContent.includes('T 7.00 × 500')&&document.querySelector('[data-testid=chain-loss-row]').textContent.includes('-1,500.00')`))
+  await click('[data-testid=chain-loss-row]')
+  await until(`!!document.querySelector('#statistics-root [data-row]')`)
+  check('点击回本链浮亏行跳到对应明细', await run(`lastTradesQuery.stock==='T'&&lastTradesQuery.price===700&&lastTradesQuery.showDone===true`))
+  await act('showStatistics()')
+  await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   check('页面无运行时错误和React警告', problems.length === 0, problems)
   console.log(`\nSTATISTICS E2E PASS (${passed})`)
 } finally {
