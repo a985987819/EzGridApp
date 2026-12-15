@@ -181,6 +181,16 @@ try {
   )
   text = await bodyText()
   check('入口列表不展开内容', !text.includes('默认间隔') && text.includes('股票设置'))
+  check('我的页有资产规划入口', Boolean(await evaluate(`Boolean(document.querySelector('[data-manage-entry="assets"]'))`)))
+  check('资产规划入口可进入', await clickByText('[data-manage-entry="assets"]', '资产规划'))
+  await sleep(500)
+  check(
+    '资产规划深链与 6 tab',
+    (await evaluate(`location.hash.includes('section=assets')`)) &&
+      (await evaluate(`document.querySelectorAll('#asset-planner-root [role="tab"]').length`)) === 6,
+  )
+  check('资产规划可返回我的页', await clickByText('[data-testid="manage-back"]', '我的'))
+  await sleep(300)
   check(
     '点「股票设置」进入',
     await clickByText('[data-manage-entry="stocks"]', '股票设置'),

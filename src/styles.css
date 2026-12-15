@@ -1944,10 +1944,10 @@ details:focus-within { scroll-margin-top: 64px; }
 }
 
 /* —— 轻交互：按下有回弹、标签出现有小弹入 —— */
-button:not(:disabled) {
+button:not(:disabled):not(#asset-planner-root button) {
   transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease, color 0.18s ease;
 }
-button:not(:disabled):active {
+button:not(:disabled):not(#asset-planner-root button):active {
   transform: scale(0.97);
 }
 .tag-row > * {
@@ -1971,7 +1971,7 @@ button:not(:disabled):active {
   .app-select-panel {
     animation: none;
   }
-  button:not(:disabled),
+  button:not(:disabled):not(#asset-planner-root button),
   .nav-btn::after,
   .trade-item {
     transition: none;
@@ -1985,7 +1985,7 @@ button:not(:disabled):active {
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) { animation: none !important; }
-  button:not(:disabled):active {
+  button:not(:disabled):not(#asset-planner-root button):active {
     transform: none;
   }
 }
@@ -1996,7 +1996,7 @@ button:not(:disabled):active {
 /* 默认扁平；只有明确标记的关键执行操作使用阴影。
    覆盖组件库自带的悬浮/按下阴影与位移，避免Tab选中后自动变成立体按钮。
    左滑删除按钮例外：它的缩放/浮起阴影由行内样式按滑动进度驱动。 */
-body button:not(.trade-swipe-action) {
+body button:not(.trade-swipe-action):not(#asset-planner-root button) {
   box-shadow: none !important;
   transform: none !important;
 }
@@ -2018,7 +2018,7 @@ body button[class*='animal-btn-danger-'] { --button-shadow-color: #c77d70; }
 body button[class*='animal-btn-danger-']:is([class*='animal-btn-text-'], [class*='animal-btn-link-']) {
   color: var(--animal-error-color, #e05a5a);
 }
-body button:focus-visible { outline: 2px solid #63866c; outline-offset: 3px; }
+body button:not(#asset-planner-root button):focus-visible { outline: 2px solid #63866c; outline-offset: 3px; }
 
 .guide-modes button,
 .guide-result,

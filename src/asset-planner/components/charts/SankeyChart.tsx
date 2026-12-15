@@ -159,7 +159,7 @@ export function SankeyChart({ data, formatValue, rootLabel, height = 280, emptyT
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [data.total, data.categories.length]);
 
   const layout = useMemo(
     () => (width > 0 ? computeLayout(data, width, height, rootLabel) : null),

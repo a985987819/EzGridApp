@@ -193,6 +193,10 @@ export function SnapshotCompareModal({
             {compareRows.map((item, i) => {
               const formatValue = mode === 'amount' ? formatMoney : formatPercent;
               const changeValue = mode === 'amount' ? item.changeAmount : item.changeRatio;
+              const trend =
+                mode === 'ratio'
+                  ? changeValue > 0 ? 'up' : changeValue < 0 ? 'down' : 'flat'
+                  : item.trend;
 
               return (
                 <tr key={i} className="border-b border-gray-50 hover:bg-gray-50">
@@ -220,22 +224,22 @@ export function SnapshotCompareModal({
                   <td className="text-right py-2">
                     <span
                       className={
-                        item.trend === 'up'
+                        trend === 'up'
                           ? 'text-green-600'
-                          : item.trend === 'down'
+                          : trend === 'down'
                           ? 'text-red-600'
                           : 'text-gray-400'
                       }
                     >
                       {mode === 'amount'
-                        ? `${item.trend === 'up' ? '+' : ''}${formatMoney(changeValue as number)}`
+                        ? `${trend === 'up' ? '+' : ''}${formatMoney(changeValue as number)}`
                         : `${(changeValue as number) > 0 ? '+' : ''}${(changeValue as number).toFixed(1)}pp`}
                     </span>
                   </td>
                   <td className="text-center py-2">
-                    {item.trend === 'up' ? (
+                    {trend === 'up' ? (
                       <TrendingUp size={14} className="text-green-500 inline" />
-                    ) : item.trend === 'down' ? (
+                    ) : trend === 'down' ? (
                       <TrendingDown size={14} className="text-red-500 inline" />
                     ) : (
                       <Minus size={14} className="text-gray-300 inline" />

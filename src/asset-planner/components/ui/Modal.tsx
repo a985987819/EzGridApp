@@ -4,6 +4,7 @@
 
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useScrollHold } from '../../../ui/scrollHold';
 
 interface ModalProps {
   open: boolean;
@@ -27,16 +28,9 @@ export function Modal({
 }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (open) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [open]);
+  // V9.114 宿主弹层口径：不改写 body.style.overflow（那会把滚动位置清 0），
+  // 统一用宿主 useScrollHold 保住滚动位置/背景钉住。
+  useScrollHold(open);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {

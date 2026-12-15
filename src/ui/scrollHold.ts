@@ -56,11 +56,16 @@ function unpinBody(): void {
   s.width = ''
 }
 
+// V9.117：跨弹层共享的引用计数。抽屉里再开弹窗、快照管理里再开对比/小票时，
+// 每层各有自己的 open；若各管各的，内层关闭会抢先摘掉外层的钉子。只有最后一个
+// 持有者关闭才真正恢复滚动。
+let activeHolds = 0
+let sharedY = 0
+let sharedRestoring = false
+
 export function useScrollHold(open: boolean): void {
-  const savedY = useRef(0)
   const lastY = useRef(0)
   const holding = useRef(false)
-  const restoring = useRef(false)
   const frame = useRef(0)
   const timer = useRef(0)
 
@@ -69,7 +74,14 @@ export function useScrollHold(open: boolean): void {
     () => () => {
       window.cancelAnimationFrame(frame.current)
       window.clearTimeout(timer.current)
-      unpinBody()
+      if (holding.current) {
+        holding.current = false
+        activeHolds = Math.max(0, activeHolds - 1)
+      }
+      if (activeHolds === 0) {
+        sharedRestoring = false
+        unpinBody()
+      }
     },
     [],
   )
@@ -90,28 +102,34 @@ export function useScrollHold(open: boolean): void {
     if (open) {
       if (holding.current) return
       holding.current = true
-      const locked = document.body.style.overflow === 'hidden'
-      // 已被别的弹层锁住（scrollY 已经是 0）或上一轮回滚还没落地时，不要重记
-      if (!locked && !restoring.current) savedY.current = window.scrollY || lastY.current
-      // 重入路径（restoring）沿用旧锚点重新钉上；钉子是幂等的
-      pinBody(savedY.current)
+      if (activeHolds === 0) {
+        const locked = document.body.style.overflow === 'hidden'
+        // 已被别的弹层锁住（scrollY 已经是 0）或上一轮回滚还没落地时，不要重记
+        if (!locked && !sharedRestoring) sharedY = window.scrollY || lastY.current
+        // 重入路径（restoring）沿用旧锚点重新钉上；钉子是幂等的
+        pinBody(sharedY)
+      }
+      activeHolds += 1
       return
     }
     if (!holding.current) return
     holding.current = false
-    const top = savedY.current
+    activeHolds = Math.max(0, activeHolds - 1)
+    // 还有别的弹层开着，滚动继续由它们钉住
+    if (activeHolds > 0) return
+    const top = sharedY
     if (top <= 0) {
       unpinBody()
       return
     }
-    restoring.current = true
+    sharedRestoring = true
     let tries = 0
     const step = () => {
       tries += 1
       // 重入：上一轮还没滚回去就又开了新弹层——钉子保持、这轮回滚让给下一轮
       // （open 分支已经沿旧锚点重新钉上，别在这里把钉子摘了）
-      if (holding.current) {
-        restoring.current = false
+      if (activeHolds > 0) {
+        sharedRestoring = false
         return
       }
       // 钉子还挂着时文档高度恒为一屏，只能用「库清没清 overflow」判断能不能滚；
@@ -128,7 +146,7 @@ export function useScrollHold(open: boolean): void {
       window.scrollTo(0, top)
       if (Math.abs(window.scrollY - top) <= 2 || tries >= 15) {
         // 落地（或这次滚不动了——通常是被新弹层重新锁住），放过下一轮
-        restoring.current = false
+        sharedRestoring = false
         return
       }
       timer.current = window.setTimeout(step, 80)

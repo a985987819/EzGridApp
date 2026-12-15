@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "refresh-valuation": "node scripts/fetchValuation.mjs",
     "subset-fonts": "node scripts/subsetFonts.mjs",
-    "e2e": "node e2e/smoke.mjs http://127.0.0.1:5173"
+    "e2e": "node e2e/smoke.mjs http://127.0.0.1:5173",
+    "e2e:assets": "node e2e/assetPlanner.mjs http://127.0.0.1:5173"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

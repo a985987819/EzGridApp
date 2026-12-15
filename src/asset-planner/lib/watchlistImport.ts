@@ -75,7 +75,11 @@ export async function importWatchlistFromFile(file: File): Promise<ImportResult>
     const name = get(columns.name);
     if (!name) continue;
 
-    const code = get(columns.code);
+    const codeRaw = columns.code < 0 ? '' : row[columns.code];
+    const code =
+      typeof codeRaw === 'number' && Number.isInteger(codeRaw)
+        ? String(codeRaw).padStart(6, '0')
+        : String(codeRaw ?? '').trim();
     const key = `${code}|${name}`;
     if (seen.has(key)) {
       result.skipped++;

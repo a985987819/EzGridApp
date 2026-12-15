@@ -59,11 +59,12 @@ export default function WatchlistPage() {
   // 筛选 + 排序：先按品类 sortOrder，再按名称
   const filtered = useMemo(() => {
     let list = search.trim()
-      ? watchlist.filter(
-          (w) =>
-            w.name.toLowerCase().includes(search.toLowerCase()) ||
-            w.code.toLowerCase().includes(search.toLowerCase())
-        )
+        ? watchlist.filter(
+            (w) =>
+              w.name.toLowerCase().includes(search.toLowerCase()) ||
+              w.code.toLowerCase().includes(search.toLowerCase()) ||
+              w.notes.toLowerCase().includes(search.toLowerCase())
+          )
       : watchlist;
 
     if (activeCategory !== 'all') {
@@ -244,7 +245,7 @@ export default function WatchlistPage() {
         />
       ) : filtered.length === 0 ? (
         <div className="text-center text-sm text-gray-400 py-8">
-          没有匹配 "{search}" 的自选条目
+          {search.trim() ? `没有匹配 "${search}" 的自选条目` : '该品类下还没有自选条目'}
         </div>
       ) : (
         <div className="space-y-2">

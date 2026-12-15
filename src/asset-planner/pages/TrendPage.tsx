@@ -544,9 +544,9 @@ export default function TrendPage() {
               >
                 <div
                   className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
-                  style={{ backgroundColor: getColor(c) }}
+                  style={{ backgroundColor: getCategoryInfo(c).color }}
                 />
-                <span className="flex-1 text-left text-gray-600">{getLabel(c)}</span>
+                <span className="flex-1 text-left text-gray-600">{getCategoryInfo(c).name}</span>
               </button>
             );
           })}

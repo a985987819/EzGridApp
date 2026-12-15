@@ -97,7 +97,7 @@ export function SnapshotManageModal({
                         (s) => s.id !== snapshot.id && s.createdAt.localeCompare(snapshot.createdAt) < 0
                       );
                       const isSelected = compareSelected.includes(snapshot.id);
-                      const total = snapshot.snapshotData.basePortfolio.assets.reduce(
+                      const total = (snapshot.snapshotData?.basePortfolio?.assets ?? []).reduce(
                         (sum, asset) => sum + asset.amount,
                         0
                       );

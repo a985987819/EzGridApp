@@ -48,6 +48,8 @@ export type ManageSection = 'stocks' | 'settings' | 'import' | 'backup' | 'guide
 export type GuideMode = 'questions' | 'scenarios' | 'documents' | 'issues'
 export interface ManageQuery {
   section?: ManageSection
+  /** 资产规划内部 tab（仅 section=assets 时解析/写入） */
+  assetTab?: string
   doc?: string
   topic?: string
   scenario?: string
@@ -64,6 +66,11 @@ export function parseManageQuery(search: string): ManageQuery {
   const section = p.get('section') ?? ''
   if (!MANAGE_SECTIONS.includes(section)) return {}
   const query: ManageQuery = { section: section as ManageSection }
+  if (section === 'assets') {
+    const assetTab = p.get('assetTab')?.trim().slice(0, 24)
+    if (assetTab) query.assetTab = assetTab
+    return query
+  }
   if (section !== 'guide') return query
   for (const key of ['doc', 'topic', 'scenario', 'anchor', 'q', 'category'] as const) {
     const value = p.get(key)?.trim().slice(0, key === 'q' ? 160 : 120)
@@ -77,6 +84,7 @@ export function parseManageQuery(search: string): ManageQuery {
 export function buildManageHash(query: ManageQuery = {}): string {
   const p = new URLSearchParams()
   if (query.section && MANAGE_SECTIONS.includes(query.section)) p.set('section', query.section)
+  if (query.section === 'assets' && query.assetTab) p.set('assetTab', query.assetTab)
   if (query.section === 'guide') {
     for (const key of ['doc', 'topic', 'scenario', 'anchor', 'q', 'mode', 'category'] as const) {
       if (query[key]) p.set(key, query[key]!)

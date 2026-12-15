@@ -250,11 +250,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     // ---- 引用检查 ----
     isCategoryInUse: (id: string) => {
       const state = get();
+      const portfolios = usePortfolioStore.getState();
+      const allAssets = [
+        ...portfolios.basePortfolios.flatMap((p) => p.assets),
+        ...portfolios.dcaPortfolios.flatMap((p) => p.assets),
+      ];
       return {
         inWatchlist: state.watchlist.some((w) => w.categoryId === id),
-        // inAssets 需要在 portfolioStore 中检查 — 这里返回 false
-        // portfolioStore 调用时会自己检查
-        inAssets: false,
+        inAssets: allAssets.some((a) => a.category === id),
       };
     },
 

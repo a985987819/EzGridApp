@@ -2,7 +2,7 @@
 // 品类管理弹窗
 // ============================================================
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { CATEGORY_PRESET_COLORS } from '@/types';
 import { Modal } from '@/components/ui/Modal';
@@ -27,6 +27,16 @@ export function CategoryManageModal({
   const [name, setName] = useState(initialName);
   const [color, setColor] = useState(initialColor);
   const [error, setError] = useState('');
+
+  // 本组件常驻在 SettingsPage（open 只在 Modal 内提前 return），只靠 useState
+  // 初值不会随每次打开刷新——编辑时表单会沿用第一次的空名称/默认色。
+  useEffect(() => {
+    if (open) {
+      setName(initialName);
+      setColor(initialColor);
+      setError('');
+    }
+  }, [open, editingId, initialName, initialColor]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

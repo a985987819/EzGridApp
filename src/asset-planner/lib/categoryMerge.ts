@@ -4,7 +4,7 @@
 // 幂等：无重复时直接返回 0，可安全地在启动与 applyDocument 时重复调用。
 // ============================================================
 
-import type { Portfolio } from '@/types';
+import type { Portfolio, Snapshot } from '@/types';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { usePortfolioStore } from '@/stores/portfolioStore';
 
@@ -45,6 +45,18 @@ export function mergeDuplicateCategories(): number {
   usePortfolioStore.setState({
     basePortfolios: mapAssets(pf.basePortfolios),
     dcaPortfolios: mapAssets(pf.dcaPortfolios),
+    snapshots: pf.snapshots.map((snap: Snapshot) => ({
+      ...snap,
+      snapshotData: {
+        ...snap.snapshotData,
+        basePortfolio: snap.snapshotData?.basePortfolio
+          ? mapAssets([snap.snapshotData.basePortfolio])[0]
+          : snap.snapshotData?.basePortfolio,
+        dcaPortfolio: snap.snapshotData?.dcaPortfolio
+          ? mapAssets([snap.snapshotData.dcaPortfolio])[0]
+          : snap.snapshotData?.dcaPortfolio,
+      },
+    })),
   });
   usePortfolioStore.getState().persistLocal();
 

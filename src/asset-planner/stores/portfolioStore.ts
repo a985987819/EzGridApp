@@ -49,7 +49,7 @@ function syncAssetToWatchlist(
   updates: Partial<Pick<Asset, 'category' | 'name' | 'amount' | 'code' | 'watchlistId'>>
 ) {
   if (updates.name === undefined && updates.category === undefined && updates.code === undefined) return;
-  const newWatchlistId = updates.watchlistId !== undefined ? updates.watchlistId : prev?.watchlistId;
+  const newWatchlistId = 'watchlistId' in updates ? updates.watchlistId : prev?.watchlistId;
   if (!newWatchlistId) return;
   useSettingsStore.getState().propagateAssetChange(newWatchlistId, {
     name: updates.name,
@@ -176,7 +176,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
           category,
           name: name.trim() || category,
           amount: roundToCents(amount),
-          sortOrder: p.assets.length,
+          sortOrder: p.assets.reduce((m, a) => Math.max(m, a.sortOrder ?? 0), 0) + 1,
           code: opts?.code,
           watchlistId: opts?.watchlistId,
         },
@@ -416,13 +416,13 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
       set((state) => {
         const newBase = state.basePortfolios.map((p) =>
           p.id === state.activeBaseId
-            ? { ...basePortfolio, updatedAt: new Date().toISOString() }
+            ? { ...basePortfolio, id: p.id, updatedAt: new Date().toISOString() }
             : p
         );
 
         const newDCA = state.dcaPortfolios.map((p) =>
           p.id === state.activeDCAId
-            ? { ...dcaPortfolio, updatedAt: new Date().toISOString() }
+            ? { ...dcaPortfolio, id: p.id, updatedAt: new Date().toISOString() }
             : p
         );
 
@@ -432,6 +432,9 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
       // 恢复设置
       useSettingsStore.getState().setMonthlySalary(settings.monthlySalary);
       useSettingsStore.getState().setDCARatioLimit(settings.dcaRatioLimit);
+      if (settings.currency !== undefined) {
+        useSettingsStore.setState({ currency: settings.currency });
+      }
       // 恢复品类和自选
       if (settings.categories) {
         useSettingsStore.setState({ categories: settings.categories });

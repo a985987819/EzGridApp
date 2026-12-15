@@ -4,9 +4,12 @@
 // ============================================================
 
 import { useEffect, useState } from 'react'
+import { replaceManageRoute } from '../ui/nav'
 import { initSync } from './lib/sync'
 import { mergeDuplicateCategories } from './lib/categoryMerge'
 import { migrateLegacyData } from './lib/dataMigration'
+import { usePortfolioStore } from './stores/portfolioStore'
+import { useSettingsStore } from './stores/settingsStore'
 import TabBar, { type AssetTab } from './components/layout/TabBar'
 import DashboardPage from './pages/DashboardPage'
 import BasePage from './pages/BasePage'
@@ -16,8 +19,20 @@ import SettingsPage from './pages/SettingsPage'
 import WatchlistPage from './pages/WatchlistPage'
 import './index.css'
 
+const ASSET_TABS: readonly AssetTab[] = ['dashboard', 'base', 'dca', 'trend', 'watchlist', 'settings']
+
+function initialAssetTab(): AssetTab {
+  const hash = window.location.hash || ''
+  const value = new URLSearchParams(hash.split('?')[1] ?? '').get('assetTab')?.trim() as AssetTab | null
+  return value && ASSET_TABS.includes(value) ? value : 'dashboard'
+}
+
 export function AssetPlanner() {
-  const [tab, setTab] = useState<AssetTab>('dashboard')
+  const [tab, setTabState] = useState<AssetTab>(initialAssetTab)
+  const setTab = (next: AssetTab) => {
+    setTabState(next)
+    replaceManageRoute({ section: 'assets', assetTab: next })
+  }
 
   useEffect(() => {
     // 先归并品类脏数据，再迁移旧全局数据到当前身份命名空间，最后启动同步，
@@ -37,6 +52,18 @@ export function AssetPlanner() {
       cancelled = true
       cleanup?.()
     }
+  }, [])
+
+  // 多标签页：别的 tab 改了资产规划数据后，本 tab 从 localStorage 重载，
+  // 避免用旧 state 再写回覆盖对方。
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || !e.key.startsWith('asset-planner-')) return
+      usePortfolioStore.getState().reloadFromStorage()
+      useSettingsStore.getState().reloadFromStorage()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   return (
