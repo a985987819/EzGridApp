@@ -7,6 +7,7 @@ import { DEFAULT_SETTINGS } from '@/types';
 import { usePortfolioStore } from '@/stores/portfolioStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { mergeDuplicateCategories } from '@/lib/categoryMerge';
+import { ASSET_PLANNER_DOCUMENT_VERSION, isSupportedAssetPlannerDocumentVersion } from '@/lib/dataSchema';
 
 export interface CloudDocument {
   version: number;
@@ -37,7 +38,7 @@ export function buildDocument(): CloudDocument {
   const s = useSettingsStore.getState();
 
   return {
-    version: 2,
+    version: ASSET_PLANNER_DOCUMENT_VERSION,
     exportedAt: new Date().toISOString(),
     portfolios: [...p.basePortfolios, ...p.dcaPortfolios],
     snapshots: p.snapshots,
@@ -63,6 +64,8 @@ export function documentFingerprint(doc: CloudDocument): string {
 // 把一篇文档应用到当前状态并落盘
 export function applyDocument(doc: CloudDocument): boolean {
   if (!doc || !Array.isArray(doc.portfolios)) return false;
+  const version = (doc as { version?: unknown }).version;
+  if (version !== undefined && !isSupportedAssetPlannerDocumentVersion(version)) return false;
 
   const portfolioStore = usePortfolioStore.getState();
   const settingsStore = useSettingsStore.getState();

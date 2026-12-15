@@ -15,6 +15,7 @@ import type { LedgerSnapshot } from './ledgerSnapshot'
 import { DEFAULT_STOCKS } from './defaults'
 import { validateSnapshotRelations } from './snapshotRelations'
 import { validateFinancialTotals } from './financialSafety'
+import { CURRENT_BACKUP_SCHEMA_VERSION, isValidBackupSchemaVersion } from './backupSchemaPolicy'
 
 export interface BackupShape {
   schemaVersion?: number
@@ -387,7 +388,7 @@ function checkReferences(data: BackupShape): string | null {
 /** 通过返回 null；不通过返回中文原因，恢复方直接抛错 */
 export function validateBackup(data: BackupShape): string | null {
   if (!isObj(data)) return '备份必须是对象'
-  if (data.schemaVersion === 14) {
+  if (data.schemaVersion === CURRENT_BACKUP_SCHEMA_VERSION) {
     for (const key of [...TABLES.map(table => table.key), 'batches', 'auditLogs', 'bookingReceipts'] as const) {
       if (!Array.isArray(data[key])) return `当前结构14缺少完整的 ${key} 表`
     }
@@ -473,12 +474,14 @@ export function validateBackup(data: BackupShape): string | null {
 export function prepareBackup(value: unknown): LedgerSnapshot {
   if (!isObj(value)) throw new Error('备份必须是对象')
   const version = value.schemaVersion ?? 1
-  if (!Number.isSafeInteger(version) || (version as number) < 1) throw new Error('备份结构版本不合法')
-  if ((version as number) > 14) throw new Error('备份版本高于当前程序，拒绝导入（P11）')
+  if (!isValidBackupSchemaVersion(version)) {
+    if (typeof version === 'number' && Number.isSafeInteger(version) && version > CURRENT_BACKUP_SCHEMA_VERSION) throw new Error('备份版本高于当前程序，拒绝导入（P11）')
+    throw new Error('备份结构版本不合法')
+  }
   if (!Array.isArray(value.records)) throw new Error('这不是完整备份：缺少交易记录表，拒绝混合恢复')
   let data: Obj = value
-  if ((version as number) < 14) {
-    data = { ...value, schemaVersion: 14,
+  if (version < CURRENT_BACKUP_SCHEMA_VERSION) {
+    data = { ...value, schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION,
       exportedAt: value.exportedAt === undefined ? '1970-01-01T00:00:00.000Z' : value.exportedAt,
       settings: value.settings === undefined ? { deriveSellPrice: false } : value.settings,
       stocks: value.stocks === undefined ? DEFAULT_STOCKS.map(stock => ({ ...stock })) : Array.isArray(value.stocks)

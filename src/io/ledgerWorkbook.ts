@@ -1,5 +1,6 @@
 import type { WorkBook } from 'xlsx'
 import { validateBackup } from '../domain/backup'
+import { isSupportedBackupSchemaVersion } from '../domain/backupSchemaPolicy'
 import { snapshotViews, type LedgerSnapshot, type SnapshotCell, type SnapshotRow } from '../domain/ledgerSnapshot'
 import { loadXlsx } from './parseWorkbook'
 
@@ -226,7 +227,7 @@ export async function parseLedgerWorkbook(buffer: ArrayBuffer | Uint8Array): Pro
     catch { throw new Error(`成交回执 ${String(r.id)}：分配JSON不合法`) }
   })
   const schemaVersion = meta.get('备份结构版本') ?? 11
-  if (![11, 12, 13, 14].includes(Number(schemaVersion))) throw new Error('台账说明：不支持的备份结构版本')
+  if (!isSupportedBackupSchemaVersion(Number(schemaVersion))) throw new Error('台账说明：不支持的备份结构版本')
   tables.extraTargets = tables.extraTargets.map(r => {
     const { strategyJson, ...rest } = r
     if (strategyJson === undefined) return rest
