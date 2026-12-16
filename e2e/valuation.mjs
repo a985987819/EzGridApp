@@ -85,8 +85,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
 
   await send('Page.navigate', { url: BASE + '/#/manage' })
-  await until(`!!document.querySelector('[data-manage-entry=import]')`)
-  await click('[data-manage-entry=import]')
+  await until(`!!document.querySelector('[data-manage-group=data]')`)
+  await click('[data-manage-group=data]')
+  await until(`!!document.querySelector('#import-file-input')`)
   const csv = join(profile, 'valuation.csv')
   writeFileSync(csv, '\uFEFF股票,日期,买入价,买入份额,目标售价,实现份数,卖出日期,提前卖的买价\n'
     + '柳工,2026-10-20,7.71,500,8.28,,,\n柳工,2026-10-01,8.50,100,9.07,100,2026-10-02,\n'

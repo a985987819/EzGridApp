@@ -18,7 +18,7 @@ import { conversionSourceRows, isRestoredBaseTTarget } from '../domain/chainToBa
 import { buildSellLevelProfit, dominantSellPriceCents } from '../domain/sellLevelProfit'
 import { buildTradeDataGroups } from '../domain/tradeDataGroups'
 import { isoDate, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
-import { replaceRoute, type TradesQuery } from '../ui/nav'
+import { replaceRoute, navigate, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { normalizeRecordIds } from '../ui/recordIds'
 import { centsToYuan, toCents } from '../domain/money'
@@ -38,6 +38,7 @@ import { LotMergeBinder } from '../components/LotMergeBinder'
 import { RepairChainCard } from '../components/RepairChainCard'
 import { ChainBinder } from '../components/ChainBinder'
 import { ChainConversionDetail } from '../components/ChainConversionDetail'
+import { ManageActivity } from './manage/ManageActivity'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { TradeFilterTools } from '../components/TradeFilterTools'
 import { SplitExecModal } from '../components/SplitExecModal'
@@ -262,6 +263,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [conversionPreview, setConversionPreview] = useState<Omit<ChainToBaseTConversion, 'at'> | null>(null)
   const [converting, setConverting] = useState(false)
   const [conversionError, setConversionError] = useState('')
+  const [activityOpen, setActivityOpen] = useState(false)
   /** V9.79：改一笔已有子单（价/量/日期都能改，日期允许晚于卖出日） */
   const [baseTChildEdit, setBaseTChildEdit] = useState<BaseTChildEditing | null>(null)
   /** 先卖后买回补成交：行内编辑/删除这一笔 */
@@ -873,7 +875,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       }
       notificationOpen({
         message: `已新增第 ${recordNo.total + 1} 笔`,
-        description: `成交编号 ${options.commandId} · 可在管理 → 成交流水核对`,
+        description: `成交编号 ${options.commandId} · 可在明细 → 成交流水核对`,
         type: 'success',
       })
     } catch (e) {
@@ -1392,6 +1394,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         <summary>
           成交流水（只读 · {flowFacts.length} 条真实成交）
         </summary>
+        <Button size="small" data-action="open-booking-activity" onClick={() => setActivityOpen(true)}>核对或撤销整笔成交</Button>
         <p className="tiny muted" style={{ margin: '6px 0' }}>
           只读投影：普通买入 / 普通卖出 / 回补成交。虚拟批次、成本分配、回本链分支不计为新的真实成交；核对状态仅前端展示，不影响账务与防重。
         </p>
@@ -1416,6 +1419,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           </div>
         )}
       </details>
+
+      {activityOpen && <Modal open title="成交流水与核对" onClose={() => setActivityOpen(false)}
+        typewriter={false} footer={<Button onClick={() => setActivityOpen(false)}>关闭</Button>}>
+        <ManageActivity goTrades={query => { setActivityOpen(false); navigate('trades', query) }} />
+      </Modal>}
 
       <Drawer
         open={current !== null}

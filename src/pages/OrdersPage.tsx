@@ -490,7 +490,7 @@ export function OrdersPage({
         : await recordLotSales(trade.sell!.targets.map((t)=>({lotId:t.lotId,targetId:t.id,qty:t.qty})),q,p,tradeDate||todayIso(),tradeCheck.options())
       tradeCheck.completed()
       setTrade(null)
-      notificationOpen({message:'成交已记录',description:`编号 ${receipt.id} · 本次 ${receipt.qty} 股，已按来源分配；可在管理 → 成交流水核对，或明细查看`,type:'success'})
+      notificationOpen({message:'成交已记录',description:`编号 ${receipt.id} · 本次 ${receipt.qty} 股，已按来源分配。可在明细 → 成交流水核对。`,type:'success'})
     }catch(e){notificationOpen({message:'记录失败',description:saveFailDesc(e),type:'error'})}
     finally{setSavingTrade(false)}
   }

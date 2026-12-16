@@ -12,6 +12,7 @@ import history from '../../docs/审计修复记录-2026-10-27.md?raw'
 import booking from '../../docs/成交记录与核对.md?raw'
 import bookingPlan from '../../docs/记账流程与防重改进建议.md?raw'
 import updates from '../../docs/版本检查与更新.md?raw'
+import changelog from '../../docs/项目更新说明.md?raw'
 import valuation from '../../docs/估值温度带.md?raw'
 import moneyPlan from '../../docs/规划用钱.md?raw'
 import perfPlan from '../../docs/优化建议-动效性能加载更新-2026-11.md?raw'
@@ -46,6 +47,7 @@ export const documents: readonly GuideDocument[] = [
   { id: 'kinds', title: '明细类型图鉴', file: 'detail-kinds.md', summary: '持仓、先卖后买、回补和链的类型速查', kind: 'rules', body: kinds },
   { id: 'lifecycle', title: '三类交易生命周期与完成口径', file: '交易生命周期与完成口径.md', summary: '普通买单/回本链/底仓做T 的状态机、拆多次完成判定与代码锚点', kind: 'rules', body: lifecycle },
   { id: 'chain-conversion', title: '回本链转底仓做T', file: '回本链转底仓做T需求.md', summary: '整链转换、跨日与拆单配对、待卖恢复', kind: 'rules', body: chainConversion },
+  { id: 'changelog', title: '项目更新说明', file: '项目更新说明.md', summary: '按日期和记录号查看用户可见变化', kind: 'history', body: changelog },
   { id: 'scenarios', title: '网格交易场景与核对', file: '网格交易场景与核对.md', summary: '108 个场景、五个算例和核对公式', kind: 'rules', body: scenarios },
   { id: 'workbook', title: '完整台账 Excel', file: '完整台账Excel.md', summary: '全量导出、字段单位、编辑与恢复预览', kind: 'rules', body: workbook },
   { id: 'sell-first', title: '先卖后买与回本链', file: '先卖后买与回本链需求.md', summary: '覆盖、高位关联、回本及真实 CSV 基准', kind: 'rules', body: sellFirst },

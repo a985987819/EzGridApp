@@ -63,10 +63,13 @@ try {
   check('默认是动森风格（data-ui-skin=animal）', await evaluate(`document.documentElement.dataset.uiSkin === 'animal'`))
   check('默认没有 antd 组件', await evaluate(`document.querySelectorAll('.ant-btn').length === 0`))
 
-  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
-  await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="settings"]').click()`)
-  await sleep(800)
+  async function openSettings() {
+    await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
+    if (!await until(`!!document.querySelector('[data-manage-group="app"]')`)) throw new Error('我的首页没有应用设置入口')
+    await evaluate(`document.querySelector('[data-manage-group="app"]').click()`)
+    if (!await until(`!!document.querySelector('[data-testid="skin-animal"]')`)) throw new Error('没有打开界面风格设置')
+  }
+  await openSettings()
   check('设置里有界面风格选项', await evaluate(`Boolean(document.querySelector('[data-testid="skin-animal"]')) && Boolean(document.querySelector('[data-testid="skin-antd"]'))`))
   check('当前选中动森风格', await evaluate(`document.querySelector('[data-testid="skin-animal"]').getAttribute('aria-checked') === 'true'`))
 
@@ -81,7 +84,7 @@ try {
   // V9.109 回归：antd Card 多包一层 .ant-card-body，曾打断概览数轴的高度 flex 链（数轴掉回 220px 撑不满）
   await evaluate(`document.querySelector('[data-testid="manage-back"]')?.click()`)
   await sleep(400)
-  check('antd 下切到导入入口', await clickByText('[data-manage-entry="import"]', '导入数据'))
+  check('antd 下从数据与备份进入导入页', await clickByText('[data-manage-group="data"]', '数据与备份'))
   await sleep(400)
   check('antd 下选本地 fixture 文件', await uploadFile('input[type="file"]', join(process.cwd(), 'tests', 'fixtures', '26年网格记录.xlsx')))
   await sleep(2500)
@@ -120,8 +123,7 @@ try {
   await evaluate(`document.querySelector('.ant-modal-close')?.click()`)
   await sleep(500)
 
-  // V9.114：antd 的 ScrollLocker 在 useLayoutEffect 里把 scrollY 清成 0——打开明细抽屉时要钉在
-  // 原位置（body top = -scrollY），不能把背景跳回页顶。
+  // 抽屉打开期间，原文档保持同一滚动位置和布局。
   await evaluate(`window.scrollTo(0, 1600)`)
   await sleep(300)
   const holdBefore = await evaluate(`Math.round(window.scrollY)`)
@@ -129,16 +131,13 @@ try {
   await sleep(400)
   const holdOpen = await evaluate(`JSON.stringify({ y: Math.round(window.scrollY), top: getComputedStyle(document.body).top, pos: getComputedStyle(document.body).position })`)
   const holdOpenJson = JSON.parse(holdOpen)
-  check('antd 明细抽屉打开时背景不跳回页顶', holdBefore > 100 && holdOpenJson.pos === 'fixed' && holdOpenJson.top === `-${holdBefore}px`, holdOpen)
+  check('antd 明细抽屉打开时背景不跳回页顶', holdBefore > 100 && holdOpenJson.pos !== 'fixed' && Math.abs(holdOpenJson.y - holdBefore) <= 2, holdOpen)
   await evaluate(`(() => { const e = [...document.querySelectorAll('[aria-label="关闭"]')].find(x => x.offsetParent !== null); e?.click() })()`)
   await sleep(900)
   const holdAfter = await evaluate(`Math.round(window.scrollY)`)
   check('antd 明细抽屉关掉后回到原滚动位置', Math.abs(holdAfter - holdBefore) <= 2, `${holdBefore} → ${holdAfter}`)
 
-  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
-  await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="settings"]').click()`)
-  await sleep(800)
+  await openSettings()
   await evaluate(`document.querySelector('[data-testid="skin-animal"]').click()`)
   check('切回动森风格', await until(`document.documentElement.dataset.uiSkin === 'animal'`, 20000))
   await sleep(500)

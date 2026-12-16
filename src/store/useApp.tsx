@@ -710,7 +710,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await assertConversionSourcesEditable([sourceRow])
       if ((await db.extraTargets.toArray()).some(t=>t.strategy&&(t.lotId===`lot:${sourceRow}`||t.strategy.sellRow===sourceRow))) throw new Error('该记录参与拆档/底仓做T策略，请先处理策略及后续依赖')
       const allRows = await db.records.toArray()
-      if ((await db.bookingReceipts.toArray()).some(r => !r.voidedAt && r.recordRows.includes(sourceRow) && r.recordRows.length + r.executionIds.length > 1)) throw new Error('这行属于一次合并成交，请在管理 → 成交流水撤销整笔，不能只删除一份分配')
+      if ((await db.bookingReceipts.toArray()).some(r => !r.voidedAt && r.recordRows.includes(sourceRow) && r.recordRows.length + r.executionIds.length > 1)) throw new Error('这行属于一次合并成交，请在明细 → 成交流水撤销整笔，不能只删除一份分配')
       if (allRows.some(r => r.nextRoundOfRow === sourceRow && !r.deletedAt)) throw new Error('这笔已有下一轮买入，请先核对并撤销后续成交')
       if(activeDependents(sourceRow,allRows,await db.rebuyExecutions.toArray()).length>0)throw new Error('这笔交易已有后续卖出，请先撤销后续成交')
       /**
@@ -1013,7 +1013,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const receipts = await db.bookingReceipts.toArray()
         const receipt = receipts.find((r) => !r.voidedAt && r.executionIds.includes(id))
         if (receipt && (receipt.executionIds.length > 1 || receipt.recordRows.length > 0)) {
-          throw new Error('这笔成交回执包含多个分配，请从管理 → 成交流水整笔核对后处理')
+          throw new Error('这笔成交回执包含多个分配，请从明细 → 成交流水整笔核对后处理')
         }
         const { ledger: l } = await currentLedger()
         const order = l.orders.find((o) => o.id === exec.orderId)

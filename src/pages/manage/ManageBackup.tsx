@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Button, Card, Collapse, Tag, notificationOpen } from '../../ui/kit'
+import { Button, Card, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
 import { saveBytesWithNotice, saveDeliveryLabel, saveTextWithNotice } from '../../ui/saveFileNotice'
 import { backupBeforeRestore } from '../../ui/backupBeforeRestore'
@@ -237,22 +237,6 @@ export function ManageBackup() {
         )}
       </Card>
 
-      <Card>
-        <Collapse
-          question="版本说明（V7）"
-          answer={
-            <div className="hint-block">
-              <p style={{ marginTop: 0 }}>
-                已实现：整数分精度内核、只读导入、R1/R2/R4/R5 清单与奖励、三条守恒断言、基准快照、
-                概览三格 + 价格网格、明细行内编辑 + 变更审计 + 软删除、挂单清单、月度统计、备份恢复。
-              </p>
-              <p style={{ marginBottom: 0 }}>
-                已实现：回补成交、批次拆多目标、挂单计划价、导入英文表头兼容。
-              </p>
-            </div>
-          }
-        />
-      </Card>
     </div>
   )
 }

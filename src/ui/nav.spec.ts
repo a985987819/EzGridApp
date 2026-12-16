@@ -70,6 +70,9 @@ describe('管理页和指南的深链', () => {
     expect(buildManageHash()).toBe('#/manage')
     expect(parseManageQuery('section=backup&doc=irrelevant')).toEqual({ section: 'backup' })
   })
+  it('旧成交流水链接回到「我的」', () => {
+    expect(parseManageQuery('section=activity')).toEqual({})
+  })
   it('未知管理入口回菜单，不把恶意长查询直接带进阅读状态', () => {
     expect(parseManageQuery('section=unknown&doc=guide')).toEqual({})
     expect(parseManageQuery(`section=guide&q=${'a'.repeat(500)}`).q).toHaveLength(160)

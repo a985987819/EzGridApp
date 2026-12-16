@@ -38,15 +38,20 @@ try {
     }
     return false
   }
+  const openBackup = async () => {
+    await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
+    await until(`!!document.querySelector('[data-manage-group="data"]')`)
+    await evaluate(`document.querySelector('[data-manage-group="data"]').click()`)
+    await until(`!!document.querySelector('[data-manage-entry="backup"]')`)
+    await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
+    await until(`!!document.querySelector('[data-testid="daily-snapshot-card"]')`)
+  }
 
   await send('Page.navigate', { url: BASE + '/' })
   await sleep(2500)
   await until(`document.body.innerText.includes('概览')`)
-  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
-  await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
-  await sleep(800)
-  check('设置 → 备份页有「每日快照」卡', await evaluate(`Boolean(document.querySelector('[data-testid="daily-snapshot-card"]'))`))
+  await openBackup()
+  check('数据与备份 → 备份页有「每日快照」卡', await evaluate(`Boolean(document.querySelector('[data-testid="daily-snapshot-card"]'))`))
   check('首次进入有 1 份基线快照', await until(`document.querySelectorAll('[data-testid="daily-snapshot-row"]').length === 1`, 8000))
   const first = await evaluate(`document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? ''`)
   check('基线显示首份快照与 0 条记录', first.includes('首份快照') && first.includes('0 条记录'), JSON.stringify(first))
@@ -61,10 +66,7 @@ try {
   await send('Page.navigate', { url: BASE + '/' })
   await sleep(2500)
   await until(`document.body.innerText.includes('概览')`)
-  await evaluate(`document.querySelector('button[data-nav="manage"]').click()`)
-  await sleep(800)
-  await evaluate(`document.querySelector('[data-manage-entry="backup"]').click()`)
-  await sleep(800)
+  await openBackup()
   check('刷新后快照仍在（1 份 · 新增 1 条）', await until(`(document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? '').includes('新增 1 条') && document.querySelectorAll('[data-testid="daily-snapshot-row"]').length === 1`, 8000))
 
   const patched = { ...rec, buyPriceCents: 1001 }

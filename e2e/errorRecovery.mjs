@@ -110,9 +110,9 @@ try {
   check('错误提示的版本入口可直接离开异常页面', await evaluate('window.__pageVisitSentinel==="kept"'))
   runtimeProblems.length = 0
   await click('[data-nav=manage]')
-  await until("document.querySelector('[data-testid=manage-menu]')")
+  await until("document.querySelector('[data-manage-group=help]')")
   check('切换页面清除错误状态并保留台账', await snapshot() === before)
-  await click('[data-manage-entry=guide]')
+  await click('[data-manage-group=help]')
   await until("document.querySelector('[data-testid=page-error]')")
   check('管理页内嵌指南的下载失败也进入页面兜底', failedGuide)
   await click('[data-action=retry-page]')
@@ -125,7 +125,7 @@ try {
   const screenshot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'page-error-320.png'), Buffer.from(screenshot.data, 'base64'))
   await click('[data-nav=manage]')
-  await until("document.querySelector('[data-testid=manage-menu]')")
+  await until("document.querySelector('[data-manage-group=help]')")
   runtimeProblems.length = 0
   await pause(300)
   check('恢复后的页面没有额外运行时或协议错误', runtimeProblems.length === 0 && protocolProblems.length === 0)

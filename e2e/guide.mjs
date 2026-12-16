@@ -81,26 +81,43 @@ try {
     writeFileSync(join(OUT, name + '.png'), Buffer.from(response.data, 'base64'))
   }
   const noOverflow = () => run('document.documentElement.scrollWidth<=innerWidth')
+  const changelogUrl = BASE + '/#/manage?section=guide&doc=changelog'
+  const changelogTitle = `document.querySelector('#guide-article-title')?.textContent === '项目更新说明'`
+  const changelogHasVersions = () => run(`(() => {
+    const body = document.querySelector('[data-testid="guide-article"] .guide-markdown')?.innerText ?? ''
+    return ['V9.124', 'V9.123', 'V9.122'].every(version => body.includes(version))
+  })()`)
 
   await send('Runtime.enable')
   await send('Page.enable')
+  await send('Network.enable')
+  await send('Network.setBlockedURLs', { urls: ['*://*.eastmoney.com/*', '*://web.ifzq.gtimg.cn/*'] })
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   await send('Page.navigate', { url: BASE + '/#/manage' })
-  await until(`!!document.querySelector('[data-manage-entry="guide"]')`)
+  await until(`!!document.querySelector('[data-manage-group="help"]')`)
   if (process.argv.includes('--offline')) {
     await run('navigator.serviceWorker.ready.then(()=>true)')
     // 首次安装的页面需再次导航才受新worker控制，指南组件此时尚未打开。
     await send('Page.reload')
-    await until(`!!document.querySelector('[data-manage-entry="guide"]')`)
+    await until(`!!document.querySelector('[data-manage-group="help"]')`)
     await until(`'serviceWorker' in navigator && !!navigator.serviceWorker.controller`)
     await run('navigator.serviceWorker.ready')
     await send('Network.enable')
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
   }
-  await click('[data-manage-entry="guide"]')
+  await click('[data-manage-group="help"]')
   await until(`!!document.querySelector('[data-testid="manage-guide"]')`)
   if (process.argv.includes('--offline')) {
     check('未打开过指南时也可从预缓存离线载入正文', await run(`document.querySelectorAll('[data-guide-topic]').length===43`))
+    // 在后续业务断言之前验证新文档：离线整页刷新，不能仅靠已加载的单页内容。
+    await send('Page.navigate', { url: changelogUrl })
+    await until(changelogTitle)
+    await run('window.__guideBeforeOfflineReload = true')
+    await send('Page.reload')
+    await until(`!window.__guideBeforeOfflineReload && ${changelogTitle}`)
+    check('生产包离线重开项目更新说明，仍可阅读最近版本正文', await changelogHasVersions() && await noOverflow())
+    await click('[data-testid="guide-back"]')
+    await until(`!!document.querySelector('[data-testid="manage-guide"]')`)
     await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
   }
   check('管理页有随应用保存的操作指南入口', await run(`location.hash.includes('section=guide')`))
@@ -149,7 +166,15 @@ try {
   check('问题深链直达对应段落并显示当前修复状态', await run(`location.hash.includes('anchor=c01') && document.querySelector('#c01').getBoundingClientRect().top>=0 && document.querySelector('#c01').getBoundingClientRect().top<160`) && (await text()).includes('2026-11-05已修复并补反例'))
   await click('[data-testid="guide-back"]')
   await click('[data-guide-mode="documents"]')
-  check('完整文档收录全部21篇本地指南、规划与审计资料', await run(`document.querySelectorAll('[data-guide-doc]').length===21`))
+  check('完整文档收录 23 篇，含「项目更新说明」', await run(`document.querySelectorAll('[data-guide-doc]').length===23 && document.querySelector('[data-guide-doc="changelog"] strong')?.textContent==='项目更新说明'`))
+  await click('[data-guide-doc="changelog"]')
+  await until(changelogTitle)
+  const changelogHash = await run('location.hash')
+  check('项目更新说明有可分享的指南深链', changelogHash.includes('doc=changelog'))
+  await send('Page.reload')
+  await until(changelogTitle)
+  check('项目更新说明深链刷新仍可阅读最近版本正文', await run('location.hash') === changelogHash && await changelogHasVersions())
+  await click('[data-testid="guide-back"]')
   await click('[data-guide-doc="optimization-roadmap"]')
   check('云优化路线图明确待实施状态并展示分轮任务', (await text()).includes('当前应用尚未提供其中的新功能') && (await text()).includes('下一轮入口') && (await text()).includes('M00'))
   const roadmapHash = await run('location.hash')
@@ -185,7 +210,9 @@ try {
 
   // 使用普通导入UI装入两个股票的真实小样本，不碰用户浏览器数据。
   await nav('manage')
-  await click('[data-manage-entry="import"]')
+  await until(`!!document.querySelector('[data-manage-group="data"]')`)
+  await click('[data-manage-group="data"]')
+  await until(`!!document.querySelector('#import-file-input')`)
   const csv = join(profile, 'two-stocks.csv')
   writeFileSync(csv, '\uFEFF股票,日期,买入价,买入份额,目标售价,实现份数,卖出日期,提前卖的买价\n柳工,,,,7,500,2026-10-21,5\n三一重工,,,,8,600,2026-10-21,6\n')
   const { root } = await send('DOM.getDocument')
@@ -216,9 +243,6 @@ try {
   await input('[aria-label="昨收价"]', '5')
   await run(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='确认').click()`)
   await pause(200)
-  await click('[data-sandbox-toggle]')
-  check('O01 沙盒同样只显示当前股票买档', await run(`document.querySelector('[data-testid="must-buy-card"]').innerText.includes('2,500.00') && !document.querySelector('[data-testid="must-buy-card"]').innerText.includes('6.00')`))
-  await click('[data-sandbox-toggle]')
   await run('window.scrollTo(0,0)')
   await click('[aria-label="选择股票"]')
   await run(`[...document.querySelectorAll('[role="option"]')].find(e=>e.textContent.includes('三一重工')).click()`)

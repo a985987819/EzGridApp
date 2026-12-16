@@ -99,19 +99,10 @@ try {
 
   // --- entry from manage + tabs ---
   await send('Page.navigate', { url: base + '/#/manage' })
-  await until(`document.querySelector('#root') && document.body.innerText.length > 0`)
-  await pause(800)
-
-  let hasEntry = await evaluate(`Boolean(document.querySelector('[data-manage-entry="assets"]'))`)
-  if (!hasEntry) {
-    await evaluate(`location.hash = '#/manage?section=assets'; true`)
-    await until(`document.querySelector('#asset-planner-root')`)
-    hasEntry = true
-  } else {
-    await evaluate(`document.querySelector('[data-manage-entry="assets"]').click(); true`)
-    await until(`document.querySelector('#asset-planner-root')`)
-  }
-  ok(hasEntry, '我的页存在资产规划入口并进入')
+  await until(`document.querySelector('[data-manage-group="assets"]')?.getClientRects().length > 0`)
+  await evaluate(`document.querySelector('[data-manage-group="assets"]').click()`)
+  await until(`!!document.querySelector('#asset-planner-root')`)
+  ok(await evaluate(`Boolean(document.querySelector('#asset-planner-root'))`), '从我的页可见的资产规划入口进入')
   ok((await evaluate(`location.hash`)).includes('section=assets'), '资产规划深链 hash')
 
   const tabs = await evaluate(`[...document.querySelectorAll('#asset-planner-root [role="tab"]')].map(x => x.textContent.trim())`)

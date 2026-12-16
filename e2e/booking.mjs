@@ -219,8 +219,10 @@ try {
   // 买入推荐须低于当前最低持仓成本并处于日内区间；用显式改单准备一个合并来源。
   await act(`const {buildBuySuggestions}=await import('/src/domain/suggestions.ts');const r=buildBuySuggestions(testApp.ledger.buySplits,[],testApp.plans).find(r=>r.sources.length>1);if(!r)throw new Error('缺合并买入来源');await testApp.setPlan('buy',r.key,390,r.qty);testApp.patchOrdersSession({stockName:'T',closes:{T:'4'},confirmedCents:{T:400},overrides:{}})`)
   await send('Page.reload');await settle()
-  await send('Page.navigate',{url:BASE+'/#/manage?section=activity'});await settle()
-  check('管理成交流水可直接刷新打开',await evaluate(`Boolean(document.querySelector('[data-testid="trade-activity"]'))`))
+  await send('Page.navigate',{url:BASE+'/#/trades'});await settle()
+  await click('[data-testid="cashflow-view"] > summary');await settle()
+  await click('[data-action="open-booking-activity"]');await settle()
+  check('明细成交流水可打开核对与撤销',await evaluate(`Boolean(document.querySelector('[data-testid="trade-activity"]'))`))
   check('成交编号和凭据号可见',await evaluate(`document.body.innerText.includes('real-second')&&document.body.innerText.includes('Broker/20261020/fill-002')`))
   check('390px流水没有横向溢出',await evaluate(`document.documentElement.scrollWidth<=window.innerWidth`))
   await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:2,mobile:true});await settle()

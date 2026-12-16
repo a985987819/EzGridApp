@@ -59,7 +59,7 @@ function observe(reg: ServiceWorkerRegistration) {
     const wasPending = state.pending
     publish({ pending })
     if (pending && !wasPending && !updating && reg.waiting) void workerVersion(reg.waiting).then(info => {
-      if (info && info.buildId !== CURRENT_RELEASE.buildId && !updating) notificationOpen({ message: '新版已准备好', description: '到管理 → 版本与更新，点击更新并刷新后启用。', type: 'info' })
+      if (info && info.buildId !== CURRENT_RELEASE.buildId && !updating) notificationOpen({ message: '新版已准备好', description: '到我的 → 应用设置 → 版本与更新，点击更新并刷新后启用。', type: 'info' })
     })
   }
   reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', inspect))

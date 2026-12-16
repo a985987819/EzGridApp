@@ -85,8 +85,9 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
 
   await send('Page.navigate', { url: BASE + '/#/manage' })
-  await until(`!!document.querySelector('[data-manage-entry=import]')`)
-  await click('[data-manage-entry=import]')
+  await until(`!!document.querySelector('[data-manage-group=data]')`)
+  await click('[data-manage-group=data]')
+  await until(`!!document.querySelector('#import-file-input')`)
   const csv = join(profile, 'money-plan.csv')
   writeFileSync(csv, '\uFEFF股票,日期,买入价,买入份额,目标售价,实现份数,卖出日期,提前卖的买价\n'
     + '柳工,2026-10-20,7.71,500,8.28,,,\n三一重工,2026-10-20,6.50,100,7.07,,,\n安道麦,2026-10-20,5.00,500,5.37,,,\n')
@@ -97,8 +98,10 @@ try {
   await run(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='写入本地').click()`)
   await pause(1500)
 
-  // 进入规划用钱分区（导入后停在导入分区，先回管理首页）
-  await send('Page.navigate', { url: BASE + '/#/manage' })
+  // 导入后先回「我的」，再从股票与资金组切换到规划用钱。
+  await click('[data-testid=manage-back]')
+  await until(`!!document.querySelector('[data-manage-group=portfolio]')`)
+  await click('[data-manage-group=portfolio]')
   await until(`!!document.querySelector('[data-manage-entry=money]')`)
   await click('[data-manage-entry=money]')
   await until(`!!document.querySelector('[data-testid=manage-money] [data-money-stock]')`)

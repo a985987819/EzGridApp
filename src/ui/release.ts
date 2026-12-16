@@ -6,7 +6,7 @@ export interface AppRelease {
   commit: string
   builtAt: string
   base: string
-  /** 构建时写入的最近提交标题（可选：旧 version.json / 无 Git 构建没有该字段） */
+  /** 兼容旧站点清单或历史检查记录；新构建的更新说明独立维护。 */
   releaseNotes?: string[]
 }
 

@@ -79,7 +79,7 @@ try {
     window.importDb=(await import(new URL('src/store/db.ts',location.href).href)).db
     window.importParser=await import(new URL('src/io/parseWorkbook.ts',location.href).href)
     window.importStable=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item)
-    window.importDbFacts=()=>importDb.transaction('r',importDb.tables,async()=>JSON.stringify(Object.fromEntries(await Promise.all(importDb.tables.map(async table=>[table.name,await table.toArray()])))))
+    window.importDbFacts=()=>importDb.transaction('r',importDb.tables,async()=>JSON.stringify(Object.fromEntries(await Promise.all(importDb.tables.filter(table=>table.name!=='dailySnapshots').map(async table=>[table.name,await table.toArray()])))))
     window.importControl=()=>({records:importApp.records.length,buyQty:importApp.ledger.totals.buyQty,sellQty:importApp.ledger.totals.sellQty,netQty:importApp.ledger.totals.netQty,profitCents:importApp.ledger.totals.profitCents})
   })()`)
   await until('window.importApp?.ready')

@@ -51,12 +51,22 @@ try {
   await send('Runtime.enable')
   await send('Log.enable')
   await send('Page.enable')
+  await send('Network.enable')
+  await send('Network.setBlockedURLs', { urls: ['*://*.eastmoney.com/*', '*://web.ifzq.gtimg.cn/*'] })
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
 
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
     if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails) + '\nBrowser errors: ' + problems.join('\n'))
     return r.result.value
+  }
+  const until = async (expression, timeout = 15_000) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      if (await evaluate(expression)) return true
+      await sleep(100)
+    }
+    return false
   }
   const settle = async (budget = 6000) => {
     let prev = -1
@@ -112,13 +122,8 @@ try {
     await evaluate(`document.querySelector('[aria-label="关闭"]')?.click()`)
     await sleep(500)
   }
-  // 管理页 V9.44 改成按钮入口：从某个子页回菜单（已在菜单时返回 false）
-  const backToManageMenu = () =>
-    evaluate(`(() => {
-      const b = document.querySelector('[data-testid="manage-back"]')
-      if (!b) return false
-      b.click(); return true
-    })()`)
+  // 从功能组的子页返回「我的」首页（已在首页时返回 false）。
+  const backToManageHome = () => clickByText('[data-testid="manage-back"]', '我的')
   const stickyOf = (key) =>
     evaluate(`(() => {
       const el = document.querySelector('[data-sticky="${key}"]')
@@ -152,48 +157,46 @@ try {
     )
 
   console.log(`\n[1] 首屏（390×844）${BASE}`)
-  let text = ''
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await send('Page.navigate', { url: `${BASE}/` })
-    await settle()
-    text = await bodyText()
-    if (text.includes('概览')) break
-    await sleep(1200)
-  }
+  await send('Page.navigate', { url: `${BASE}/` })
+  const emptyOverview = await until(`document.querySelector('main .empty-box strong')?.textContent === '还没有导入数据'`)
+  let text = await bodyText()
   check('全局「网格交易」header 已移除', (await evaluate(`Boolean(document.querySelector('.app-header'))`)) === false)
   check('底部导航 5 项', (await evaluate(`document.querySelectorAll('button[data-nav]').length`)) === 5)
-  check('空态引导', text.includes('还没有导入数据') || text.includes('去导入'))
+  check('空态引导', emptyOverview && text.includes('去导入'))
   check('没有横向溢出', (await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 2`)) === true)
   // V9.37：切页有方向感动画（往右走 = page-in-forward，往左走 = page-in-back）
   const pageAnim = await evaluate(`getComputedStyle(document.querySelector('.app-main > *')).animationName`)
   check('页面进场动画生效', ['page-in', 'page-in-forward', 'page-in-back'].includes(pageAnim), pageAnim)
 
-  console.log('\n[2] 管理 · 股票（按钮入口）+ 拖动排序')
-  check('切到管理页', await nav('manage'))
-  check(
-    '管理页是按钮入口',
-    (await evaluate(`document.querySelectorAll('[data-manage-entry]').length`)) === 9 &&
-      Boolean(await evaluate(`Boolean(document.querySelector('[data-manage-entry="settings"]') && document.querySelector('[data-manage-entry="guide"]'))`)),
-  )
-  check(
-    '我的页只显示 6 个功能组',
-    (await evaluate(`document.querySelectorAll('[data-manage-group]').length`)) === 6,
-  )
+  console.log('\n[2] 我的 · 股票与资金 + 拖动排序')
+  check('切到我的页', await nav('manage'))
+  await until(`!!document.querySelector('[data-testid="manage-groups"]')`)
+  const visibleManageGroups = () => evaluate(`Array.from(document.querySelectorAll('[data-manage-group]'))
+    .filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible')
+    .map(el => el.dataset.manageGroup).sort().join(',')`)
+  const expectedManageGroups = 'app,assets,data,help,portfolio'
+  const manageGroups = await visibleManageGroups()
+  check('我的首页只有 5 个可见功能组', manageGroups === expectedManageGroups, manageGroups)
+  check('我的首页没有旧流水组、重复入口或版本卡', await evaluate(`!document.querySelector('[data-manage-group="ledger"], [data-manage-entry], [data-testid="manage-all"], [data-testid="manage-menu"], [data-testid="app-updates"]')`))
   text = await bodyText()
-  check('入口列表不展开内容', !text.includes('默认间隔') && text.includes('股票设置'))
-  check('我的页有资产规划入口', Boolean(await evaluate(`Boolean(document.querySelector('[data-manage-entry="assets"]'))`)))
-  check('资产规划入口可进入', await clickByText('[data-manage-entry="assets"]', '资产规划'))
-  await sleep(500)
+  check('入口列表不展开内容', !text.includes('默认间隔') && text.includes('股票与资金'))
+  await nav('overview')
+  await send('Page.navigate', { url: `${BASE}/#/manage?section=activity` })
+  await until(`!!document.querySelector('[data-testid="manage-groups"]')`)
+  check('旧成交流水深链回到我的首页', await visibleManageGroups() === expectedManageGroups &&
+    await evaluate(`!document.querySelector('[data-testid="trade-activity"], [data-testid="manage-back"]')`))
+  check('资产规划入口可进入', await clickByText('[data-manage-group="assets"]', '资产规划'))
+  await until(`document.querySelectorAll('#asset-planner-root [role="tab"]').length === 6`)
   check(
     '资产规划深链与 6 tab',
     (await evaluate(`location.hash.includes('section=assets')`)) &&
       (await evaluate(`document.querySelectorAll('#asset-planner-root [role="tab"]').length`)) === 6,
   )
-  check('资产规划可返回我的页', await clickByText('[data-testid="manage-back"]', '我的'))
+  check('资产规划可返回我的页', await backToManageHome())
   await sleep(300)
   check(
-    '点「股票设置」进入',
-    await clickByText('[data-manage-entry="stocks"]', '股票设置'),
+    '点「股票与资金」进入股票设置',
+    await clickByText('[data-manage-group="portfolio"]', '股票与资金'),
   )
   await sleep(500)
   text = await bodyText()
@@ -235,17 +238,10 @@ try {
   console.log('  拖动后顺序:', orderAfter)
   check('拖动后三一重工排第一', orderAfter[0] === '三一重工')
 
-  console.log('\n[3] 管理 · 导入 → 本地 fixture → 写入本地')
-  check(
-    '返回管理菜单',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-testid="manage-back"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
+  console.log('\n[3] 我的 · 数据与备份 → 导入 → 本地 fixture → 写入本地')
+  check('返回我的首页', await backToManageHome())
   await sleep(350)
-  check('切到导入入口', await clickByText('[data-manage-entry="import"]', '导入数据'))
+  check('从数据与备份进入导入页', await clickByText('[data-manage-group="data"]', '数据与备份'))
   await sleep(400)
   check(
     '选本地 fixture 文件',
@@ -626,6 +622,11 @@ try {
 
   console.log('\n[6] 明细：股票 tab + 抽屉编辑')
   check('切到明细', await nav('trades'))
+  await until(`!!document.querySelector('[data-testid="cashflow-view"]')`)
+  check('明细的成交流水默认收起并提供核对入口', await evaluate(`(() => {
+    const flow = document.querySelector('[data-testid="cashflow-view"]')
+    return !!flow && !flow.open && !!flow.querySelector('[data-action="open-booking-activity"]')
+  })()`))
   // S3：日期区间筛选 + 排序
   const headCount = async () =>
     Number((await evaluate(`document.querySelector('.page-title p')?.textContent ?? ''`)).split('/')[0]) || 0
@@ -1281,8 +1282,10 @@ try {
   check('不恢复独立涨跌幅档位行，展示买入参考范围', !text.includes('涨跌幅档位') && text.includes('上次最低未完成买单'))
 
   // 选柳工（待卖价多落在区间内）
-  await evaluate(`document.querySelector('.app-main [role="combobox"]')?.click()`)
-  await sleep(400)
+  await evaluate(`window.scrollTo(0, 0)`)
+  await until(`document.querySelector('[data-sticky="orders"]:not(.is-compact) [aria-label="选择股票"]')?.checkVisibility({ visibilityProperty: true })`)
+  await evaluate(`document.querySelector('[aria-label="选择股票"]')?.click()`)
+  await until(`!!document.querySelector('.app-select-panel [role="option"]')`)
   check('选柳工', await clickByText('[role="option"]', '柳工'))
   await sleep(500)
   check('读入昨收 8.10', await setInput('input[aria-label="昨收价"]', '8.10'))
@@ -1768,7 +1771,7 @@ try {
 
   console.log('\n[9] 停用开关：其他页面不再出现该股')
   await nav('manage')
-  check('进入股票设置', await clickByText('[data-manage-entry="stocks"]', '股票设置'))
+  check('进入股票设置', await clickByText('[data-manage-group="portfolio"]', '股票与资金'))
   await sleep(400)
   check(
     '关掉奥佳华',
@@ -1788,7 +1791,7 @@ try {
   await nav('stats')
   check('统计不再有奥佳华', !(await bodyText()).includes('奥佳华'))
   await nav('manage')
-  await clickByText('[data-manage-entry="stocks"]', '股票设置')
+  await clickByText('[data-manage-group="portfolio"]', '股票与资金')
   await sleep(400)
   await evaluate(`document.querySelector('[aria-label="启用 奥佳华"]')?.click()`)
   await sleep(700)
@@ -2286,9 +2289,9 @@ try {
     })()`)
 
   await nav('manage')
-  await backToManageMenu()
+  await backToManageHome()
   await sleep(300)
-  await clickByText('[data-manage-entry="stocks"]', '股票设置')
+  await clickByText('[data-manage-group="portfolio"]', '股票与资金')
   await sleep(500)
   check('打开涨跌幅下拉', await evaluate(`(() => {
     const box = document.querySelector('.app-main [role="combobox"]')
@@ -2309,14 +2312,14 @@ try {
 
   // 用户反馈的场景：挂单页「选择股票」整行宽触发框
   await nav('orders')
-  await sleep(600)
+  await evaluate(`window.scrollTo(0, 0)`)
+  await until(`document.querySelector('[data-sticky="orders"]:not(.is-compact) [aria-label="选择股票"]')?.checkVisibility({ visibilityProperty: true })`)
   check('打开挂单页股票下拉', await evaluate(`(() => {
-    const box = document.querySelector('.app-main [role="combobox"]')
+    const box = document.querySelector('[aria-label="选择股票"]')
     if (!box) return false
-    box.scrollIntoView({ block: 'center' })
     box.click(); return true
   })()`))
-  await sleep(400)
+  await until(`!!document.querySelector('.app-select-panel [role="option"]')`)
   const stockDdRaw = await measurePanel('.app-select-panel')
   console.log('  股票下拉:', stockDdRaw)
   const stockDd = stockDdRaw ? JSON.parse(stockDdRaw) : null
@@ -2347,13 +2350,13 @@ try {
     const el = document.querySelector('.trades-edit-drawer')
     if (!el) return null
     const r = el.getBoundingClientRect()
-    return JSON.stringify({ w: Math.round(r.width), l: Math.round(r.left), r: Math.round(r.right), vw: window.innerWidth })
+    return JSON.stringify({ w: Math.round(r.width), l: Math.round(r.left), r: Math.round(r.right), contentWidth: document.querySelector('.app-main').getBoundingClientRect().width, center: document.querySelector('.app-main').getBoundingClientRect().left + document.querySelector('.app-main').getBoundingClientRect().width / 2 })
   })()`)
   console.log('  桌面抽屉:', drawerInfo)
   const dw = drawerInfo ? JSON.parse(drawerInfo) : null
   check(
     '桌面下编辑抽屉与主内容列同宽（560）且居中',
-    Boolean(dw && dw.w >= 520 && dw.w <= 562 && Math.abs(dw.l - (dw.vw - dw.w) / 2) <= 2),
+    Boolean(dw && dw.w >= 520 && dw.w <= 562 && Math.abs(dw.w - dw.contentWidth) <= 2 && Math.abs((dw.l + dw.r) / 2 - dw.center) <= 2),
     drawerInfo ?? '',
   )
   const deskDrawerShot = await send('Page.captureScreenshot', { format: 'png' })
@@ -2389,7 +2392,7 @@ try {
   await sleep(500)
   const manageShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-manage-menu.png'), Buffer.from(manageShot.data, 'base64'))
-  await clickByText('[data-manage-entry="import"]', '导入数据')
+  await clickByText('[data-manage-group="data"]', '数据与备份')
   await sleep(500)
   const importShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-manage-import.png'), Buffer.from(importShot.data, 'base64'))
@@ -2401,402 +2404,7 @@ try {
   await closeDrawer()
   console.log(`  截图已存 ${OUT}`)
 
-  console.log('\n[12.5] 沙盒模式：模拟待买 → 挂钩预演 → 记为成交')
-  await nav('orders')
-  await sleep(800)
-  check('挂单页有「沙盒」入口', Boolean(await evaluate(`Boolean(document.querySelector('[data-sandbox-toggle]'))`)))
-  check(
-    '打开沙盒',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-sandbox-toggle]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(600)
-  const sbBaseRaw = await evaluate(`(() => {
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({
-      panel: Boolean(document.querySelector('[data-testid="sandbox-panel"]')),
-      profit: q('[data-sandbox-metric="profit"]'),
-      max: q('[data-sandbox-metric="max"]'),
-      expect: q('[data-sandbox-metric="expect"]'),
-      count: q('[data-sandbox-metric="count"]'),
-    })
-  })()`)
-  const sb0 = JSON.parse(sbBaseRaw)
-  console.log('  沙盒基线:', sbBaseRaw)
-  check('沙盒面板出现（与真实台账并排）', sb0.panel, sbBaseRaw)
-  check('沙盒基线 · 已实现 +¥3,985.00', sb0.profit.includes('3,985.00'), sbBaseRaw)
-  check('沙盒基线 · 理想可卖到 11.48 元', sb0.max.includes('11.48'), sbBaseRaw)
-  check('沙盒基线 · 理想剩余可赚 +¥8,052.00', sb0.expect.includes('8,052.00'), sbBaseRaw)
-  check('沙盒初始没有模拟条目', sb0.count === '0', sbBaseRaw)
-
-  check(
-    '待买区有「＋ 模拟待买」',
-    Boolean(await evaluate(`Boolean(document.querySelector('[data-action="sandbox-add-sell"]'))`)),
-  )
-  await evaluate(`document.querySelector('[data-action="sandbox-add-sell"]')?.click()`)
-  await sleep(500)
-  const sbFormRaw = await evaluate(`(() => {
-    const v = (f) => document.querySelector('input[data-field="' + f + '"]')?.value ?? null
-    const ph = (f) => document.querySelector('input[data-field="' + f + '"]')?.placeholder ?? null
-    return JSON.stringify({
-      title: document.body.innerText.includes('模拟一笔待买（先卖后买）'),
-      date: v('sandboxDate'), price: ph('sandboxPrice'), qty: ph('sandboxQty'), extra: ph('sandboxExtra'),
-    })
-  })()`)
-  const sbf = JSON.parse(sbFormRaw)
-  check('模拟待买弹窗打开', sbf.title, sbFormRaw)
-  check('默认卖出价 = 昨收 8.10', sbf.price === '8.10', sbFormRaw)
-  check('默认回补价 = 昨收 − 间隔 7.53', sbf.extra === '7.53', sbFormRaw)
-  check('默认股数 100', sbf.qty === '100', sbFormRaw)
-  check('默认日期为今天', /^\d{4}-\d{2}-\d{2}$/.test(sbf.date ?? ''), sbFormRaw)
-  await setInput('input[data-field="sandboxPrice"]', '7.00')
-  await setInput('input[data-field="sandboxQty"]', '500')
-  await setInput('input[data-field="sandboxExtra"]', '6.50')
-  check(
-    '点「加到沙盒」',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-action="sandbox-save"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(800)
-  await evaluate(`(() => {
-    for (const sel of ['[data-testid="rebuy-ledger"]', '[data-testid="must-out"]']) {
-      const d = document.querySelector(sel)
-      if (d && !d.open) d.open = true
-    }
-  })()`)
-  await sleep(150)
-  const sbAddRaw = await evaluate(`(() => {
-    const row = document.querySelector('[data-testid="rebuy-ledger"] [data-sandbox-row="300001"]')
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({
-      count: q('[data-sandbox-metric="count"]'),
-      profit: q('[data-sandbox-metric="profit"]'),
-      max: q('[data-sandbox-metric="max"]'),
-      expect: q('[data-sandbox-metric="expect"]'),
-      row: Boolean(row),
-      rowText: row ? row.innerText : '',
-      // Tag 不透传 data-*，用它会透传的 className 找入口
-      hedgeTag: Boolean(row?.querySelector('.hedge-entry')),
-      exposure: document.body.innerText.includes('待补敞口 2,000 股'),
-    })
-  })()`)
-  const sb1 = JSON.parse(sbAddRaw)
-  check('模拟条目计数 1', sb1.count === '1', sbAddRaw)
-  check('模拟待买行出现（预览行 300001）', sb1.row, sbAddRaw)
-  check('模拟行标「模拟 ·」且注明只预览', sb1.rowText.includes('模拟 ·') && sb1.rowText.includes('只用于沙盒预览'), sbAddRaw)
-  check('模拟行有改挂入口', sb1.hedgeTag, sbAddRaw)
-  check('自动挂钩后已实现 +¥2,040.00（计入高位亏损，不预记回补收益）', sb1.profit.includes('2,040.00'), sbAddRaw)
-  check('自动挂钩后理想可卖到 11.38', sb1.max.includes('11.38'), sbAddRaw)
-  check('自动挂钩后理想剩余可赚 +¥7,757.00', sb1.expect.includes('7,757.00'), sbAddRaw)
-  check('自动挂钩后敞口仍为 2,000', sb1.exposure, sbAddRaw)
-
-  check('去概览看树', await clickByText('button', '去概览看树'))
-  await sleep(1000)
-  await clickByText('.stock-tabs > *', '柳工')
-  await sleep(700)
-  const sbOvRaw = await evaluate(`(() => {
-    const d = (k) => {
-      const el = document.querySelector('[data-sandbox-delta="' + k + '"]')
-      return el ? { was: el.querySelector('.was')?.textContent.trim(), now: el.querySelector('b')?.textContent.trim() } : null
-    }
-    const c = document.querySelector('canvas[data-tree="price"]')
-    return JSON.stringify({
-      banner: Boolean(document.querySelector('[data-testid="sandbox-banner"]')),
-      profit: d('profit'), max: d('max'), expect: d('expect'),
-      ideal: c?.__tree?.ideal() ?? null,
-    })
-  })()`)
-  const ov1 = JSON.parse(sbOvRaw)
-  console.log('  自动挂钩概览:', sbOvRaw)
-  check('概览出现沙盒横幅（未写库）', ov1.banner, sbOvRaw)
-  check('横幅差价 · 已实现 3,985 → 2,040', ov1.profit?.was.includes('3,985.00') && ov1.profit?.now.includes('2,040.00'), sbOvRaw)
-  check('横幅差价 · 理想可卖到 11.48 → 11.38', ov1.max?.was.includes('11.48') && ov1.max?.now.includes('11.38'), sbOvRaw)
-  check('横幅差价 · 剩余可赚 8,052 → 7,757', ov1.expect?.was.includes('8,052.00') && ov1.expect?.now.includes('7,757.00'), sbOvRaw)
-  check('树上的理想可卖到 11.38', ov1.ideal === 1138, sbOvRaw)
-
-  check('回挂单页', await clickByText('button', '去挂单页调'))
-  await sleep(900)
-  await evaluate(`(() => {
-    for (const sel of ['[data-testid="rebuy-ledger"]', '[data-testid="must-out"]']) {
-      const d = document.querySelector(sel)
-      if (d && !d.open) d.open = true
-    }
-  })()`)
-  check(
-    '点模拟行的改挂入口',
-    await evaluate(`(() => {
-      const t = document.querySelector('[data-testid="rebuy-ledger"] [data-sandbox-row="300001"] .hedge-entry')
-      if (!t) return false
-      t.click(); return true
-    })()`),
-  )
-  await sleep(600)
-  const sbCandsRaw = await evaluate(`(() => {
-    const sheet = document.querySelector('.hedge-modal') || document
-    const inputs = [...sheet.querySelectorAll('input[data-field^="hedge-"]')]
-    return JSON.stringify({
-      title: (sheet.textContent || '').includes('沙盒挂钩预演'),
-      intro: (sheet.textContent || '').includes('沙盒预演：'),
-      first: inputs[0] ? inputs[0].getAttribute('data-field') : null,
-      firstLine: inputs[0]?.closest('.line')?.innerText ?? '',
-      all: inputs.map((i) => i.getAttribute('data-field')),
-    })
-  })()`)
-  const sbc = JSON.parse(sbCandsRaw)
-  check('打开沙盒挂钩预演弹层', sbc.title && sbc.intro, sbCandsRaw)
-  check(
-    '候选按买价从高到低（首项 = Excel 第 9 行 / 10.89 可挂 500）',
-    sbc.first === 'hedge-9' && sbc.firstLine.includes('10.89') && sbc.firstLine.includes('可挂 500'),
-    sbCandsRaw,
-  )
-  await setInput('input[data-field="hedge-9"]', '500')
-  await sleep(300)
-  check('点「保存挂钩」', await clickByText('button', '保存挂钩'))
-  await sleep(1000)
-  const sbHedgedRaw = await evaluate(`(() => {
-    const row = document.querySelector('[data-testid="rebuy-ledger"] [data-sandbox-row="300001"]')
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({
-      tag: row?.querySelector('.hedge-entry')?.textContent.trim() ?? '',
-      profit: q('[data-sandbox-metric="profit"]'),
-      max: q('[data-sandbox-metric="max"]'),
-      expect: q('[data-sandbox-metric="expect"]'),
-      exposure: document.body.innerText.includes('待补敞口 2,000 股'),
-    })
-  })()`)
-  const sbh = JSON.parse(sbHedgedRaw)
-  console.log('  模拟挂钩后:', sbHedgedRaw)
-  check('模拟行变成「模拟已挂钩 · 改挂」', sbh.tag.includes('模拟已挂钩'), sbHedgedRaw)
-  check('人工确认后已实现 +¥2,040.00（3,985 − 1,945）', sbh.profit.includes('2,040.00'), sbHedgedRaw)
-  check('挂钩后理想可卖到 11.38（最高批次退出待卖）', sbh.max.includes('11.38'), sbHedgedRaw)
-  check('挂钩后剩余可赚 8,052 − 295 = 7,757', sbh.expect.includes('7,757.00'), sbHedgedRaw)
-  check('挂钩后敞口回到 2,000', sbh.exposure, sbHedgedRaw)
-  await sleep(2600) // 等轻提示消失再截图
-  const sbOrdersShot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
-  writeFileSync(join(OUT, 'sandbox-orders.png'), Buffer.from(sbOrdersShot.data, 'base64'))
-
-  check('去概览看挂钩效果', await clickByText('button', '去概览看树'))
-  await sleep(1000)
-  await clickByText('.stock-tabs > *', '柳工')
-  await sleep(700)
-  const sbOvHedgedRaw = await evaluate(`(() => {
-    const d = (k) => {
-      const el = document.querySelector('[data-sandbox-delta="' + k + '"]')
-      return el ? { was: el.querySelector('.was')?.textContent.trim(), now: el.querySelector('b')?.textContent.trim() } : null
-    }
-    const c = document.querySelector('canvas[data-tree="price"]')
-    return JSON.stringify({
-      banner: Boolean(document.querySelector('[data-testid="sandbox-banner"]')),
-      profit: d('profit'), max: d('max'), expect: d('expect'),
-      ideal: c?.__tree?.ideal() ?? null,
-    })
-  })()`)
-  const ov2 = JSON.parse(sbOvHedgedRaw)
-  console.log('  挂钩后概览:', sbOvHedgedRaw)
-  check('概览横幅 · 已实现 3,985 → 2,040', ov2.profit?.was.includes('3,985.00') && ov2.profit?.now.includes('2,040.00'), sbOvHedgedRaw)
-  check('概览横幅 · 理想可卖到 11.48 → 11.38', ov2.max?.was.includes('11.48') && ov2.max?.now.includes('11.38'), sbOvHedgedRaw)
-  check('概览横幅 · 剩余可赚 8,052 → 7,757', ov2.expect?.was.includes('8,052.00') && ov2.expect?.now.includes('7,757.00'), sbOvHedgedRaw)
-  check('树上的理想可卖到变成 11.38', ov2.ideal === 1138, sbOvHedgedRaw)
-  const sbOverviewShot = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(join(OUT, 'sandbox-overview.png'), Buffer.from(sbOverviewShot.data, 'base64'))
-
-  check('回挂单页提交', await clickByText('button', '去挂单页调'))
-  await sleep(900)
-  check(
-    '点模拟行的「记为成交」',
-    await evaluate(`(() => {
-      const row = document.querySelector('[data-sandbox-row="300001"]')
-      const b = row?.querySelector('[data-action="sandbox-commit"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(1600)
-  await evaluate(`(() => {
-    for (const sel of ['[data-testid="rebuy-ledger"]', '[data-testid="must-out"]']) {
-      const d = document.querySelector(sel)
-      if (d && !d.open) d.open = true
-    }
-  })()`)
-  await sleep(150)
-  const sbCommitRaw = await evaluate(`(() => {
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({
-      simRowLeft: Boolean(document.querySelector('[data-sandbox-row="300001"]')),
-      count: q('[data-sandbox-metric="count"]'),
-      profit: q('[data-sandbox-metric="profit"]'),
-      max: q('[data-sandbox-metric="max"]'),
-      expect: q('[data-sandbox-metric="expect"]'),
-      realHedgeTag: document.body.innerText.includes('已挂钩 · 改挂'),
-      note: document.body.innerText.includes('已挂高位，这张买单可撤'),
-    })
-  })()`)
-  const sbc2 = JSON.parse(sbCommitRaw)
-  console.log('  记为成交后:', sbCommitRaw)
-  check('记为成交后模拟行消失', sbc2.simRowLeft === false, sbCommitRaw)
-  check('模拟条目清空', sbc2.count === '0', sbCommitRaw)
-  check('转正后真实待买行带「已挂钩 · 改挂」', sbc2.realHedgeTag, sbCommitRaw)
-  check('转正后标注「已挂高位，这张买单可撤」', sbc2.note, sbCommitRaw)
-  check('转正后已实现 = 2,040（不再是预览）', sbc2.profit.includes('2,040.00'), sbCommitRaw)
-  check('转正后理想可卖到 11.38', sbc2.max.includes('11.38'), sbCommitRaw)
-  check('转正后剩余可赚 7,757', sbc2.expect.includes('7,757.00'), sbCommitRaw)
-
-  await nav('trades')
-  await sleep(800)
-  const sbTradeRaw = await evaluate(`(() => {
-    const r = document.querySelector('[data-row="100001"]')
-    return JSON.stringify({ exists: Boolean(r), text: r?.innerText ?? '' })
-  })()`)
-  const sbt = JSON.parse(sbTradeRaw)
-  check('记为成交写进明细第 100001 行', sbt.exists, sbTradeRaw)
-  check('第 100001 行是那笔 7.00 卖出且已挂钩', sbt.text.includes('7.00') && sbt.text.includes('已挂钩'), sbTradeRaw)
-
-  // 清理：解除真实挂钩 → 删除这条手动行，回到基准
-  await evaluate(`document.querySelector('[data-row="100001"]')?.click()`)
-  await sleep(700)
-  check(
-    '抽屉里解除转正的挂钩',
-    await evaluate(`(() => {
-      const sec = document.querySelector('[data-testid="hedge-section"]')
-      const b = sec && [...sec.querySelectorAll('button')].find((x) => x.textContent.trim() === '解除并停止自动关联')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(900)
-  await evaluate(`window.confirm = () => true`)
-  check('删除第 100001 行', await clickByText('button', '删除'))
-  await sleep(1200)
-
-  check('重新打开挂单页', await nav('orders'))
-  await sleep(800)
-  const sbBackRaw = await evaluate(`(() => {
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({ profit: q('[data-sandbox-metric="profit"]'), max: q('[data-sandbox-metric="max"]') })
-  })()`)
-  const sbb = JSON.parse(sbBackRaw)
-  check('清理后已实现回到 +¥3,985.00', sbb.profit.includes('3,985.00'), sbBackRaw)
-  check('清理后理想可卖到回到 11.48', sbb.max.includes('11.48'), sbBackRaw)
-
-  console.log('\n[12.6] 沙盒：模拟待卖 → 记为成交 → 刷新清空')
-  check(
-    '待卖区有「＋ 模拟待卖」',
-    Boolean(await evaluate(`Boolean(document.querySelector('[data-action="sandbox-add-buy"]'))`)),
-  )
-  await evaluate(`document.querySelector('[data-action="sandbox-add-buy"]')?.click()`)
-  await sleep(500)
-  const sbBuyFormRaw = await evaluate(`(() => {
-    const ph = (f) => document.querySelector('input[data-field="' + f + '"]')?.placeholder ?? null
-    return JSON.stringify({
-      title: document.body.innerText.includes('模拟一笔待卖（假设买入）'),
-      price: ph('sandboxPrice'), qty: ph('sandboxQty'), extra: ph('sandboxExtra'),
-    })
-  })()`)
-  const sbbf = JSON.parse(sbBuyFormRaw)
-  check('模拟待卖弹窗打开', sbbf.title, sbBuyFormRaw)
-  check('默认买入价 = 昨收 8.10', sbbf.price === '8.10', sbBuyFormRaw)
-  check('默认目标价 = 昨收 + 间隔 8.67', sbbf.extra === '8.67', sbBuyFormRaw)
-  await setInput('input[data-field="sandboxPrice"]', '8.00')
-  await setInput('input[data-field="sandboxQty"]', '100')
-  await setInput('input[data-field="sandboxExtra"]', '8.50')
-  check(
-    '加模拟待卖',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-action="sandbox-save"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(800)
-  const sbBuyRaw = await evaluate(`(() => {
-    const q = (s) => document.querySelector(s)?.textContent.trim() ?? ''
-    return JSON.stringify({
-      count: q('[data-sandbox-metric="count"]'),
-      profit: q('[data-sandbox-metric="profit"]'),
-      max: q('[data-sandbox-metric="max"]'),
-      expect: q('[data-sandbox-metric="expect"]'),
-      rows: document.querySelectorAll('[data-sandbox-row="300001"]').length,
-    })
-  })()`)
-  const sbb2 = JSON.parse(sbBuyRaw)
-  check('模拟待卖计数 1', sbb2.count === '1', sbBuyRaw)
-  check('模拟待卖出现在待卖/今日挂单', sbb2.rows >= 1, sbBuyRaw)
-  check('模拟待卖不改已实现', sbb2.profit.includes('3,985.00'), sbBuyRaw)
-  check('模拟待卖挂高理想可卖到不变 11.48', sbb2.max.includes('11.48'), sbBuyRaw)
-  check('模拟待卖使剩余可赚 +50 → 8,102', sbb2.expect.includes('8,102.00'), sbBuyRaw)
-  check(
-    '模拟待卖「记为成交」',
-    await evaluate(`(() => {
-      const b = [...document.querySelectorAll('[data-sandbox-row="300001"] [data-action="sandbox-commit"]')].pop()
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(1500)
-  await nav('trades')
-  await sleep(800)
-  const sbBuyTradeRaw = await evaluate(`(() => {
-    const r = document.querySelector('[data-row="100002"]')
-    return JSON.stringify({ exists: Boolean(r), text: r?.innerText ?? '' })
-  })()`)
-  const sbbt = JSON.parse(sbBuyTradeRaw)
-  check('模拟待卖记为成交写进第 100002 行', sbbt.exists, sbBuyTradeRaw)
-  check('第 100002 行是 8.00 买入 / 8.50 目标', sbbt.text.includes('8.00') && sbbt.text.includes('8.50'), sbBuyTradeRaw)
-  await evaluate(`document.querySelector('[data-row="100002"]')?.click()`)
-  await sleep(700)
-  await evaluate(`window.confirm = () => true`)
-  check('删除第 100002 行', await clickByText('button', '删除'))
-  await sleep(1200)
-
-  console.log('\n[12.7] 沙盒只活在内存：刷新即清空')
-  await nav('orders')
-  await sleep(800)
-  check(
-    '退出沙盒',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-sandbox-toggle]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
-  await sleep(500)
-  check(
-    '退出后沙盒面板消失',
-    !(await evaluate(`Boolean(document.querySelector('[data-testid="sandbox-panel"]'))`)),
-  )
-  check(
-    '重新打开沙盒并加一条模拟待买',
-    await evaluate(`(() => {
-      const t = document.querySelector('[data-sandbox-toggle]')
-      if (!t) return false
-      t.click()
-      return true
-    })()`),
-  )
-  await sleep(400)
-  await evaluate(`document.querySelector('[data-action="sandbox-add-sell"]')?.click()`)
-  await sleep(400)
-  for (const field of ['sandboxDate', 'sandboxPrice', 'sandboxQty', 'sandboxExtra']) await setInput(`input[data-field="${field}"]`, ' ')
-  await sleep(200)
-  await evaluate(`document.querySelector('[data-action="sandbox-save"]')?.click()`)
-  await sleep(600)
-  check('刷新前有模拟行', Boolean(await evaluate(`Boolean(document.querySelector('[data-sandbox-row]'))`)))
-  const blankSandbox = await evaluate(`document.querySelector('[data-sandbox-row]')?.textContent ?? ''`)
-  check('沙盒留空采用昨收与100股并推导回补价', blankSandbox.includes('7.53') && blankSandbox.includes('100'), blankSandbox)
-  await send('Page.reload', { ignoreCache: true })
-  await settle(3000)
-  await sleep(500)
-  check('刷新后模拟行全部消失', !(await evaluate(`Boolean(document.querySelector('[data-sandbox-row]'))`)))
-  check('刷新后沙盒默认关闭', !(await evaluate(`Boolean(document.querySelector('[data-testid="sandbox-panel"]'))`)))
-  // V9.41 全局 header 已删：净持仓 13,200 现在只在概览的合计卡里
-  await nav('overview')
-  check('刷新后净持仓仍是 13,200（模拟没写库）', (await bodyText()).includes('13,200'))
+  check('挂单页已无沙盒入口', !await evaluate(`document.querySelector('[data-sandbox-toggle]') !== null`))
 
   console.log('\n[12.8] 新增弹窗留空采用默认值，检查实际落库')
   await nav('trades')
@@ -2854,7 +2462,7 @@ try {
   await sleep(300)
 
   await nav('manage')
-  await clickByText('[data-manage-entry="stocks"]', '股票设置')
+  await clickByText('[data-manage-group="portfolio"]', '股票与资金')
   await sleep(300)
   await clickByText('button', '新增股票')
   await sleep(300)
