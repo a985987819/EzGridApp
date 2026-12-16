@@ -103,9 +103,12 @@ try {
   `)
   check('转换前备份、JSON、完整台账 Excel 和每日快照可实际恢复', restored.noConversion && restored.json && restored.excel && restored.daily && restored.differences.length === 0)
   await send('Page.reload')
+  await until(`document.querySelector('[data-action="hide-done"][aria-pressed="true"]')?.textContent.includes('1')`)
+  check('已转换的完成行默认收起', await evaluate(`!document.querySelector('.trade-item[data-row="${saleRow}"]')`))
+  await click('[data-action="hide-done"]')
   await click(`[data-row="${saleRow}"]`)
   await until(`document.querySelector('[data-testid="chain-converted"]')`)
-  check('刷新后保留转换结果与完成徽标', await evaluate(`document.querySelector('[data-row="${saleRow}"] [data-testid="base-t-done"]') !== null`))
+  check('刷新后保留转换结果与完成徽标', await evaluate(`document.querySelector('[data-row="${saleRow}"] [data-testid="trade-done"]') !== null`))
   await mountProbe()
   const followUp = await run(`
     const app = window.conversionApp

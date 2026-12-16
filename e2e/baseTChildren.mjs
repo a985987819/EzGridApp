@@ -189,12 +189,14 @@ try {
     return {
       execs: testApp.executions.filter(e => e.sellExecId === 'sell:' + baseRow).map(e => ({ qty: e.qty, priceCents: e.priceCents, at: e.at })),
       summary: testApp.ledger.sells.find(s => s.sourceRow === baseRow),
-      childInList: !!document.querySelector('.trade-item .base-t-done'),
+      childInList: !!document.querySelector('.trade-item [data-base-t-child]'),
     }
   })()`)
   check('确认后生成一笔400股@9元真实回补（非固定200）', v.execs.length === 1 && v.execs[0].qty === 400 && v.execs[0].priceCents === 900, JSON.stringify(v.execs))
   check('子单日期取所选日期', await evaluate(`new Date(testApp.executions.find(e => e.sellExecId === 'sell:' + baseRow).at).toISOString().slice(0,10) === '2026-10-22'`))
-  check('子单不进明细列表（列表无✅标记行）', !(await evaluate(`[...document.querySelectorAll('.trade-item')].some(el => el.textContent.includes('已完成') && !el.querySelector('[data-testid="base-t-done"]'))`)))
+  check('子单不进明细列表，部分回补父行无 ✅', !v.childInList && await evaluate(`
+    !!document.querySelector('.trade-item[data-row="' + baseRow + '"]:not([data-done])') &&
+    !document.querySelector('.trade-item[data-row="' + baseRow + '"] [data-testid="trade-done"]')`))
 
   // 父详情子单列表
   const childList = await evaluate(`[...document.querySelectorAll('[data-base-t-child]')].map(el => el.textContent)`)
@@ -221,7 +223,7 @@ try {
   // 第二笔：400@9 + 第三笔：200@8 → 卖出日 3 笔；再全回补加 ✅
   await evaluate(`showTrades()`)
   await sleep(400)
-  // 全部回补父行带 ✅，默认（隐藏已完成开启时）也应可见
+  // 父行在抽屉内完成，关闭前显示 ✅，子单仍可修改。
   await click(`.trade-item[data-row="${await evaluate('baseRow')}"]`)
   await setInput('input[data-field="base-t-child-qty-input"]', '400')
   await click('[data-action="base-t-split"]')
@@ -237,7 +239,7 @@ try {
   await sleep(400)
 
   check('三笔回补全部入账，数量合计1000', await evaluate(`testApp.executions.filter(e => e.sellExecId === 'sell:' + baseRow).reduce((a, e) => a + e.qty, 0) === 1000`))
-  check('父行右侧出现✅', await evaluate(`!!document.querySelector('.trade-item[data-row="' + baseRow + '"] [data-testid="base-t-done"]')`))
+  check('父行右侧出现✅', await evaluate(`!!document.querySelector('.trade-item[data-row="' + baseRow + '"] [data-testid="trade-done"]')`))
   check('父详情提示已全部回补、无整行编辑入口，子单各有「修改」', await evaluate(`(() => {
     const hint = document.querySelector('.trades-edit-drawer [data-testid="base-t-done-hint"]')
     const recordEdit = [...document.querySelectorAll('.trades-edit-drawer > .acts button, .trades-edit-drawer .footer button')].find(b => b.textContent.trim() === '编辑')
@@ -264,6 +266,15 @@ try {
     const rows = [...document.querySelectorAll('[data-base-t-child]')]
     return rows.length === 3 && rows.every(r => r.textContent.includes('已完成'))
   })()`))
+
+  check('关闭完成父行详情', await click('.trades-edit-drawer [aria-label="关闭"]'))
+  await sleep(350)
+  check('关闭后完成父行被默认隐藏', await evaluate(`
+    !!document.querySelector('#test-root [data-action="hide-done"][aria-pressed="true"]') &&
+    !document.querySelector('#test-root .trade-item[data-row="' + baseRow + '"]')`))
+  await click('#test-root [data-action="hide-done"]')
+  check('取消隐藏后父行重新显示且仅有一个 ✅', await evaluate(`
+    document.querySelectorAll('#test-root .trade-item[data-row="' + baseRow + '"][data-done="1"] [data-testid="trade-done"]').length === 1`))
 
   await evaluate(`showStats()`)
   await sleep(600)

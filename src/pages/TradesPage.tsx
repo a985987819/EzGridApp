@@ -9,7 +9,7 @@ import { LevelProfit } from '../components/LevelProfit'
 import { EDITABLE, editedFromCreation, fieldText, isoToSerial, type EditableKey } from '../domain/edit'
 import { activeStocks } from '../domain/stocks'
 import { sellsByRecord } from '../domain/suggestions'
-import { isSoldOut } from '../domain/tradeState'
+import { isDone, isSoldOut, type TradeRow } from '../domain/tradeState'
 import { isHedgeable } from '../domain/hedge'
 import type { ManualInput } from '../domain/manual'
 import { inputOrDefault, manualFormDefaults, resolveManualForm } from '../domain/formDefaults'
@@ -32,7 +32,7 @@ import { scrollToPageTop, useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
 import { enterSubmit } from '../ui/enterSave'
 import { DateField } from '../ui/DateField'
-import { TradeItem, buyDateOf, isDone, sellDateOf, type TradeRow } from '../components/TradeItem'
+import { TradeItem, buyDateOf, sellDateOf } from '../components/TradeItem'
 import { HedgeBinder, HedgeSheet } from '../components/HedgeBinder'
 import { LotMergeBinder } from '../components/LotMergeBinder'
 import { RepairChainCard } from '../components/RepairChainCard'
@@ -47,21 +47,6 @@ import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecMo
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
 import { resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
-
-/**
- * V9.98（用户口径）：先卖后买「买入数量 = 卖出数量」即视为已完成——不必等回补状态推到 repaid。
- * 只认先卖后买（卖出日≤买入日 / 本行已有买入份额 / 空头裸卖回补）的行：
- * 买回量 = 本行买入批次覆盖(ownLotCoverQty) + 回补成交(actualRebuyQty) + 本行买入量(buyQtyRaw)。
- */
-function sellFirstFullyBought(r: TradeRow): boolean {
-  const s = r.sell
-  const sold = s?.qty ?? r.rec.soldQty ?? 0
-  if (sold <= 0) return false
-  const sellFirst = Boolean(s?.sellBeforeBuy || (s?.ownLotCoverQty ?? 0) > 0)
-  if (!sellFirst) return false
-  const bought = Math.max(s?.actualRebuyQty ?? 0, (s?.ownLotCoverQty ?? 0) + (r.rec.buyQtyRaw ?? 0))
-  return bought > 0 && bought >= sold
-}
 
 /** 状态筛选可多选（V9 可叠加）：命中的行要满足每一个勾选的状态 */
 const STATUS_KEYS = ['holding', 'soldout', 'sellFirst', 'pending', 'exposure', 'buyDateMissing', 'sellDateMissing', 'needsPrice'] as const
@@ -93,7 +78,7 @@ type SortBy =
   | 'profitAsc'
 
 /** 行集合 = record + 派生 lot / sell（V9.25 起行卡片本体在 components/TradeItem） */
-type Row = TradeRow
+type Row = TradeRow & { done: boolean }
 
 const SORT_KEYS: readonly string[] = ['rowDesc', 'rowAsc', 'buyDateDesc', 'buyDateAsc', 'sellDateDesc', 'sellDateAsc', 'profitDesc', 'profitAsc']
 
@@ -146,7 +131,9 @@ function statusMatch(r: Row, key: StatusKey, sellFirstRows?: ReadonlySet<number>
   }
 }
 
-/** 已完成行的判定与隐藏口径在 components/TradeItem（明细行与价格树 hover 共用） */
+function shouldHideDone(query: TradesQuery): boolean {
+  return !query.status?.includes('soldout') && (query.hideDone === true || !query.showDone)
+}
 
 /** 日期区间的 chip 文案：恰好整月就写成「月份 2026-02」（统计页月度/日历跳转都是整月或单日） */
 function dateChipLabel(from: string, to: string): string {
@@ -235,8 +222,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     SORT_KEYS.includes(urlQuery.sort ?? '') ? (urlQuery.sort as SortBy) : 'rowDesc',
   )
   const [showDeleted, setShowDeleted] = useState(urlQuery.del === true)
-  // V9.107：默认不隐藏「已完成」行（只降透明度）；点「隐藏已完成」可收起，URL 带 hideDone=1 记住
-  const [hideDone, setHideDone] = useState(urlQuery.hideDone === true)
+  const [hideDone, setHideDone] = useState(() => shouldHideDone(urlQuery))
   /** V9.88 批次二：按类型快速分组（纯展示入口，不改其它筛选语义；仅会话内，不入 URL） */
   const [kindFilter, setKindFilter] = useState<'all' | TradeKind>('all')
   const stickyRef = useScrollHeader('is-condensed')
@@ -314,7 +300,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     setIdFilter(typeof q.id === 'string' && q.id ? q.id : null)
     setSortBy(SORT_KEYS.includes(q.sort ?? '') ? (q.sort as SortBy) : 'rowDesc')
     setShowDeleted(q.del === true)
-    setHideDone(q.hideDone === true)
+    setHideDone(shouldHideDone(q))
   }, [urlKey])
 
   // 反向同步：筛选变化写回 hash（replaceState，不产生历史条目）
@@ -330,9 +316,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       id: idFilter ?? undefined,
       sort: sortBy === 'rowDesc' ? undefined : sortBy,
       del: showDeleted || undefined,
-      hideDone: hideDone || undefined,
+      showDone: !hideDone || undefined,
     })
-    }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, sortBy, showDeleted, hideDone])
+  }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, sortBy, showDeleted, hideDone])
 
   // nanoId 索引：展示 / 筛选 / 跳转的唯一行级 id（V9.4）
   const nano = useMemo(() => buildNanoIdIndex(records), [records])
@@ -353,15 +339,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     [records, enabledSet],
   )
 
-  const rows = useMemo<Row[]>(() => {
-    const lotMap = new Map(ledger.lots.map((l) => [l.sourceRow, l]))
-    const sellMap = sellsByRecord(ledger)
-    return records.map((rec) => ({
-      rec,
-      lot: lotMap.get(rec.sourceRow) ?? null,
-      sell: sellMap.get(rec.sourceRow) ?? null,
-    }))
-  }, [records, ledger])
   const profitByGroup = useMemo(() => new Map(ledger.groups.map(group => [group.groupKey, group])), [ledger.groups])
   const convertedRows = useMemo(() => {
     const sources = new Map<number, ChainToBaseTConversion[]>()
@@ -378,6 +355,36 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     }
     return { sources, sales }
   }, [ledger.chainConversions])
+  /** V9.46 回本链：高位批次行号 → 那条链（用于行上标签 + 抽屉里的进度卡） */
+  const repairByAnchor = useMemo(
+    () => new Map(ledger.repairChains.map((c) => [c.anchorRow, c])),
+    [ledger.repairChains],
+  )
+  /** 归属成员行 → 它归进去的那条链（V9.49：价位槽里每一笔同价买入都算，点开就能看整条链） */
+  const repairByMember = useMemo(() => {
+    const m = new Map<number, RepairChain[]>()
+    for (const c of ledger.repairChains) {
+      for (const b of c.branches) {
+        for (const r of b.memberRows) {
+          const list = m.get(r) ?? []
+          if (!list.some((x) => x.id === c.id)) list.push(c)
+          m.set(r, list)
+        }
+      }
+    }
+    return m
+  }, [ledger.repairChains])
+  const rows = useMemo<Row[]>(() => {
+    const lotMap = new Map(ledger.lots.map((l) => [l.sourceRow, l]))
+    const sellMap = sellsByRecord(ledger)
+    return records.map((rec) => {
+      const id = rec.sourceRow
+      const row = { rec, lot: lotMap.get(id) ?? null, sell: sellMap.get(id) ?? null }
+      const chain = repairByAnchor.get(id) ?? repairByMember.get(id)?.[0]
+      const done = isDone(row, { chainDone: chain?.done, convertedQty: convertedRows.sales.get(id)?.qty })
+      return { ...row, done }
+    })
+  }, [records, ledger, repairByAnchor, repairByMember, convertedRows])
   const restoredTargetPrices = useMemo(() => {
     const prices = new Map<string, number[]>()
     for (const target of ledger.targets) if (isRestoredBaseTTarget(target.id)) prices.set(target.lotId, [])
@@ -412,11 +419,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     let hidden = 0
     /** V9.88：被「隐藏已完成」排除的行数（空态与按钮提示用，纯展示） */
     let doneHidden = 0
-    /**
-     * V9.46 回本链的锚点（亏着清仓的那笔）与归属成员：它们都还「欠着账」，
-     * 不是真的完成——默认 hideDone 也留着，否则用户找不到那笔 10 元买入去哪了。
-     * V9.49：价位槽里每一笔同价买入（根卖单 + 槽内真实批次）同样保留——点开能看到整条链的账。
-     */
+    // 类型和先卖后买筛选也包含链上的关联卖单。
     const chainRows = new Set<number>()
     for (const c of ledger.repairChains) {
       chainRows.add(c.anchorRow)
@@ -468,12 +471,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         })
         if (rKind !== kindFilter) return false
       }
-      // V9.107：默认不隐藏已完成（只降透明度）；点「隐藏已完成」才过滤，勾「已卖完」时自动放开避免空列表
-      // V9.36：回本链锚点不算完成（还欠着一笔要补），继续显示
-      // m00139：底仓做T全部回补的行带 ✅，即使开了「隐藏已完成」也要留着，否则用户看不到完成标记
-      const baseTDone = r.sell?.strategyMode === 'baseT' && (r.sell.qty ?? 0) > 0
-        && (() => { const s = baseTRowSummary(r.sell!); return s.remainingQty === 0 && s.boughtQty === r.sell!.qty })()
-      if (hideDone && !deepLink && !statuses.includes('soldout') && (isDone(r) || sellFirstFullyBought(r)) && !chainRows.has(r.rec.sourceRow) && !baseTDone && !convertedRows.sales.has(r.rec.sourceRow)) { doneHidden += 1; return false }
       // 日期区间：卖出日期优先，其次买入日期；没日期的行在有区间条件时直接排除
       if (fromDate || toDate) {
         const d = tradeDate(r)
@@ -484,10 +481,15 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         if (fromDate && d < fromDate) return false
         if (toDate && d > toDate) return false
       }
+      // 指定来源的跳转必须可见。正在编辑的行完成后保留到关闭抽屉。
+      if (hideDone && r.done && !deepLink && r.rec.sourceRow !== openRow) {
+        doneHidden += 1
+        return false
+      }
       return true
     })
     return { filtered: list, noDateHidden: hidden, doneHidden }
-  }, [rows, stockFilter, priceFilter, priceLo, priceHi, statuses, showDeleted, enabledSet, fromDate, toDate, idFilter, selectedIdSet, nano, hideDone, kindFilter, ledger, convertedRows, restoredTargetPrices])
+  }, [rows, stockFilter, priceFilter, priceLo, priceHi, statuses, showDeleted, enabledSet, fromDate, toDate, idFilter, selectedIdSet, nano, hideDone, openRow, kindFilter, ledger, convertedRows, restoredTargetPrices])
 
   /** 已生效的条件 chips：每颗都能单独点掉 */
   const activeChips = useMemo(() => {
@@ -528,7 +530,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     return chips
   }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, selectedIds, nano, recordNo])
 
-  /** 一键复位：股票 / 状态 / 日期 / 价格（含区间）/ nanoId 全清（排序与已删除开关不动），已完成恢复默认显示 */
+  /** 一键复位：股票 / 状态 / 日期 / 价格（含区间）/ nanoId 全清（排序与已删除开关不动），恢复默认隐藏已完成 */
   function resetFilters() {
     setStockFilter('all')
     setStatuses([])
@@ -538,7 +540,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     setFromDate('')
     setToDate('')
     setIdFilter(null)
-    setHideDone(false)
+    setHideDone(true)
   }
 
   /** 排序后的可见列表（S3：录入顺序 / 买入日期 / 卖出日期 / 盈利，各升降一档） */
@@ -588,13 +590,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     current?.sell?.strategyMode === 'baseT' ? 'baseT' : 'repair'
   const currentBaseT = current !== null && current.sell !== null && currentSellMode === 'baseT'
   const currentBaseTSummary = current?.sell && currentBaseT ? baseTRowSummary(current.sell) : null
-  /** m00139：底仓做T全部回补（卖出行份额买回完毕）→ 显示 ✅ 且不可再编辑 */
-  const baseTDoneOf = (r: TradeRow): boolean => {
-    if (r.sell?.strategyMode !== 'baseT' || (r.sell.qty ?? 0) <= 0) return false
-    const s = baseTRowSummary(r.sell)
-    return s.remainingQty === 0 && s.boughtQty === r.sell.qty
-  }
-  const currentBaseTDone = current !== null && baseTDoneOf(current)
+  const currentBaseTDone = currentBaseT && current.done
   /** V9.105（用户口径）：抽屉「成交数据」按成交组逐行——每组 买入价×买入数量｜卖出价×卖出数量｜累计盈利｜买入日期-卖出日期 */
   const currentProfitCents = current === null ? null
     : currentPureT ? currentPureTProfit
@@ -679,7 +675,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [leaving, setLeaving] = useState<Set<number>>(() => new Set())
   /** 刚变成「已完成」的行：整行洗一层青，提示状态变了 */
   const justDone = useFlashOnAppear(
-    useMemo(() => visible.filter(isDone).map((r) => r.rec.sourceRow), [visible]),
+    useMemo(() => visible.filter((r) => r.done).map((r) => r.rec.sourceRow), [visible]),
   )
 
   // ---------- V9.26 先卖后买挂钩（V9.30 起入口独立：行上「裸卖待挂钩」标签 → 弹层） ----------
@@ -710,25 +706,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [hedgeRow, setHedgeRow] = useState<number | null>(null)
   // V9.55：抽屉 / 新增弹窗 / 挂钩弹层 / 底仓做T子单弹窗统一保滚动位置（嵌套要传合并布尔）
 
-  /** V9.46 回本链：高位批次行号 → 那条链（用于行上标签 + 抽屉里的进度卡） */
-  const repairByAnchor = useMemo(
-    () => new Map(ledger.repairChains.map((c) => [c.anchorRow, c])),
-    [ledger.repairChains],
-  )
-  /** 归属成员行 → 它归进去的那条链（V9.49：价位槽里每一笔同价买入都算，点开就能看整条链） */
-  const repairByMember = useMemo(() => {
-    const m = new Map<number, RepairChain[]>()
-    for (const c of ledger.repairChains) {
-      for (const b of c.branches) {
-        for (const r of b.memberRows) {
-          const list = m.get(r) ?? []
-          if (!list.some((x) => x.id === c.id)) list.push(c)
-          m.set(r, list)
-        }
-      }
-    }
-    return m
-  }, [ledger.repairChains])
   /** V9.49 价位槽的行（同价再卖 / 同价买回）：行上单独标「回本链 · 同价回补」 */
   const branchRows = useMemo(() => {
     const s = new Set<number>()
@@ -1097,6 +1074,18 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
 
         {/* 状态可多选（V9 可叠加）：命中的行要满足每个勾选的状态；单行横滑省吸顶高度 */}
         <div className="filter-chips status-chips scroll" role="group" aria-label="按状态筛选">
+          <button
+            type="button"
+            className={`filter-chip toggle${hideDone ? ' on' : ''}`}
+            aria-pressed={hideDone}
+            data-action="hide-done"
+            onClick={() => transitionView(() => {
+              if (!hideDone && statuses.includes('soldout')) setStatuses((s) => s.filter((k) => k !== 'soldout'))
+              setHideDone((v) => !v)
+            })}
+          >
+            {hideDone && doneHidden > 0 ? `隐藏已完成 · ${doneHidden}` : '隐藏已完成'}
+          </button>
           {STATUS_KEYS.map((k) => (
             <button
               key={k}
@@ -1112,16 +1101,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               {STATUS_LABEL[k]}
             </button>
           ))}
-          {/* V9.107：默认显示全部（已完成只降透明度），点一下收起已完成（URL 记住 hideDone=1） */}
-          <button
-            type="button"
-            className={`filter-chip toggle${hideDone ? ' on' : ''}`}
-            aria-pressed={hideDone}
-            data-action="hide-done"
-            onClick={() => transitionView(() => setHideDone((v) => !v))}
-          >
-            {hideDone && doneHidden > 0 ? `隐藏已完成 · ${doneHidden}` : '隐藏已完成'}
-          </button>
         </div>
 
         <TradeFilterTools
@@ -1223,7 +1202,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           <KindChip kind="simpleT" label="单纯做T" />
         </div>
         <p className="tiny muted">
-          左侧色条=类型；「第 N 次卖出」=该批到当前价位将第 N 次卖出；整行变淡=已完成。
+          左侧色条=类型；「第 N 次卖出」=该批到当前价位将第 N 次卖出；✅ 和整行变淡表示已完成。
         </p>
       </details>
 
@@ -1239,7 +1218,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
             )}
             {doneHidden > 0 && (
               <span className="tiny" style={{ display: 'block', marginTop: 4 }}>
-                另有 {doneHidden} 行已完成被「隐藏已完成」隐藏，点上方按钮可显示
+                已隐藏 {doneHidden} 笔已完成记录，点上方「隐藏已完成」可查看
               </span>
             )}
             {kindFilter !== 'all' && (
@@ -1253,7 +1232,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         visible.map((r) => {
           const conversionSale = convertedRows.sales.get(r.rec.sourceRow)
           const locked = convertedRows.sources.has(r.rec.sourceRow)
-          const convertedDone = conversionSale !== undefined && conversionSale.qty === r.sell?.qty
           // V9.68：先卖后买已按真实成交买回全部份额 → 单纯做T，不再挂回本链/挂钩标签
           const pureT = r.sell !== null && !locked && isSimpleT(r.rec.sourceRow, ledger)
           // V9.69：显式底仓做T——不挂回本链/高位关联，只显示做T价差或剩余待买
@@ -1306,17 +1284,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           const chainObj = anchorChain ?? (memberChain && memberChain[0]) ?? null
           const sellFirstFlag = r.sell?.sellBeforeBuy === true || (r.sell?.ownLotCoverQty ?? 0) > 0
           const kind = resolveTradeKind({ isBaseT: isBaseT || Boolean(conversionSale && (kindFilter === 'baseT' || !chainObj)), isSimpleT: pureT, isChain: !!chainObj, sellFirst: sellFirstFlag, holding: holdingRow })
-          const done = convertedDone || sellFirstFullyBought(r)
-            ? true
-            : isBaseT
-            ? baseTDoneOf(r)
-            : pureT
-              ? true
-              : chainObj
-                ? chainObj.done
-                : sellFirstFlag
-                  ? r.sell?.rebuyStatus !== 'pending'
-                  : !holdingRow
           let ordinalText: string | undefined
           if (isBranch && branchCycles.has(r.rec.sourceRow)) {
             ordinalText = `下次第 ${(branchCycles.get(r.rec.sourceRow) ?? 0) + 1} 次卖出`
@@ -1366,15 +1333,14 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               chain={pureT || isBaseT ? undefined : anchorChain ? 'anchor' : memberChain ? (isBranch ? 'branch' : 'member') : undefined}
               profitCents={conversionSale?.profitCents ?? (isBaseT ? baseTSummary?.profitCents ?? null : undefined)}
               edited={editedRows.has(r.rec.sourceRow)}
-              baseTDone={convertedDone || baseTDoneOf(r)}
               kind={kind}
-              done={done}
+              done={r.done}
               ordinalText={ordinalText}
               restoredTargetPrices={r.lot ? restoredTargetPrices.get(r.lot.id) : undefined}
               // V9.106：所有条目左滑都露出「编辑」（与删除并排）；全部回补的底仓做T没有删除
               // （V9.79 起没有删除入口），只露编辑去改子单（见 TradeItem 的 onSwipeEdit）。
               onSwipeEdit={locked ? undefined : () => open(r)}
-              onSwipeDelete={locked || baseTDoneOf(r) ? undefined : () => {
+              onSwipeDelete={locked || (isBaseT && r.done) ? undefined : () => {
                 // 行上左滑直接删/恢复：不必先打开详情抽屉。已删除行露出的是「恢复」。
                 if (r.rec.deletedAt) void onRestore(r.rec.sourceRow)
                 else void onDelete(r.rec.sourceRow)

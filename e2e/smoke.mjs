@@ -615,7 +615,7 @@ try {
         (soldHash.includes(`price=${repCents}`) || (soldHash.includes('priceLo=') && soldHash.includes('priceHi='))),
       soldHash,
     )
-    if (sp.lonely) check('枯枝跳转（V9.107 起默认不隐藏已完成，无需 showDone）', soldHash.startsWith('#/trades'), soldHash)
+    if (sp.lonely) check('已成交价位跳转显示已完成来源', soldHash.includes('showDone=1'), soldHash)
     check('清掉枯枝留下的筛选', await clickByText('[data-testid="active-chips"] .filter-chip', '清空筛选'))
     await sleep(400)
   }
@@ -630,13 +630,17 @@ try {
   // S3：日期区间筛选 + 排序
   const headCount = async () =>
     Number((await evaluate(`document.querySelector('.page-title p')?.textContent ?? ''`)).split('/')[0]) || 0
-  const allCount = await headCount()
+  const defaultCount = await headCount()
+  check('默认隐藏 27 笔完成记录，保留 35 笔', defaultCount === 35 && await evaluate(`
+    document.querySelector('[data-action="hide-done"][aria-pressed="true"]')?.textContent.includes('27') &&
+    !document.querySelector('.trade-item[data-done], .trade-item [data-testid="trade-done"], [data-row="2"], [data-row="40"]') &&
+    !!document.querySelector('.trade-item[data-row="26"]')`), String(defaultCount))
   // V9.11：明细页不再放日期范围组件（年月筛选只从统计页跳转），区间筛选走 URL 深链验证
   await send('Page.navigate', { url: `${BASE}/#/trades?from=2026-08-01` })
   await settle(2500)
   await sleep(400)
   const fromCount = await headCount()
-  check('起始日期筛选生效（8 月后行数变少）', fromCount > 0 && fromCount < allCount, `${fromCount}/${allCount}`)
+  check('起始日期筛选生效（8 月后行数变少）', fromCount > 0 && fromCount < defaultCount, `${fromCount}/${defaultCount}`)
   check('日期条件 chip 出现', (await bodyText()).includes('日期 2026-08-01'))
   await send('Page.navigate', { url: `${BASE}/#/trades?from=2026-08-01&to=2026-08-31` })
   await settle(2500)
@@ -646,7 +650,7 @@ try {
   check('结束日期进一步收窄', rangeCount <= fromCount, `${rangeCount}/${fromCount}`)
   check('点掉月份 chip', await clickByText('[data-testid="active-chips"] .filter-chip', '月份 2026-08'))
   await sleep(400)
-  check('点掉后恢复全部', (await headCount()) === allCount, `${await headCount()}/${allCount}`)
+  check('点掉后恢复默认列表', (await headCount()) === defaultCount, `${await headCount()}/${defaultCount}`)
 
   // 排序平铺 chips（V9.4）：同项单击反序，再点回默认
   const sortPick = async (label) => {
@@ -680,7 +684,23 @@ try {
   const cardText = await evaluate(`document.querySelector('[data-row="63"] .dates')?.textContent.trim() ?? ''`)
   console.log('  R63 日期行:', cardText || '(无日期行)')
   check('R63 买卖日期都缺时不渲染日期行', cardText === '', cardText)
-  // V9.107：默认不隐藏已完成（只降透明度），R2 已完成行默认就在
+  const toggleStatus = async (label) => {
+    const ok = await clickByText('.status-chips .filter-chip', label)
+    await sleep(400)
+    return ok
+  }
+  check('点「隐藏已完成」显示全部记录', await toggleStatus('隐藏已完成'))
+  check('显示全部时 URL 记住 showDone=1', (await evaluate('location.hash')).includes('showDone=1'))
+  check('全部 62 笔中只有 27 笔完成行变淡且各有一个 ✅', await evaluate(`(() => {
+    const items = [...document.querySelectorAll('.trade-item')]
+    return items.length === 62 && items.filter(el => el.dataset.done === '1').length === 27 &&
+      items.every(el => {
+        const done = el.dataset.done === '1'
+        return (Number(getComputedStyle(el).opacity) < 0.99) === done &&
+          el.querySelectorAll('[data-testid="trade-done"]').length === Number(done) &&
+          el.textContent.split('✅').length === (done ? 2 : 1)
+      }) && !!document.querySelector('[data-row="40"] [aria-label="已完成"]')
+  })()`))
   const r2Text = await evaluate(`document.querySelector('[data-row="2"] .dates')?.textContent.trim() ?? ''`)
   check('R2 两个日期都有值', /买入 \d{4}-\d{2}-\d{2}/.test(r2Text) && /卖出 \d{4}-\d{2}-\d{2}/.test(r2Text), r2Text)
   check(
@@ -696,15 +716,9 @@ try {
   check('挂单角标带价格与股数', Boolean(await evaluate(`(() => { const c = document.querySelector('.order-chip'); return Boolean(c && /\\d/.test(c.textContent) && c.textContent.includes('×')) })()`)))
 
   // 状态多选 chips（V9）：可叠加取交集，已生效条件 chip 可点掉，一键复位
-  const toggleStatus = async (label) => {
-    const ok = await clickByText('.status-chips .filter-chip', label)
-    await sleep(400)
-    return ok
-  }
   check('筛选「缺卖出日期」', await toggleStatus('缺卖出日期'))
   const sellMissingCount = await headCount()
-  // V9.107 起默认不隐藏已完成：9 笔缺日期全部可见（不再被默认隐藏）
-  check('缺卖出日期 9 行（默认不隐藏已完成）', sellMissingCount === 9, String(sellMissingCount))
+  check('显示已完成时缺卖出日期 9 行', sellMissingCount === 9, String(sellMissingCount))
   const hashWithStatus = await evaluate('location.hash')
   check('筛选写进 URL（S7）', hashWithStatus.includes('status=sellDateMissing'), hashWithStatus)
   check('叠加「缺买入日期」', await toggleStatus('缺买入日期'))
@@ -718,7 +732,7 @@ try {
   check('点掉后只剩缺买入日期 4 行', (await headCount()) === 4, String(await headCount()))
   check('一键复位「清空筛选」', await clickByText('[data-testid="active-chips"] .filter-chip', '清空筛选'))
   await sleep(400)
-  check('复位后行数恢复', (await headCount()) === allCount, `${await headCount()}/${allCount}`)
+  check('复位后恢复默认隐藏', (await headCount()) === defaultCount, `${await headCount()}/${defaultCount}`)
   check('复位后 URL 不带筛选', (await evaluate('location.hash')) === '#/trades', await evaluate('location.hash'))
 
   // V9.79：新增「先卖后买」状态筛选——底仓做T 与回本链（锚点/归属/价位槽）都要被筛出来
@@ -745,15 +759,12 @@ try {
   check('清掉先卖后买筛选', await clickByText('[data-testid="active-chips"] .filter-chip', '先卖后买'))
   await sleep(400)
 
-  // V9.107：默认不隐藏已完成（只降透明度），点「隐藏已完成」chip 才收起，URL 记住 hideDone=1
-  check('默认显示全部（62 行里可见 62 行）', allCount === 62, String(allCount))
-  check('已完成行默认可见且透明度降低（R2 已卖完）', Boolean(await evaluate(`(() => { const el = document.querySelector('[data-row="2"]'); return Boolean(el) && Number(getComputedStyle(el).opacity) < 0.99 })()`)))
-  check('点「隐藏已完成」chip 收起', await toggleStatus('隐藏已完成'))
-  const withDoneHidden = await headCount()
-  check('收起后只剩 36 行', withDoneHidden === 36, String(withDoneHidden))
-  check('URL 记住 hideDone=1', (await evaluate('location.hash')).includes('hideDone=1'), await evaluate('location.hash'))
+  check('勾选已卖完自动显示完成行', await toggleStatus('已卖完') && await evaluate(`
+    !!document.querySelector('[data-row="2"] [data-testid="trade-done"]') &&
+    !!document.querySelector('[data-action="hide-done"][aria-pressed="false"]')`))
+  check('重新隐藏已完成会同时取消已卖完筛选', await toggleStatus('隐藏已完成') && (await headCount()) === defaultCount && (await evaluate('location.hash')) === '#/trades')
   check('再点恢复显示', await toggleStatus('隐藏已完成'))
-  check('恢复后回到 62 行', (await headCount()) === allCount, String(await headCount()))
+  check('恢复后回到 62 行', (await headCount()) === 62, String(await headCount()))
   check('明细顶部吸顶', (await stickyOf('trades')) === 'sticky')
   const tradePills = await evaluate(`JSON.stringify([...document.querySelectorAll('.stock-tabs > *')].map(e => e.textContent.trim()))`)
   check('明细也有股票药丸（含「全部」）', JSON.parse(tradePills)[0] === '全部' && JSON.parse(tradePills).length === 5, tradePills)
@@ -2244,6 +2255,7 @@ try {
     }
   }
 
+  if (await evaluate(`!!document.querySelector('[data-action="hide-done"][aria-pressed="true"]')`)) await toggleStatus('隐藏已完成')
   await evaluate(`document.querySelector('[data-row="100000"]')?.click()`)
   await sleep(600)
   // V9.36：这笔裸卖自己身上也能看到它牵连的回本链（高位批次已了结、正在被低位回血）

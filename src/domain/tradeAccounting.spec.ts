@@ -106,6 +106,41 @@ describe('拆单成交与完成状态审计回归', () => {
       expect(isSoldOut(row)).toBe(done)
     }
   })
+  it('先卖后买同行的 500 股只抵一次，补齐剩下 500 股才完成', () => {
+    const rec = record(9, { buyDateSerial: 46011, soldQty: 1000, earlyBuyPriceCents: 500 })
+    for (const qty of [0, 300, 500]) {
+      const l = buildLedger([rec], [stock], { executions: qty ? [execution({ qty })] : [] })
+      const sell = l.sells[0]
+      expect(sell.actualRebuyQty).toBe(500 + qty)
+      expect(isDone({ rec, lot: l.lots[0], sell })).toBe(qty === 500)
+    }
+  })
+  it('拆笔买齐只完成卖出行，仍亏损的回本链锚点保持可见', () => {
+    const high = record(2, { buyPriceCents: 1000, buyQtyRaw: 1000 })
+    const l = buildLedger([high, naked], [stock], {
+      executions: [execution({ qty: 400 }), execution({ id: 'e2', qty: 600 })],
+    })
+    const chainDone = l.repairChains[0].done
+    expect(chainDone).toBe(false)
+    const sell = l.sells.find(s => s.sourceRow === naked.sourceRow)!
+    expect(isDone({ rec: naked, lot: null, sell }, { chainDone })).toBe(true)
+    const anchor = { rec: high, lot: l.lots[0], sell: l.sells.find(s => s.sourceRow === high.sourceRow)! }
+    expect(isDone(anchor, { chainDone })).toBe(false)
+    expect(isDone(anchor, { chainDone: true })).toBe(true)
+  })
+  it('奖励股不抵基础股，底仓做T按实际买回份额判断完成', () => {
+    for (const rewardQty of [0, 100]) {
+      const l = buildLedger([naked], [stock], { executions: [execution({ qty: 1000, rewardQty })] })
+      const sell = l.sells[0]
+      expect(isDone({ rec: naked, lot: null, sell })).toBe(rewardQty === 0)
+      expect(isDone({ rec: naked, lot: null, sell: { ...sell, strategyMode: 'baseT' } })).toBe(rewardQty === 0)
+    }
+  })
+  it('已删除行不会因没有余量被当作已完成隐藏', () => {
+    const rec = record(2, { soldQty: 500 })
+    const l = buildLedger([rec], [stock])
+    expect(isDone({ rec: { ...rec, deletedAt: 1 }, lot: l.lots[0], sell: l.sells[0] })).toBe(false)
+  })
   it('本行仍待回补时不完成，子卖出的回补状态由子明细保留', () => {
     const r = record(2, { soldQty: 500, earlyBuyPriceCents: 500 })
     const l = buildLedger([r], [stock])

@@ -32,9 +32,9 @@ export interface TradesQuery {
   sort?: string
   /** 显示已删除行 */
   del?: boolean
-  /** V9.107：隐藏已完成（默认不隐藏，只降透明度）；勾上 = 隐藏已完成行 */
+  /** 兼容显式隐藏已完成的旧链接，默认隐藏 */
   hideDone?: boolean
-  /** 旧参数（V9.107 前：放开隐藏已完成），现已无效果，仅为旧链接兼容保留解析 */
+  /** 显示已完成行，供手动切换和成交明细跳转使用 */
   showDone?: boolean
 }
 

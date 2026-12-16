@@ -10,8 +10,6 @@ import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
 import type { TradeKind } from '../domain/tradeKind'
 import type { TradeRow } from '../domain/tradeState'
-export { isDone } from '../domain/tradeState'
-export type { TradeRow } from '../domain/tradeState'
 
 
 /** 行上的买入日期（可空） */
@@ -33,7 +31,6 @@ export function TradeItem({
   chain,
   profitCents,
   edited,
-  baseTDone,
   kind,
   done,
   ordinalText,
@@ -61,15 +58,13 @@ export function TradeItem({
   profitCents?: number | null
   /** V9.71：是否真的和新建时不同（由 domain/edit 的 editedFromCreation 派生，不再只看 editedAt） */
   edited?: boolean
-  /** 底仓做T全部回补完成：右上角显示 ✅ 区分 */
-  baseTDone?: boolean
   /**
    * V9.85：分支类型（常规 / 先卖后买 / 回本链 / 底仓做T / 单纯做T）。
    * 决定左侧色条颜色 + 行首类型徽标；不传则回退旧的待卖红 / 待买蓝。
    */
   kind?: TradeKind
   /** 这一行是否已完成（完成后整行变淡 + 状态徽标） */
-  done?: boolean
+  done: boolean
   /** 「当前价格将要第 N 次卖出」次数徽标（V9.97 并入目标行，不再单独成徽标） */
   ordinalText?: string
   restoredTargetPrices?: readonly number[]
@@ -216,7 +211,7 @@ export function TradeItem({
     <Card
       hoverable={Boolean(onClick)}
       onClick={onClick}
-      className={`trade-item${stateCls}${deleted ? ' deleted' : ''}${baseTDone ? ' base-t-done-row' : ''}`}
+      className={`trade-item${stateCls}${deleted ? ' deleted' : ''}`}
       data-row={rec.sourceRow}
       data-kind={kind}
       data-done={done ? '1' : undefined}
@@ -226,14 +221,15 @@ export function TradeItem({
       <div className="head">
         <Tag size="small" variant="soft">{no == null ? '记录' : `第 ${no} 笔`}</Tag>
         <span className="name">{rec.stockName}</span>
-        <div className="spacer" />
-        {baseTDone && <span className="base-t-done" data-testid="base-t-done" title="已全部回补">✅</span>}
-        <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
-          {/* V9.33：被全额挂住的裸卖盈利状态——V9.106 起不再写「暂缓」，按回补状态写「待回补 / 已回补」
-              V9.70：底仓做T 用已实现价差覆盖（没有成交时显示 —） */}
-          {profitCents !== undefined
-            ? signedMoney(profitCents)
-            : sell ? (sell.hedgedHold ? (sell.rebuyStatus === 'pending' ? '待回补' : '已回补') : signedMoney(sell.profitCents)) : '—'}
+        <span className="trade-result">
+          {done && <span className="trade-done" data-testid="trade-done" role="img" aria-label="已完成" title="已完成">✅</span>}
+          <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
+            {/* V9.33：被全额挂住的裸卖盈利状态——V9.106 起不再写「暂缓」，按回补状态写「待回补 / 已回补」
+                V9.70：底仓做T 用已实现价差覆盖（没有成交时显示 —） */}
+            {profitCents !== undefined
+              ? signedMoney(profitCents)
+              : sell ? (sell.hedgedHold ? (sell.rebuyStatus === 'pending' ? '待回补' : '已回补') : signedMoney(sell.profitCents)) : '—'}
+          </span>
         </span>
       </div>
       {/* 中部信息一律默认色（V9.26.1）：方向语义交给左边框与右下角挂单角标 */}
