@@ -1121,7 +1121,9 @@ try {
   check(
     '点组池第一行',
     await evaluate(`(() => {
-      const line = [...document.querySelectorAll('.data-block .line')].find(l => l.textContent.includes('每手'))
+      const groups = document.querySelector('[data-testid=stats-groups]')
+      groups?.querySelector('summary').click()
+      const line = groups?.querySelector('.line')
       if (!line) return false
       line.click(); return true
     })()`),
@@ -1136,17 +1138,25 @@ try {
   check('网格进行度卡存在', await evaluate(`Boolean(document.querySelector('[data-testid="grid-progress"]'))`))
   check('高成交点位卡存在且有排名行', (await evaluate(`document.querySelectorAll('[data-testid="hot-levels"] .hot-row').length`)) >= 1)
   check('盈利趋势卡存在', (await evaluate(`document.querySelectorAll('[data-testid="profit-trend"] .trend-col').length`)) >= 1)
+  check('首次只列有完成记录的前三档，其余价位可展开', await evaluate(`(() => {
+    const block = document.querySelector('[data-testid=hot-levels]')
+    const rows = [...block.querySelectorAll('.hot-row')]
+    const details = block.querySelector('details')
+    if (details.open || rows.filter(r => r.checkVisibility()).length !== 3) return false
+    details.open = true
+    return rows.length > 3 && rows.every(r => r.checkVisibility())
+  })()`))
   const hotRaw = await evaluate(`(() => {
     const rows = [...document.querySelectorAll('[data-testid="hot-levels"] .hot-row')]
     return JSON.stringify({
       first: rows[0]?.innerText.replace(/\s+/g, ' ').trim() ?? '',
-      sorted: rows.map((r) => Number((r.textContent.match(/完成 (\d+) 轮/) ?? [])[1] ?? 0)).every((v, i, a) => i === 0 || a[i - 1] >= v),
+      sorted: rows.map((r) => Number((r.textContent.match(/完成 ([0-9]+) 轮/) ?? [])[1] ?? 0)).every((v, i, a) => i === 0 || a[i - 1] >= v),
     })
   })()`)
   console.log('  高成交点位:', hotRaw)
   const hot = JSON.parse(hotRaw)
   check('点位按完成轮次降序', hot.sorted, hotRaw)
-  check('首行标「最热」并给价与轮次', hot.first.includes('最热') && /完成 \d+ 轮/.test(hot.first), hotRaw)
+  check('首行显示完成轮次', /完成 \d+ 轮/.test(hot.first), hotRaw)
   // 基准钉值：fixture 里唯一一档完成 ≥1 轮的价位是三一重工 19.53（R2 卖光）
   check('基准热点位 = 三一重工 19.53 · 完成 1 轮', hot.first.includes('三一重工 19.53') && hot.first.includes('完成 1 轮'), hotRaw)
   check(
@@ -1211,9 +1221,11 @@ try {
   text = await bodyText()
   // 选中日后，下方恢复当日成交明细（每笔可点）
   check(
-    '当日明细恢复（三一重工 · 17.99 × 200）',
-    text.includes('17.99 × 200') && /第 \d+ 笔/.test(text),
-    '',
+    '当日明细显示三一重工价量，保留来源定位且不重复显示序号',
+    await evaluate(`(() => {
+      const row = document.querySelector('[data-testid=cal-day-sells] [data-stat-rows]')
+      return row?.innerText.includes('17.99 × 200') && row.dataset.statRows === '56' && !/第 [0-9]+ 笔/.test(row.innerText)
+    })()`),
   )
   // V9.41：日历只按卖出日归集，当日明细行首必须标明「卖出」，成本写明是买入成本
   const daySideRaw = await evaluate(`(() => {
@@ -1249,12 +1261,9 @@ try {
   check('落在明细并带单日区间', /from=\d{4}-\d{2}-\d{2}/.test(dayHash) && /to=\d{4}-\d{2}-\d{2}/.test(dayHash) && dayHash.match(/from=([^&]+)/)?.[1] === dayHash.match(/to=([^&]+)/)?.[1], dayHash)
 
   // 挂单 · 待卖条目（整行可点）→ 全部实际来源 nanoId 列表，同价合并不能只定位锚点
-  // V9.47：待买卡里的「下一轮应买」行也含「· 买入」，这里要把它排掉，点的仍是待卖行
   await nav('orders')
   const clickedSourceRows = await evaluate(`(() => {
-      const line = [...document.querySelectorAll('.data-block .line')].find(
-        (l) => !l.hasAttribute('data-buy-level') && l.textContent.includes('· 买入'),
-      )
+      const line = document.querySelector('.pending-sell.clickable')
       if (!line) return []
       const rows = line.querySelector('[data-action="view-sources"]')?.dataset.sourceRows.split(',').map(Number) ?? []
       line.click(); return rows
@@ -1279,7 +1288,7 @@ try {
   text = await bodyText()
   // V9.13：涨跌幅档位与确认引导整行删除（自明信息不占界面），只看涨跌停价
   check('没有涨跌幅选择器', !text.includes('创业板 20%'))
-  check('不恢复独立涨跌幅档位行，展示买入参考范围', !text.includes('涨跌幅档位') && text.includes('上次最低未完成买单'))
+  check('不恢复独立涨跌幅档位行，展示买入参考范围', !text.includes('涨跌幅档位') && text.includes('最低成本') && text.includes('今日买入范围'))
 
   // 选柳工（待卖价多落在区间内）
   await evaluate(`window.scrollTo(0, 0)`)
@@ -1598,7 +1607,7 @@ try {
     const blocks = [...document.querySelectorAll('.data-block')]
     const rows = blocks.flatMap((b) => [...b.querySelectorAll('.line[data-merge-group]')])
     const row = rows.find((l) => l.textContent.includes('10.68'))
-    const same = [...document.querySelectorAll('.data-block .line')].filter((l) => l.textContent.includes('10.68'))
+    const same = [...document.querySelectorAll('.pending-sell')].filter((l) => l.querySelector('.t1')?.textContent.includes('10.68'))
     return JSON.stringify({
       exists: Boolean(row),
       text: row?.innerText.replace(/\s+/g, ' ').trim() ?? '',
@@ -1610,8 +1619,8 @@ try {
   console.log('  合并后的待卖行:', mergedRaw)
   check('不同成本的10.68待卖自动合成一行', mergedRow.exists && mergedRow.sameRows === 1, mergedRaw)
   check('同一卖价的不同买入成本也自动合并', mergedRow.text.includes('1,600'), mergedRaw)
-  check('合并行标「合并 3 笔」', mergedRow.text.includes('合并 3 笔'), mergedRaw)
-  check('合并行日期取最早的 2026-03-16', mergedRow.text.includes('2026-03-16'), mergedRaw)
+  check('合并行保留 3 笔明细入口', mergedRow.text.includes('3 笔明细'), mergedRaw)
+  check('合并行突出预期盈亏，省去日期和原推荐', mergedRow.text.includes('预期') && !/最早|原推荐|2026-03-16/.test(mergedRow.text), mergedRaw)
   check('合并行带 data-merge-group', mergedRow.stale.some((key)=>key.includes('sell:柳工:1068')), mergedRaw)
   // V9.94：合并卖单下方逐条列「第 N 笔 · 买入价 · 数量」；区间外卖档折进「区间外」小节
   const mergeMembers = await evaluate(`(() => {
@@ -1660,7 +1669,7 @@ try {
   await sleep(900)
   await evaluate(`document.querySelectorAll('[data-testid="sell-out"]').forEach((d) => { d.open = true })`)
   const splitRaw = await evaluate(`(() => {
-    const same = [...document.querySelectorAll('.data-block .line')].filter((l) => l.textContent.includes('10.68'))
+    const same = [...document.querySelectorAll('.pending-sell')].filter((l) => l.querySelector('.t1')?.textContent.includes('10.68'))
     return JSON.stringify({
       n: same.length,
       merged: same.filter((l) => l.getAttribute('data-merge-group')).length,
@@ -1694,7 +1703,7 @@ try {
   check('保存计划', await clickByText('button', '保存'))
   await sleep(800)
   text = await bodyText()
-  check('列表出现「计划 7.95 × 300」', text.includes('计划 7.95') && text.includes('300'))
+  check('列表直接显示改单后价量与已改单标记', text.includes('卖 7.95 × 300') && text.includes('已改单') && !text.includes('计划 7.95'))
   await sleep(600)
   const orderShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-orders-confirmed.png'), Buffer.from(orderShot.data, 'base64'))

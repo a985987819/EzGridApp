@@ -4,11 +4,12 @@
  */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const BASE = (process.argv[2] ?? 'http://127.0.0.1:5173').replace(/\/+$/, '')
+const appVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
 const PORT = 9452
 const OUT = join(process.cwd(), 'e2e/out/guide')
 const executable = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -85,7 +86,7 @@ try {
   const changelogTitle = `document.querySelector('#guide-article-title')?.textContent === '项目更新说明'`
   const changelogHasVersions = () => run(`(() => {
     const body = document.querySelector('[data-testid="guide-article"] .guide-markdown')?.innerText ?? ''
-    return ['V9.124', 'V9.123', 'V9.122'].every(version => body.includes(version))
+    return [${JSON.stringify('V' + appVersion)}, 'V9.124', 'V9.123', 'V9.122'].every(version => body.includes(version))
   })()`)
 
   await send('Runtime.enable')
@@ -228,7 +229,7 @@ try {
   await input('[aria-label="昨收价"]', '5')
   await click('[data-action="confirm-close"]')
   const multi = await run(`({rows:[...document.querySelectorAll('[data-testid="buy-suggestion"]')].map(e=>({row:e.dataset.row,price:e.dataset.price,text:e.innerText})),card:document.querySelector('[data-testid="must-buy-card"]').innerText})`)
-  check('O01 当前柳工建议只含500股@5，不混三一重工600股@6', multi.rows.length === 1 && multi.rows[0].price === '500' && multi.card.includes('2,500.00'), multi)
+  check('O01 当前柳工建议只含500股@5，不混三一重工600股@6', multi.rows.length === 1 && multi.rows[0].price === '500' && multi.card.includes('5.00 × 500') && !multi.card.includes('2,500.00'), multi)
   await run(`Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.guideCopied=value}},configurable:true})`)
   await run(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='复制').click()`)
   check('O01 复制清单不混入其它股票价量', await run(`window.guideCopied.includes('5.00 × 500') && !window.guideCopied.includes('6.00 × 600')`))
@@ -250,7 +251,7 @@ try {
   check('O01 切股未确认区间前不沿用上一只股票的买入推荐', await run(`document.querySelectorAll('[data-testid="buy-suggestion"]').length===0`))
   await input('[aria-label="昨收价"]', '6')
   await click('[data-action="confirm-close"]')
-  check('O01 切股后显示三一重工600股@6，旧股票区间不串用', await run(`document.querySelectorAll('[data-testid="buy-suggestion"]').length===1 && document.querySelector('[data-testid="buy-suggestion"]').dataset.price==='600' && document.querySelector('[data-testid="must-buy-card"]').innerText.includes('3,600.00')`))
+  check('O01 切股后显示三一重工600股@6，旧股票区间不串用', await run(`document.querySelectorAll('[data-testid="buy-suggestion"]').length===1 && document.querySelector('[data-testid="buy-suggestion"]').dataset.price==='600' && document.querySelector('[data-testid="must-buy-card"]').innerText.includes('6.00 × 600')`))
 
   if (process.argv.includes('--offline')) {
     await until(`'serviceWorker' in navigator && !!navigator.serviceWorker.controller`)

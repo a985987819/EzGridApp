@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, relative } from 'node:path'
 import type { Plugin } from 'vite'
+import project from '../package.json'
 
 export function buildVersion(base: string, mode: string) {
   const root = process.cwd()
@@ -28,7 +29,7 @@ export function buildVersion(base: string, mode: string) {
   const override = process.env.EZGRID_BUILD_ID
   if (override && !/^[a-zA-Z0-9-]{8,64}$/.test(override)) throw new Error('EZGRID_BUILD_ID 不合法')
   const buildId = override ?? hash.digest('hex').slice(0, 16)
-  const version = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).version as string
+  const { version } = project
   const info = { schema: 1 as const, app: 'ezgrid' as const, buildId, version, commit, builtAt: new Date().toISOString(), base }
   const workerInfoFile = `release-${buildId}.js`
   const plugin: Plugin = {

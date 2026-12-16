@@ -135,6 +135,11 @@ try {
   check('原8月卖出日与9月部分回补日不产生统计事件', statistics.events.every(event => event.date !== '2026-08-25' && event.date !== '2026-09-20') && await run(`!document.querySelector('[data-stat-month="2026-08"]')&&!document.querySelector('[data-stat-month="2026-09"]')`))
   await click('[data-testid=stats-calendar] [data-date="2026-10-07"]')
   check('完成日明细分别显示普通卖出与回补完成，不混用方向与成本', await run(`document.querySelector('[data-stat-kind=sale]').textContent.includes('卖出')&&document.querySelector('[data-stat-kind=sale]').textContent.includes('买入成本')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('回补完成')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('实际买回均价 5.30')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('原卖出日 2026-08-25')`))
+  check('统计口径默认收起，月度省去卖出额、比例，日明细省去序号', await run(`
+    !document.querySelector('[data-testid=stats-basis]').open &&
+    !/卖出额|%/.test(document.querySelector('[data-testid=stats-monthly]').innerText) &&
+    !/第 [0-9]+ 笔/.test(document.querySelector('[data-testid=cal-day-sells]').innerText)
+  `))
   check('日历格显示合计900元与2笔', await run(`document.querySelector('[data-testid=stats-calendar] .cal-day-stat').textContent.includes('+900')&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat').textContent.includes('2笔')`))
   await run(`document.querySelector('[data-testid=stats-calendar]').scrollIntoView({block:'start'})`)
   await pause(350)
@@ -180,7 +185,7 @@ try {
   // V9.80：格子第三行改为当日卖出已回补得到的做T盈利（金额格式与常规订单一致）
   await click('[data-testid=stats-calendar] [data-date="2026-10-20"]')
   check('部分回补时日历格展示合并盈利与做T已回补盈利', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='+2000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+2000'`))
-  check('部分回补时明细显示本次回补 400 股', await run(`document.querySelector('[data-stat-kind=baseT]')?.textContent.includes('本次回补 400 股')`))
+  check('部分回补在主行列明本次回补 400 股', await run(`document.querySelector('[data-stat-kind=baseT] .t1')?.textContent.includes('× 400')`))
   await act(`await testApp.recordRebuy(testApp.ledger.orders.find(o=>o.sourceRow===baseRoot),600,500,0)`)
   statistics = await run('statistics()')
   const baseEvent = statistics.events.find(event => event.kind === 'baseT')
@@ -211,6 +216,26 @@ try {
   check('点击回本链浮亏行跳到对应明细', await run(`lastTradesQuery.stock==='T'&&lastTradesQuery.price===700&&lastTradesQuery.showDone===true`))
   await act('showStatistics()')
   await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
+  // 超过六个成交月时，旧月份仍可展开，并沿用原本的区间筛选。
+  await act(`
+    for (let i = 1; i <= 7; i++) {
+      const month = '2025-0' + i
+      const row = await testApp.addManualRecord({kind:'buy',stockName:'T',date:month+'-01',price:'6',qty:'100',targetPrice:'6.5'})
+      await testApp.recordLotSales([{lotId:'lot:'+row,qty:100}],100,650,month+'-07')
+    }
+  `)
+  check('月度只展开最近六个成交月，最新月在前', await run(`(() => {
+    const months = [...document.querySelectorAll('[data-stat-month]')].filter(row => row.checkVisibility())
+    return months.length === 6 && months[0].dataset.statMonth === '2026-10'
+      && !document.querySelector('[data-stat-month="2025-01"]').checkVisibility()
+  })()`))
+  await click('[data-testid=stats-monthly] summary')
+  check('更早月份可展开核对对应收益', await run(`(() => {
+    const row = document.querySelector('[data-stat-month="2025-01"]')
+    return row.checkVisibility() && row.innerText.includes('+¥50.00')
+  })()`))
+  await click('[data-stat-month="2025-01"]')
+  check('点击早期月份进入当月明细', await run(`lastTradesQuery.from==='2025-01-01' && lastTradesQuery.to==='2025-01-31' && lastTradesQuery.showDone===true`))
   check('页面无运行时错误和React警告', problems.length === 0, problems)
   console.log(`\nSTATISTICS E2E PASS (${passed})`)
 } finally {

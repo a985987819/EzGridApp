@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync
 import { resolve, join, extname } from 'node:path'
 import { tmpdir } from 'node:os'
 
-const ROOT = process.cwd(), OUT = process.env.EZGRID_UPDATES_TEST_OUT ?? join(ROOT, 'e2e/out/updates'), RELEASES = join(ROOT, '.tmp/update-releases')
+const ROOT = process.cwd(), OUT = process.env.EZGRID_UPDATES_TEST_OUT ?? join(ROOT, 'e2e/out/updates'), RELEASES = process.env.EZGRID_UPDATES_TEST_RELEASES ?? join(ROOT, '.tmp/update-releases')
 mkdirSync(OUT, { recursive: true })
 mkdirSync(RELEASES, { recursive: true })
 for (const release of ['a', 'b']) {
@@ -69,6 +69,11 @@ try {
   await p.until(`document.querySelector('[data-testid=app-updates]')?.dataset.phase==='current'`)
   await p.run('navigator.serviceWorker.ready.then(()=>true)')
   await p.send('Page.reload'); await p.until(`navigator.serviceWorker.controller && document.querySelector('[data-testid=app-updates]')?.dataset.phase==='current'`)
+  const appVersion = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version
+  check('运行版本和线上版本均与应用版本一致', await p.run(`
+    document.querySelector('[data-testid=current-version] span')?.textContent === ${JSON.stringify(appVersion)} &&
+    document.querySelector('[data-testid=latest-version] span')?.textContent === ${JSON.stringify(appVersion)}
+  `))
   check('A版显示固定当前版本并联网确认最新', await p.run(`document.querySelector('[data-testid=app-updates]').dataset.buildId==='a100000000000001'&&document.querySelector('[data-testid=latest-version] code')?.textContent==='a1000000'&&document.querySelector('.release-message').textContent.includes('当前运行版本与线上发布一致')`))
   await p.run(`(async()=>{const r=await navigator.serviceWorker.register('/unrelated/sw.js',{scope:'/unrelated/'});await new Promise(resolve=>{if(r.active)return resolve();r.installing.addEventListener('statechange',()=>{if(r.active)resolve()})});localStorage.setItem('ledger-preference-sentinel','keep');await new Promise((resolve,reject)=>{const request=indexedDB.open('grid-trading');request.onsuccess=()=>{const db=request.result;const tx=db.transaction(['meta','records'],'readwrite');tx.objectStore('meta').put({key:'update-sentinel',value:'saved-ledger'});tx.objectStore('records').add({sourceRow:42,stockName:'柳工',buyDateSerial:46000,buyPriceCents:500,buyQtyRaw:300,qtyNeedsDerive:false,targetPriceCents:700,targetNeedsDerive:false,soldQty:null,sellDateSerial:null,earlyBuyPriceCents:null,rawProfitCents:null,importKey:'update-preserved-trade'});tx.oncomplete=()=>{db.close();resolve()};tx.onerror=reject}})})()`)
   const other = await page(BASE + '#/manage?section=updates')

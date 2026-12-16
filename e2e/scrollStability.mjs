@@ -97,9 +97,9 @@ try {
   await click(compact)
   console.log('PASS 挂单下拉跟随完整设置、吸顶摘要和视口缩放')
 
-  const flow = '[data-testid="orders-flowbar"]'
-  await click(`${flow} > summary`)
-  await until(`${selector(flow)}.open && !${selector(flow)}.hasAttribute('data-opening')`)
+  const reference = '[data-testid="buy-reference-details"]'
+  await click(`${reference} > summary`)
+  await until(`${selector(reference)}.open && !${selector(reference)}.hasAttribute('data-opening')`)
   const jump = async () => {
     const y = await evaluate(`(() => {
       const rows = [...document.querySelectorAll('.pending-sell.clickable')];
@@ -117,14 +117,14 @@ try {
   }
   let y = await jump()
   await evaluate('history.back()')
-  await until(`${settled} && ${selector(flow)}?.open && Math.abs(scrollY - ${y}) <= 2`)
+  await until(`${settled} && ${selector(reference)}?.open && Math.abs(scrollY - ${y}) <= 2`)
   await evaluate('history.forward()')
   await until(`${settled} && location.hash.startsWith('#/trades?') && ${selector('.trade-item')}`)
   await evaluate('history.back()')
-  await until(`${settled} && ${selector(flow)}?.open && Math.abs(scrollY - ${y}) <= 2`)
+  await until(`${settled} && ${selector(reference)}?.open && Math.abs(scrollY - ${y}) <= 2`)
   y = await jump()
   await click('[data-nav="orders"]')
-  await until(`${settled} && ${selector(flow)}?.open && Math.abs(scrollY - ${y}) <= 2`)
+  await until(`${settled} && ${selector(reference)}?.open && Math.abs(scrollY - ${y}) <= 2`)
   console.log('PASS 挂单跳明细从页首进入，浏览器返回及底部挂单均恢复原滚动位置')
 } finally {
   await session.close()

@@ -20,7 +20,7 @@ import { buildTradeSourceIndex, tradeSourceLink, type TradeSourceLink } from '..
 import { toCsv } from '../ui/csv'
 import { saveTextWithNotice } from '../ui/saveFileNotice'
 import { useFlashOnAppear } from '../ui/motion'
-import { todayIso, money, price, qty, signedMoney } from '../ui/format'
+import { todayIso, money, price, qty, signedMoney, tone } from '../ui/format'
 import { DateField } from '../ui/DateField'
 import { StatusChip } from '../ui/StatusChip'
 import { useScrollHeader } from '../ui/scrollHeader'
@@ -32,13 +32,6 @@ import { HedgeSheet } from '../components/HedgeBinder'
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { manualCloseSessionPatch } from '../domain/quoteSession'
 
-/** 当前推荐对应的原价原量，仅作改单前后的对照。 */
-function OriginalRecommendation({ shares, amountCents }: { shares: number; amountCents: number }) {
-  return <div className="tiny muted num" data-testid="order-original" data-original-qty={shares} data-original-amount={amountCents}>
-    原推荐 {qty(shares)} 股 · {money(amountCents)}
-  </div>
-}
-
 /** 行内按钮不让冒泡到整行的「跳明细」点击上 */
 function stopWith(fn: () => void) {
   return (e: { stopPropagation: () => void }) => {
@@ -47,34 +40,46 @@ function stopWith(fn: () => void) {
   }
 }
 
-/**
- * V9.80（用户口径）：回本链「已完成的部分」——已经真实买回的批次（回补成交 / 归链买入），
- * 在应该买入里与未回补的待买行并列展示，买入价与数量都照实显示。
- */
+/** 已买回的批次只供来源核对，不列入待买建议。 */
 interface ChainDoneBuy {
   key: string
-  stockName: string
   priceCents: number
   qty: number
   /** 真实行号；回补成交用来源卖单行，回补批次没有行号 */
   row: number | null
-  date: string | null
   /** 这一笔的类型文案：回补成交 / 回补批次 / 归链买入 */
   source: string
 }
 
-function SourceDetails({ link, goTrades }: { link: TradeSourceLink; goTrades: (q: TradesQuery) => void }) {
+function SourceDetails({ link, goTrades, compact = false }: { link: TradeSourceLink; goTrades: (q: TradesQuery) => void; compact?: boolean }) {
+  const label = link.query ? `查看 ${link.rows.length} 笔来源` : '来源记录不可用'
   return <Button
     type="text"
     size="small"
     data-action="view-sources"
+    aria-label={compact && link.query ? `筛选 ${link.rows.length} 笔来源` : label}
     data-source-count={link.rows.length}
     data-source-rows={link.rows.join(',')}
     disabled={!link.query}
     onClick={stopWith(() => { if (link.query) goTrades(link.query) })}
   >
-    {link.query ? `查看 ${link.rows.length} 笔来源` : '来源记录不可用'}
+    {compact ? '筛选' : label}
   </Button>
+}
+
+function OrderHeading({ title, color, rows }: {
+  title: string
+  color: 'app-orange' | 'app-red' | 'app-blue'
+  rows: readonly { qty: number }[]
+}) {
+  const shares = rows.reduce((sum, row) => sum + row.qty, 0)
+  return (
+    <div className="sec-head">
+      <strong>{title}</strong>
+      <Tag size="small" variant="soft" color={color}>{rows.length} 档</Tag>
+      {shares > 0 && <span className="sec-sub num">{qty(shares)} 股</span>}
+    </div>
+  )
 }
 
 /** 从按股票记录的表里摘掉一只（返回新表，不改原表） */
@@ -271,18 +276,9 @@ export function OrdersPage({
 
   // 与卖档/下一轮/逐笔台账使用同一个选股范围，再做建议合并与区间判断。
   const buySplits = useMemo(() => view.buySplits.filter(b => b.stockName === effectiveStock), [view.buySplits, effectiveStock])
-  /**
-   * V9.94（用户口径，修复卖单范围混乱）：**只列出「今日涨跌停区间内可以实现」的卖单**——
-   * 未完成买单里、卖出价落在今日涨跌停区间内的档位才是今天能挂的卖单推荐；区间外的档位
-   * 折进「区间外」小节（默认收起）。未确认区间时不出卖单推荐（提示先确认昨收）。
-   * 买入侧见 selectBuyWindow（低于最低持仓成本 + 区间内）。
-   */
-  // 未确认区间时无法判定「今日可实现」，仍按原样列出全部卖档（行上标「无区间」）；
-  // 确认区间后只列区间内档位，区间外折进「区间外」小节。
+  // 未确认昨收时列出全部卖档，确认后只推荐区间内的档位。
   const sellShown = !range ? targetRows : targetRows.filter((r) => within(r.priceCents))
   const sellOut = range ? targetRows.filter((r) => !within(r.priceCents)) : []
-  const sellAmount = sellShown.reduce((a, r) => a + r.amountCents, 0)
-
   /**
    * V9.47：卖完的老批次，股价回到买入价那一档也要提醒买一次（网格一轮一轮做）。
    * 基础份额不进orders；奖励使用组池尚未分配余额，实际成交后才进库存。
@@ -311,12 +307,6 @@ export function OrdersPage({
   const { today: mustToday, outside: mustOut, excluded: mustExcluded } = selectBuyWindow(mustBuy, buyWindow)
   const { today: bonusToday, outside: bonusOut, excluded: bonusExcluded } = selectBuyWindow(bonus, buyWindow)
   const excludedBuyPlans = [...mustExcluded, ...bonusExcluded].filter(r => r.edited)
-  const mustAmount = mustToday.reduce((a, r) => a + r.amountCents, 0)
-  const bonusAmount = bonusToday.reduce((a, r) => a + r.amountCents, 0)
-  // V9.90（§4.1.2）三组卡头自检「合计股数」用（纯展示，不参与账务）
-  const sellQty = sellShown.reduce((a, r) => a + r.qty, 0)
-  const mustQty = mustToday.reduce((a, r) => a + r.qty, 0)
-  const bonusQty = bonusToday.reduce((a, r) => a + r.qty, 0)
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -342,11 +332,9 @@ export function OrdersPage({
         if (b.kind === 'sell') continue
         push({
           key: b.key,
-          stockName: chain.stockName,
           priceCents: b.buyPriceCents,
           qty: b.qty,
           row: b.row,
-          date: b.buyDate,
           source: b.kind === 'rebuy' ? '回补批次' : '归链买入',
         })
       }
@@ -358,24 +346,14 @@ export function OrdersPage({
       if (!owner || owner.closedByUserAt !== null) continue
       push({
         key: `exec:${e.id}`,
-        stockName: e.stockName,
         priceCents: e.priceCents,
         qty: e.qty,
         row: order.sourceRow,
-        date: new Date(e.at).toLocaleDateString('sv-SE'),
         source: '回补成交',
       })
     }
     return out.sort((a, b) => b.priceCents - a.priceCents || a.key.localeCompare(b.key))
   }, [view.repairChains, mustBuy, executions, orders, effectiveStock])
-  /** 应该买入的实际渲染顺序：待买（右侧橙框）与已完成（右侧浅灰框）按价格降序并列 */
-  const mustRender = useMemo(() => {
-    const pending = mustToday.map((r) => ({ key: r.key, priceCents: r.priceCents, pending: r as BuySuggestion, done: null as ChainDoneBuy | null }))
-    const done = chainDoneBuys.map((d) => ({ key: `done:${d.key}`, priceCents: d.priceCents, pending: null as BuySuggestion | null, done: d }))
-    return [...pending, ...done].sort((a, b) =>
-      compareBuyPrice(a, b) || (a.pending && !b.pending ? -1 : !a.pending && b.pending ? 1 : a.key.localeCompare(b.key)),
-    )
-  }, [mustToday, chainDoneBuys])
   /**
    * V9.99：已全部回补的底仓做T——在「锦上添花」区用底仓做T青色标记回顾该轮的买入(回补)腿和卖出(再卖)腿。
    * 只读展示：不改 sellShown / 账务，再卖目标仍留在「应该卖出」里可记卖出。
@@ -433,28 +411,14 @@ export function OrdersPage({
    * 各自给一句原因 + 下一步。纯文案，不改任何筛选与账务口径。
    */
   const buyEmptyText = (kind: 'must' | 'bonus'): string => {
-    const label = kind === 'must' ? '欠股待买档位' : '再买档位'
     const rows = kind === 'must' ? mustBuy : bonus
     const excluded = kind === 'must' ? mustExcluded : bonusExcluded
     const outside = kind === 'must' ? mustOut : bonusOut
-    if (!range) return '先确认昨收与涨跌幅，再筛选推荐买入（也可点上方「自动获取昨收」）。'
-    if (rows.length === 0) {
-      return kind === 'must'
-        ? '当前没有欠股待买——先卖后买的回补都已买回，或暂时没有先卖后买。'
-        : '当前没有可再买的档位——没有已完成批次可下一轮，或没有填好回补价（P 列）的待回补。'
-    }
-    const ref = buyWindow.referenceCents
-    const refText = ref !== null ? ` ${price(ref)}` : ''
-    const nextTip = kind === 'must'
-      ? '可等价格回落到最低持仓成本下方再看。'
-      : '可等价格回到买入价档位，或在明细填好回补价（P 列）后再来。'
-    if (excluded.length > 0 && outside.length === 0) {
-      return `有 ${rows.length} 个${label}，但都不低于最低持仓成本${refText}，按规则不追高；${nextTip}`
-    }
-    if (outside.length > 0 && excluded.length === 0) {
-      return `有 ${rows.length} 个${label}，但都在今日涨跌停区间之外（挂不进、无法成交）；等区间覆盖或明日再试。`
-    }
-    return `有 ${rows.length} 个${label}，但都不满足今日可挂（${excluded.length} 个高于最低持仓成本${refText}、${outside.length} 个超出涨跌停区间）。`
+    if (!range) return '确认昨收后显示买入建议'
+    if (rows.length === 0) return kind === 'must' ? '暂无待回补的欠股' : '暂无可再买的档位'
+    if (!outside.length) return '待买价均不低于最低持仓成本'
+    if (!excluded.length) return '待买价均在今日区间外'
+    return `${excluded.length} 档不低于最低持仓成本，${outside.length} 档在区间外`
   }
   /** V9.93（§7）：保存失败文案统一附「结果不明→先核对、勿重复新增」，但对显式校验类错误不加。 */
   const saveFailDesc = (e: unknown): string => {
@@ -500,108 +464,85 @@ export function OrdersPage({
     const merged = (r.members?.length ?? 0) > 1
     openPlan('buy', r.key, `买 ${r.stockName}`, r.priceCents, r.qty, merged ? null : plan?.priceCents, merged ? null : plan?.qty, r.members, r.planRefs)
   }
-  const buySuggestionLine=(r:BuySuggestion)=>{
+  const buySuggestionLine = (r: BuySuggestion) => {
     const link = tradeSourceLink(r.stockName, r.sources.filter(source => source.qty > 0).map(source => source.row), sourceIndex)
-    // V9.75：底仓做T还没买回的买单在挂单页整圈加粗，和普通待买的左侧蓝条区分。
     const baseTBuy = r.strategyMode === 'baseT' || r.sources.some((source) => 'strategyMode' in source && source.strategyMode === 'baseT')
-    // V9.79：这笔买单在给一条还没回本的回本链补窟窿 → 橙色阴影提醒
     const chainOpen = r.sources.some((source) => openChainRows.rows.has(source.row))
+    const nextOnly = r.sources.every(v => v.kind === 'next')
     return (
-      <div key={r.key} className={`line wrap-row pending-buy${r.sellFirst ? ' sell-first-open' : ''}${baseTBuy ? ' base-t-buy' : ''}${chainOpen ? ' chain-open' : ''}${link.query ? ' clickable' : ''}`} data-testid="buy-suggestion" data-base-t-buy={baseTBuy ? '1' : undefined} data-chain-open={chainOpen ? '1' : undefined} data-mixed-strategy={r.mixedStrategy ? '1' : undefined} data-row={r.sources[0]?.row} data-price={r.priceCents} data-reward-qty={r.rewardQty ?? 0} data-edited={r.edited ? '1' : undefined} data-sell-first={r.sellFirst ? '1' : undefined}
-      // V9.58：锦上添花里全部来源都是「下一轮」的档保留深链身份（点行跳已完成那笔，不被 hideDone 挡）
-      data-buy-level={r.sources.every((v) => v.kind === 'next') ? r.sources[0]?.row : undefined}
-      onClick={(e) => {
-        // 行上按钮（改单/记成交/来源明细跳转）各自有归宿，别整行跳走
-        if ((e.target as HTMLElement).closest('button, summary, details, a, input, label')) return
-        openSources(link)
-      }}>
-      <div className="left"><div className="t1 num">买 {price(r.priceCents)} × {qty(r.qty)}</div>
-        <OriginalRecommendation shares={r.originalQty ?? r.qty} amountCents={r.originalAmountCents ?? r.amountCents} />
-        {/* V9.58：三组之后行上仍要能看出这笔的身份——先卖后买 / 下一轮 / P 列再买（每组必有其一） */}
-        <div className="tag-row" style={{ marginTop: 4 }}>
-            {(r.rewardQty ?? 0) > 0 && <span data-testid="suggestion-profit-reward"><Tag size="small" variant="soft" color="app-green">含盈利奖励 {qty(r.rewardQty!)} 股</Tag></span>}
-            {r.strategyMode && <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.strategyMode]}</Tag>}
-            {r.sellFirst && <Tag size="small" variant="soft" color="app-teal" data-testid="suggestion-sell-first">先卖后买</Tag>}
-            {!r.sellFirst && r.sources.every((v) => v.kind === 'next') && (
-              <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-next-round">下一轮</Tag>
-            )}
-            {!r.sellFirst && r.sources.some((v) => v.kind === 'order') && (
-              <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-p-rebuy">P 列再买</Tag>
-            )}
-            {r.edited && (
-              <>
-                <Tag size="small" variant="soft" color="purple">已改单</Tag>
-                <span className="tiny muted">只改这一条推荐，来源没动</span>
-              </>
-            )}
+      <div
+        key={r.key}
+        className={`line order-row pending-buy${r.sellFirst ? ' sell-first-open' : ''}${baseTBuy ? ' base-t-buy' : ''}${chainOpen ? ' chain-open' : ''}${link.query ? ' clickable' : ''}`}
+        data-testid="buy-suggestion"
+        data-base-t-buy={baseTBuy ? '1' : undefined}
+        data-chain-open={chainOpen ? '1' : undefined}
+        data-mixed-strategy={r.mixedStrategy ? '1' : undefined}
+        data-row={r.sources[0]?.row}
+        data-price={r.priceCents}
+        data-reward-qty={r.rewardQty ?? 0}
+        data-edited={r.edited ? '1' : undefined}
+        data-sell-first={r.sellFirst ? '1' : undefined}
+        data-buy-level={nextOnly ? r.sources[0]?.row : undefined}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, summary, details, a, input, label')) return
+          openSources(link)
+        }}
+      >
+        <div className="order-main">
+          <strong className="left t1 num">买 {price(r.priceCents)} × {qty(r.qty)}</strong>
+          <div className="tag-row">
+            {r.edited && <Tag size="small" variant="soft" color="purple">已改单</Tag>}
+            {r.strategyMode
+              ? <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.strategyMode]}</Tag>
+              : r.sellFirst && <Tag size="small" variant="soft" color="app-teal" data-testid="suggestion-sell-first">先卖后买</Tag>}
+            {!r.sellFirst && (nextOnly
+              ? <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-next-round">下一轮</Tag>
+              : <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-p-rebuy">再买</Tag>)}
+            {(r.rewardQty ?? 0) > 0 && <span className="tiny" data-testid="suggestion-profit-reward">含奖励 {qty(r.rewardQty)} 股</span>}
+          </div>
         </div>
-        {/* V9.54：推荐挂单默认展开来源——点开才知道这档是从哪几笔欠出来的 */}
-        <details data-order-disclosure={`buy:${r.key}`}><summary className="tiny muted">{link.query ? link.rows.length : r.sources.length} 笔来源{link.query && r.sources.length > link.rows.length ? ` · ${r.sources.length} 个档位` : ''} · 查看明细</summary>
-          {/* V9.55 修：同一张卖单拆出的两档共用 sourceRow，撞价合并后会并进同一条建议 →
-              key 只用「类型+行号」会重复；带上拆分段身份/股数才唯一 */}
-          {r.sources.map((v)=>{
+        {r.legacyPlanConflict && <Tag size="small" color="app-orange">旧改单身份有歧义，请分别重设</Tag>}
+        <div className="acts">
+          <SourceDetails link={link} goTrades={goTrades} compact />
+          {/* V9.53：改这一条推荐挂单（价格/数量），保存后行与记成交默认值都按改后的走，但不成交 */}
+          <Button
+            size="small"
+            data-action="suggestion-plan"
+            onClick={stopWith(() => editBuyPlan(r))}
+          >
+            改单
+          </Button>
+          <Button data-emphasis="true" size="small" data-action="suggestion-buy" onClick={() => {
+            const source = r.sources[0]
+            const order = source?.kind === 'order' ? orders.find(o => o.id === source.id) : null
+            if (r.sources.length !== 1 || !order || source.kind !== 'order') return openTrade('buy', r)
+            const split = buySplits.find(b => b.orderId === order.id && b.key === source.splitKey)
+              ?? buySplits.find(b => b.orderId === order.id)
+            openExec(order, { qty: r.qty, priceCents: r.priceCents, splitKey: split?.key })
+          }}>记成交</Button>
+        </div>
+        <details className="order-details tiny muted" data-order-disclosure={`buy:${r.key}`}>
+          <summary>{link.query ? link.rows.length : r.sources.length} 笔明细</summary>
+          {r.sources.map((v) => {
             const single = tradeSourceLink(r.stockName, [v.row], sourceIndex)
-            return <div key={`${v.kind}:${v.row}:${v.kind==='order'?(v.splitKey??''):''}:${v.qty}`} className="tiny"><Button type="text" size="small" disabled={!single.query} onClick={stopWith(()=>openSources(single))}>{recordNoLabel(v.row,recordNo)}</Button> · {v.kind==='next'?'下一轮':(v.sellFirst?'先卖后买':'待回补')}{r.mixedStrategy && v.kind==='order' && v.strategyMode ? ` · ${GRID_MODE_LABEL[v.strategyMode]}` : ''}{v.kind==='order' && v.splitKey?.includes('#') ? ` 第 ${buySplits.filter(b=>b.orderId===v.id&&b.split).findIndex(b=>b.key===v.splitKey)+1} 档` : ''} {qty(v.qty)} 股</div>
+            const split = v.kind === 'order' && v.splitKey?.includes('#')
+              ? buySplits.filter(b => b.orderId === v.id && b.split).findIndex(b => b.key === v.splitKey) + 1 : 0
+            return (
+              <div key={`${v.kind}:${v.row}:${v.kind === 'order' ? v.splitKey : ''}:${v.qty}`}>
+                <Button type="text" size="small" disabled={!single.query} onClick={stopWith(() => openSources(single))}>
+                  {recordNoLabel(v.row, recordNo)}
+                </Button>
+                {v.kind === 'next' ? '下一轮' : v.sellFirst ? '先卖后买' : '待回补'}
+                {r.mixedStrategy && v.kind === 'order' && v.strategyMode && ` · ${GRID_MODE_LABEL[v.strategyMode]}`}
+                {split > 0 && ` 第 ${split} 档`} · {qty(v.qty)} 股
+              </div>
+            )
           })}
         </details>
       </div>
-      <div className="right num">{money(r.amountCents)}</div>
-      {r.legacyPlanConflict && <Tag size="small" color="app-orange">旧改单身份有歧义，请分别重设</Tag>}
-      <div className="acts">
-        <SourceDetails link={link} goTrades={goTrades} />
-        {/* V9.53：改这一条推荐挂单（价格/数量），保存后行与记成交默认值都按改后的走，但不成交 */}
-        <Button
-          size="small"
-          data-action="suggestion-plan"
-          onClick={stopWith(() => editBuyPlan(r))}
-        >
-          改单
-        </Button>
-        <Button data-emphasis="true" size="small" data-action="suggestion-buy" onClick={()=>{
-          const source=r.sources[0]
-          const order=source?.kind==='order'?orders.find((o)=>o.id===source.id):null
-          if(r.sources.length!==1||!order)return openTrade('buy',r)
-          const split=buySplits.find((b)=>b.orderId===order.id&&(source.kind!=='order'||b.key===source.splitKey))??buySplits.find((b)=>b.orderId===order.id)
-          openExec(order,{qty:r.qty,priceCents:r.priceCents,splitKey:split?.key})
-        }}>记成交</Button>
-      </div>
-    </div>
-  )}
-  /**
-   * V9.80：回本链已完成部分的买入行——只读（不提供改单/记成交），
-   * 右侧 2px #f4f5f6 边框与未回补待买行（右侧 #c45905）区分。
-   */
-  const chainDoneLine = (d: ChainDoneBuy) => {
-    const link = d.row !== null ? tradeSourceLink(d.stockName, [d.row], sourceIndex) : null
-    return (
-      <div
-        key={d.key}
-        className={`line wrap-row chain-done-buy${link?.query ? ' clickable' : ''}`}
-        data-testid="chain-done-buy"
-        data-price={d.priceCents}
-        data-row={d.row ?? undefined}
-        data-done-source={d.source}
-        onClick={link?.query ? () => openSources(link) : undefined}
-      >
-        <div className="left">
-          <div className="t1 num">买 {price(d.priceCents)} × {qty(d.qty)}</div>
-          <div className="t2">
-            {d.row !== null ? `${recordNoLabel(d.row, recordNo)} · ` : ''}{d.source}
-            {d.date ? ` · ${d.date}` : ''} · 回本链已完成
-          </div>
-          <div className="tag-row" style={{ marginTop: 4 }}>
-            <Tag size="small" variant="soft" color="app-teal">已买回</Tag>
-          </div>
-        </div>
-        <div className="right num" style={{ fontWeight: 600 }}>{money(d.priceCents * d.qty)}</div>
-      </div>
     )
   }
-  /** 待卖行的身份文案：合并行报「合并 N 笔 + 最早买入日期」，单笔行还是「第 N 笔 · 买入价」 */
-  const sellRowLabel = (r: TargetRow) =>
-    r.merged
-      ? `合并 ${r.lotRows.length} 笔${r.buyPriceCents !== null ? ` · 买入 ${price(r.buyPriceCents)}` : ''}${r.earliestBuyDate ? ` · 最早 ${r.earliestBuyDate}` : ''}`
-      : `${lotLabel(r.targets[0].lotId, recordNo)} · 买入 ${price(r.buyPriceCents)}`
+
   /** 复制 / CSV 里的短标签 */
   const sellRowShort = (r: TargetRow) =>
     r.merged
@@ -610,7 +551,7 @@ export function OrdersPage({
 
   /**
    * V9.79：还没回本（已实现盈利没盖住高买低卖亏损）的回本链所牵连的明细行。
-   * 挂单页上这些行对应的买单和卖单加 #ff7043 阴影——提醒「这笔钱还在补窟窿」。
+   * 挂单页用紫色左边框标记相关买卖档。
    * 已回本 / 人工结束的链不算：结束之后的新交易本来就不归链了。
    */
   const openChainRows = useMemo(() => {
@@ -639,14 +580,13 @@ export function OrdersPage({
   /** V9.58：卖出行渲染（原「今日挂单·可挂卖」内联渲染抽出） */
   const sellLine = (r: TargetRow) => {
     const link = tradeSourceLink(r.targets[0].stockName, r.targets.filter(target => target.qty > 0).map(target => ({ sourceRow: r.anchorRow, lotId: target.lotId })), sourceIndex)
-    // V9.79：待卖批次属于一条还没回本的回本链（锚点或归进来的成员）→ 橙色阴影
     const chainOpen = openChainRows.rows.has(r.anchorRow)
       || r.lotRows.some((row) => openChainRows.rows.has(row))
       || r.lotIds.some((id) => openChainRows.lots.has(id))
     return (
       <div
         key={`s-${r.key}`}
-        className={`line wrap-row pending-sell ${link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
+        className={`line order-row pending-sell ${link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
         data-row={r.anchorRow}
         data-chain-open={chainOpen ? '1' : undefined}
         data-merge-group={r.merged ? r.key : undefined}
@@ -656,52 +596,16 @@ export function OrdersPage({
           openSources(link)
         }}
       >
-        <div className="left">
-          <div className="t1 num">
-            {r.merged && <span className="merge-mark">合并 · </span>}
-            卖 {price(r.priceCents)} × {qty(r.qty)}
-          </div>
-          <OriginalRecommendation shares={r.originalQty ?? r.qty} amountCents={r.originalAmountCents ?? r.amountCents} />
-          <div className="t2">
-            {r.merged
-              ? `${sellRowLabel(r)} · 预期 ${signedMoney(r.expectProfitCents)}`
-              : `${lotLabel(r.targets[0].lotId, recordNo)} · 预期 ${signedMoney(r.expectProfitCents)}`}
-          </div>
-          {/* V9.80 同价合并的卖出挂单逐条列数量；V9.90（§4.1.3）成员明细收进 <details> 默认收起，减少首屏行数 */}
-          {r.merged && (
-            <details className="tiny muted merge-members" data-testid="sell-merge-members" data-order-disclosure={`sell:${r.key}`} style={{ marginTop: 2 }}>
-              <summary>{r.targets.length} 笔明细</summary>
-              {r.targets.map((t) => {
-                const lot = view.lots.find((l) => l.id === t.lotId)
-                return (
-                  <div key={`${t.lotId}:${t.id}`}>
-                    {lotLabel(t.lotId, recordNo)}
-                    {lot ? ` · 买入 ${price(lot.buyPriceCents)}` : ''} · {qty(t.qty)} 股
-                  </div>
-                )
-              })}
-            </details>
-          )}
-          {/* V9.96：策略等不同意义的标签单独占一行，不再挤在说明行尾「排满才换行」。
-              V9.98：默认挂单页只列区间内档位，区间标签冗余，不再显示「区间内/越界」文字 */}
-          {r.targets[0]?.strategyMode && (
-            <div className="tag-row" style={{ marginTop: 4 }}>
-              <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.targets[0].strategyMode]}</Tag>
-            </div>
-          )}
-          {r.planPriceCents != null && (
-            <div className="tag-row" style={{ marginTop: 4 }}>
-              <Tag size="small" variant="soft" color="purple">
-                计划 {price(r.planPriceCents)} × {qty(r.planQty ?? r.qty)}
-              </Tag>
-            </div>
-          )}
-        </div>
-        <div className="right num" style={{ fontWeight: 600 }}>
-          {money(r.amountCents)}
+        <div className="order-main">
+          <strong className="left t1 num">卖 {price(r.priceCents)} × {qty(r.qty)}</strong>
+          {r.planPriceCents != null && <span className="tiny muted">已改单</span>}
+          <strong className={`order-profit num ${tone(r.expectProfitCents)}`}>
+            预期 {signedMoney(r.expectProfitCents)}
+          </strong>
         </div>
         <div className="acts">
-          <><SourceDetails link={link} goTrades={goTrades} /><Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(()=>openTrade('sell',r))}>记卖出</Button><Button
+          <SourceDetails link={link} goTrades={goTrades} compact />
+          <Button
             size="small"
             data-action="sell-plan"
             onClick={stopWith(() =>
@@ -720,19 +624,24 @@ export function OrdersPage({
           >
             改单
           </Button>
-          </>
+          <Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(() => openTrade('sell', r))}>记卖出</Button>
         </div>
+        <details className="order-details tiny muted" data-testid={r.merged ? 'sell-merge-members' : undefined} data-order-disclosure={`sell:${r.key}`}>
+          <summary>{r.targets.length} 笔明细</summary>
+          {r.targets.map(t => {
+            const lot = view.lots.find(l => l.id === t.lotId)
+            return (
+              <div key={`${t.lotId}:${t.id}`}>
+                {lotLabel(t.lotId, recordNo)}
+                {lot && ` · 买入 ${price(lot.buyPriceCents)}`} · {qty(t.qty)} 股
+                {t.strategyMode && ` · ${GRID_MODE_LABEL[t.strategyMode]}`}
+              </div>
+            )
+          })}
+        </details>
       </div>
     )
   }
-
-  const rebuyTotal = buySplits.reduce((a, b) => a + b.priceCents * b.qty, 0)
-  const rewardTotal = orders.reduce((a, o) => a + o.rebuyPriceCents * Math.max(0, o.rewardQty - o.doneRewardQty), 0)
-  // V9.94：卖单「合计」改用 sellShown（仅区间内档位），见卡片内 sellAmount；
-  // 原 targetTotal（含区间外）不再用于合计，避免把今日无法成交的档位算进去。
-  const availableProfit = view.groups
-    .filter((g) => g.stockId === (summary?.stockId ?? ''))
-    .reduce((a, g) => a + g.availableCents, 0)
 
   // 记成交
   const [planRef, setPlanRef] = useState<{
@@ -960,7 +869,7 @@ export function OrdersPage({
       <Card>
         <div className="empty-box">
           <strong>没有可挂的单</strong>
-          先去「管理 · 导入」把交易记录写进本地。
+          先到「我的」导入交易记录。
         </div>
       </Card>
     )
@@ -1037,7 +946,6 @@ export function OrdersPage({
             }}
             aria-label="选择股票"
           />
-          <p className="tiny muted" style={{ margin: 0 }}>左滑上一只 · 右滑下一只（第一只和最后一只到头即停）</p>
           <div className="row nowrap">
             <Input
               className="grow"
@@ -1059,7 +967,7 @@ export function OrdersPage({
             />
             <Button type="primary" data-emphasis="true" data-action="confirm-close" onClick={confirmClose}>确认</Button>
           </div>
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="row orders-quote">
             <Button
               size="small"
               type="text"
@@ -1069,19 +977,19 @@ export function OrdersPage({
             >
               {autoClose.loading ? '获取中…' : '自动获取昨收'}
             </Button>
-            {autoClose.hint && (
+            {!autoClose.loading && autoClose.hint && (
               <span className="tiny muted" data-testid="auto-close-hint">{autoClose.hint}</span>
             )}
           </div>
 
           {/* V9.13：涨跌幅档位是配置细节、确认引导是自明的——都不再占界面；有区间才显示这一行 */}
           {range && (
-            <div className="row divider-top" style={{ gap: 6 }}>
+            <div className="row orders-limits">
               <span data-tag="limit-up">
-                <Tag size="medium" variant="soft" color="app-red">涨停价 {price(range.upCents)}</Tag>
+                <Tag size="small" variant="soft" color="app-red">涨停 {price(range.upCents)}</Tag>
               </span>
               <span data-tag="limit-down">
-                <Tag size="medium" variant="soft" color="app-green">跌停价 {price(range.downCents)}</Tag>
+                <Tag size="small" variant="soft" color="app-green">跌停 {price(range.downCents)}</Tag>
               </span>
               {limitOverride && limitOverride.stock === effectiveStock ? (
                 <>
@@ -1169,48 +1077,22 @@ export function OrdersPage({
       </div>
       </div>
 
-      {/* V9.90（§4.1.1）：今日流程条——纯展示，不改状态机；V9.97 默认收起，减少顶部高度 */}
-      <details className="orders-flowbar" data-testid="orders-flowbar" data-order-disclosure="flow">
-        <summary>今日流程 · 确认昨收 → 看三组 → 记成交 → 收台账</summary>
-        <ol className="flow-steps">
-          <li className={`flow-step${range ? ' done' : ' active'}`} data-step="1" data-done={range ? '1' : undefined}>
-            <span className="flow-no">①</span> 确认昨收价
-          </li>
-          <li
-            className={`flow-step${!range ? '' : (sellShown.length + mustToday.length + bonusToday.length) > 0 ? ' done' : ' active'}`}
-            data-step="2"
-            data-done={range && (sellShown.length + mustToday.length + bonusToday.length) > 0 ? '1' : undefined}
-          >
-            <span className="flow-no">②</span> 看三组（卖出 / 买入 / 锦上添花）
-          </li>
-          <li className={`flow-step${orders.length > 0 ? ' done' : ''}`} data-step="3" data-done={orders.length > 0 ? '1' : undefined}>
-            <span className="flow-no">③</span> 记成交
-          </li>
-          <li className="flow-step" data-step="4">
-            <span className="flow-no">④</span> 收进台账
-          </li>
-        </ol>
-        {!range && (
-          <p className="tiny muted" style={{ margin: '4px 0 0' }}>
-            先确认当前股票的昨收价（或点上方「自动获取昨收」），下面的买卖推荐才会按今日涨跌停区间分拣。
-          </p>
-        )}
-      </details>
-
       <Card className="buy-reference" data-testid="buy-reference">
-        <div className="buy-reference-heading">
-          <span>上次最低未完成买单</span>
-          <strong className="num" data-testid="buy-reference-price">{buyWindow.referenceCents !== null ? price(buyWindow.referenceCents) : '暂无'}</strong>
-        </div>
-        <p className="tiny muted">取当前仍有持仓的最低买入成本，含回补批次；卖光的批次不作参考。</p>
-        <div className="buy-reference-values">
-          <div><span className="k">下一档参考{cfg?.intervalCents ? `（间隔 ${price(cfg.intervalCents)}）` : ''}</span><b className="num" data-testid="next-buy-reference">{buyWindow.nextGridCents !== null ? price(buyWindow.nextGridCents) : '—'}</b></div>
-          <div><span className="k">今日推荐买入范围</span><b className="num" data-testid="buy-window-range">{buyWindow.todayRange ? `${price(buyWindow.todayRange.downCents)} ~ ${price(buyWindow.todayRange.upCents)}` : range ? '无符合范围' : '先确认昨收与涨跌幅'}</b></div>
-        </div>
-        <p className="tiny muted" style={{ marginBottom: 0 }}>
-          {buyWindow.referenceCents !== null ? `只推荐严格低于 ${price(buyWindow.referenceCents)} 且在今日涨跌幅区间内的现有档位；下一档仅供参考，不自动生成订单。` : '暂无未完成持仓，不猜测上一档价格；仅按已确认的今日涨跌幅区间筛选。'}
-          {(mustExcluded.length + bonusExcluded.length) > 0 && ' 较高或同价档位未纳入推荐，原欠股与回补记录仍在下方台账中保留。'}
-        </p>
+        <details data-testid="buy-reference-details" data-order-disclosure="buy-reference">
+          <summary>
+            <span className="buy-reference-values">
+              <span><span className="k">最低成本</span><b className="num" data-testid="buy-reference-price">{price(buyWindow.referenceCents)}</b></span>
+              <span><span className="k">下一档</span><b className="num" data-testid="next-buy-reference">{price(buyWindow.nextGridCents)}</b></span>
+              <span><span className="k">今日买入范围</span><b className="num" data-testid="buy-window-range">{buyWindow.todayRange ? `${price(buyWindow.todayRange.downCents)} ~ ${price(buyWindow.todayRange.upCents)}` : range ? '无符合范围' : '先确认昨收'}</b></span>
+            </span>
+          </summary>
+          <p className="tiny muted">
+            {buyWindow.referenceCents !== null
+              ? '只列今日涨跌停区间内、低于当前最低持仓成本的买档。最低成本含回补批次，已卖光的批次不计。'
+              : '暂无持仓，仅按今日涨跌停区间筛选。'}
+            {buyWindow.nextGridCents !== null && `下一档按间隔 ${price(cfg?.intervalCents)} 估算，仅供参考。`}
+          </p>
+        </details>
         {excludedBuyPlans.length > 0 && (
           <details className="divider-top" data-testid="excluded-buy-plans" data-order-disclosure="excluded-buy-plans">
             <summary className="tiny muted">{excludedBuyPlans.length} 条改单未纳入推荐 · 调整计划</summary>
@@ -1224,35 +1106,14 @@ export function OrdersPage({
         )}
       </Card>
 
-      {/* 2. 应该卖出：未完成买单的所有可卖份额（V9.58/ V9.80 区间外也逐行列出并标区间）；用户口径：卖在上、买在下 */}
       <Card data-testid="should-sell-card">
-        <div className="sec-head">
-          <strong>应该卖出</strong>
-          <Tag size="small" variant="soft" color="app-orange">{sellShown.length} 档</Tag>
-          <div className="spacer" />
-          <span className="sec-sub">
-            {effectiveStock}
-            {sellQty > 0 && ` · ${qty(sellQty)} 股`}
-            {sellAmount > 0 && ` · ${money(sellAmount)}`}
-          </span>
-        </div>
+        <OrderHeading title="应该卖出" color="app-orange" rows={sellShown} />
         {sellShown.length === 0 ? (
           <div className="empty-box">
             今日没有可挂的卖单
           </div>
         ) : (
           <div className="data-block">{sellShown.map(sellLine)}</div>
-        )}
-        {sellShown.length > 0 && (
-          <div className="data-block">
-            <div className="line">
-              <div className="left t1">合计</div>
-              <div className="right num" style={{ fontWeight: 600 }}>
-                {money(sellAmount)}
-                <div className="tiny up num">{signedMoney(sellShown.reduce((a, r) => a + r.expectProfitCents, 0))}</div>
-              </div>
-            </div>
-          </div>
         )}
         {sellOut.length > 0 && (
           // V9.95（用户口径）：越界（今日涨跌停区间外）的卖档不予显示——保留 DOM 供派生核对，界面上隐藏
@@ -1265,28 +1126,20 @@ export function OrdersPage({
 
       {/* 3. 应该买入：保留原欠股账务，推荐只展示最低持仓成本以下的日内档位。 */}
       <Card data-testid="must-buy-card">
-        <div className="sec-head">
-          <strong>应该买入</strong>
-          <Tag size="small" variant="soft" color="app-red">
-            {mustToday.length} 档
-          </Tag>
-          <div className="spacer" />
-          <span className="sec-sub">
-            {effectiveStock}
-            {mustQty > 0 && ` · ${qty(mustQty)} 股`}
-            {mustAmount > 0 && ` · ${money(mustAmount)}`}
-          </span>
-        </div>
-        {mustRender.length === 0 ? (
+        <OrderHeading title="应该买入" color="app-red" rows={mustToday} />
+        {mustToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
-          /* V9.95（用户口径）：应该买入里「已买回（回本链已完成）」的行不予显示——保留 DOM 供派生核对，界面上隐藏 */
-          <div className="data-block">
-            {mustRender.map((item) =>
-              item.pending
-                ? buySuggestionLine(item.pending)
-                : <div key={item.key} style={{ display: 'none' }}>{chainDoneLine(item.done!)}</div>,
-            )}
+          <div className="data-block">{mustToday.map(buySuggestionLine)}</div>
+        )}
+        {/* 保留已回补的价量供派生核对，避免与今日可操作的档位混排。 */}
+        {chainDoneBuys.length > 0 && (
+          <div hidden>
+            {chainDoneBuys.map(d => (
+              <div key={d.key} className="line chain-done-buy" data-testid="chain-done-buy" data-price={d.priceCents} data-row={d.row ?? undefined} data-done-source={d.source}>
+                买 {price(d.priceCents)} × {qty(d.qty)}
+              </div>
+            ))}
           </div>
         )}
         {mustOut.length > 0 && (
@@ -1295,33 +1148,16 @@ export function OrdersPage({
             <div className="data-block">{mustOut.map(buySuggestionLine)}</div>
           </details>
         )}
-        {availableProfit > 0 && (
-          <p className="tiny muted" style={{ margin: '8px 0 0' }}>
-            组池可分配 {money(availableProfit)}，记成交时可以带奖励股。
-          </p>
-        )}
         {summary && summary.exposureQty > 0 && (
           <p className="tiny muted" style={{ margin: '6px 0 0' }}>
-            <b>敞口提示：</b>可卖 {qty(summary.targetQty)} 股、净持仓 {qty(summary.netQty)} 股；待卖全部执行完还有{' '}
-            <b style={{ color: 'var(--up)' }}>{qty(summary.exposureQty)} 股</b> 要靠这里的买单回补——不是持仓，是在加空。
+            待卖全部成交后，需回补敞口 <b className="up">{qty(summary.exposureQty)} 股</b>
           </p>
         )}
       </Card>
 
-      {/* 3. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
+      {/* 4. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
       <Card data-testid="bonus-card">
-        <div className="sec-head">
-          <strong>锦上添花</strong>
-          <Tag size="small" variant="soft" color="app-blue">
-            {bonusToday.length} 档
-          </Tag>
-          <div className="spacer" />
-          <span className="sec-sub">
-            {effectiveStock}
-            {bonusQty > 0 && ` · ${qty(bonusQty)} 股`}
-            {bonusAmount > 0 && ` · ${money(bonusAmount)}`}
-          </span>
-        </div>
+        <OrderHeading title="锦上添花" color="app-blue" rows={bonusToday} />
         {bonusToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('bonus')}</div>
         ) : (
@@ -1334,7 +1170,7 @@ export function OrdersPage({
           </details>
         )}
         {baseTDonePriceGroups.length > 0 && (
-          <details className="divider-top base-t-done-section" data-testid="base-t-done-section" data-order-disclosure="base-t-done-section" open>
+          <details className="divider-top base-t-done-section" data-testid="base-t-done-section" data-order-disclosure="base-t-done-section">
             <summary className="tiny muted">已完成底仓做T · {baseTDonePriceGroups.length} 轮</summary>
             <div className="data-block">
               {baseTDonePriceGroups.map((g) => {
@@ -1381,15 +1217,12 @@ export function OrdersPage({
             </div>
           </details>
         )}
-        <p className="tiny muted" style={{ margin: '8px 0 0' }}>
-          已完成批次回到买入价那一档再买一轮；P列再买也归这里。下一轮与回补共用价位盈利奖励，已用金额不会重复授予。
-        </p>
       </Card>
 
       {/* 5. 台账：逐笔回补的状态、撤销与挂钩入口——审计工具，默认收起（V9.58） */}
       <Card>
         <details data-testid="rebuy-ledger" data-order-disclosure="rebuy-ledger">
-          <summary className="tiny muted">台账 · 逐笔回补 {orders.length} 条（状态 / 撤销 / 挂钩）</summary>
+          <summary className="tiny muted">台账 · 逐笔回补 {orders.length} 条</summary>
           {orders.length === 0 ? (
             <div className="empty-box">
               该股没有待买单
@@ -1503,18 +1336,11 @@ export function OrdersPage({
                         </div>
                       )}
                     </div>
-                    <div className="right num" style={{ fontWeight: 600 }}>
-                      {money(o.rebuyPriceCents * o.remainingQty)}
-                    </div>
                   </div>
                 )
               })}
             </div>
           )}
-          <p className="tiny muted" style={{ margin: '10px 0 0' }}>
-            待买剩余 {money(rebuyTotal)}（其中奖励 {money(rewardTotal)}） · 待补敞口{' '}
-            {qty(summary?.exposureQty ?? 0)} 股
-          </p>
         </details>
       </Card>
 

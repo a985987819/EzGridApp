@@ -477,16 +477,28 @@ button { font-family: inherit; }
 .filter-chip[data-kind='chain'] { border-left: 3px solid #7c4dff; }
 .filter-chip[data-kind='baseT'] { border-left: 3px solid #0f9aa6; }
 .filter-chip[data-kind='simpleT'] { border-left: 3px solid #5b7a99; }
-/* V9.90（§4.1.1）挂单页今日流程条：纯展示的四步提示，不改任何状态机 */
-.orders-flowbar { padding: 8px 12px; }
-.flow-steps { display: flex; flex-wrap: wrap; gap: 6px 10px; list-style: none; margin: 0; padding: 0; }
-.flow-step { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--animal-text-color-secondary,#9f927d); }
-.flow-step .flow-no { font-weight: 700; }
-.flow-step.done { color: var(--animal-text-color,#794f27); }
-.flow-step.done .flow-no { color: var(--down,#2f8f5b); }
-.flow-step.active { color: var(--buy,#2f6fd6); font-weight: 600; }
-.flow-step.active .flow-no { color: var(--buy,#2f6fd6); }
-.merge-members > summary { cursor: pointer; color: var(--animal-text-color-secondary,#9f927d); }
+/* 挂单第一行给价量与预计盈亏，第二行放明细和操作。展开内容使用整行宽度。 */
+.line.order-row { display: flow-root; padding-block: 8px; }
+.order-main { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; margin-bottom: 4px; }
+.order-main .t1 { margin-right: auto; font-size: 17px; font-weight: 700; }
+.order-main .tag-row { justify-content: flex-end; }
+.order-profit { margin-left: auto; font-size: 15px; font-weight: 700; }
+.order-row .acts { float: right; display: flex; gap: 4px; }
+.order-row .acts button { min-height: 32px; padding-inline: 10px; }
+.order-row .acts [data-action="view-sources"] { padding-inline: 6px; }
+.order-details summary { line-height: 32px; width: fit-content; white-space: nowrap; }
+.order-details > div { clear: both; padding-block: 3px; }
+.orders-swipe-area .sec-sub { margin-left: auto; }
+.orders-quote, .orders-limits { gap: 4px; }
+.orders-quote button, .orders-limits button { padding-inline: 6px; }
+@media (max-width: 360px) {
+  .orders-swipe-area .data-block { padding-inline: 6px; }
+  .order-row .acts button { padding-inline: 7px; }
+  .order-row .acts [data-action="view-sources"] { padding-inline: 4px; }
+  .order-main .t1 { font-size: 16px; }
+  .order-profit { font-size: 14px; }
+}
+.orders-swipe-area .empty-box, .stats-page .empty-box { padding: 5px 0; }
 
 /* 台账里逐笔回补成交的小列表（可逐笔编辑/删除） */
 .rebuy-exec-list { display: flex; flex-direction: column; gap: 2px; }
@@ -1046,21 +1058,22 @@ button { font-family: inherit; }
 .orders-compact .oc-expand { margin-left: auto; flex: none; color: #a09080; font-size: 12px; }
 
 /* ---------- 统计 · 网格进行度 / 高成交点位 / 盈利趋势（V9.61） ---------- */
-.hot-row { align-items: center; }
-.hot-bar {
-  height: 8px;
-  margin-top: 6px;
-  border-radius: 999px;
-  background: rgba(61, 52, 40, 0.08);
-  overflow: hidden;
+.stats-page .line { gap: 6px; padding: 7px 0; }
+.stats-page .line strong { white-space: nowrap; font-size: 14px; }
+.stat-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; }
+.stat-warnings { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 8px; }
+.stats-page .stat-link {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 10px 0 0;
 }
-.hot-bar > i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #19c8b9, #82d5bb);
-  transition: width var(--dur-3) var(--ease-soft);
-}
+.stat-link .left { margin-right: auto; }
+.stats-more > summary { padding-block: 7px; font-size: 13px; }
+.stats-more p { margin: 0 0 4px; }
 .trend-chart {
   display: flex;
   align-items: stretch;
@@ -1981,7 +1994,6 @@ button:not(:disabled):not(#asset-planner-root button):active {
   .scroll-header [data-scroll-expanded],
   .scroll-header [data-scroll-summary],
   .chain-bar > i,
-  .hot-bar > i,
   .trend-bar { transition: none !important; }
   [data-reveal='pending'] { opacity: 1; translate: none; }
   ::view-transition-group(*),
@@ -2049,12 +2061,19 @@ body button:not(#asset-planner-root button):focus-visible { outline: 2px solid #
 .metrics > .metric-cell { background-color: #fffdf7; border-right: none; }
 .app-select-panel { padding-bottom: 7px; }
 .app-select-option + .app-select-option { margin-top: 5px; }
-.buy-reference-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 600; }
-.buy-reference-heading strong { font-size: 24px; color: var(--animal-primary-color-active, #137e75); }
-.buy-reference-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-block: 8px; border-block: 1px solid var(--line-soft); }
-.buy-reference-values > div { display: flex; flex-direction: column; gap: 5px; }
+/* 参考价作为可展开的摘要，规则说明不占用挂单列表的空间。 */
+.buy-reference summary { font-size: 12px; }
+.buy-reference-values {
+  display: inline-grid;
+  vertical-align: middle;
+  width: calc(100% - 18px);
+  grid-template-columns: 1fr 1fr 1.55fr;
+  text-align: center;
+}
+.buy-reference-values > span { display: grid; gap: 2px; }
 .buy-reference-values .k { font-size: 11px; color: var(--animal-text-color-secondary, #9f927d); }
-.buy-reference-values b { font-size: 15px; overflow-wrap: anywhere; }
+.buy-reference-values b { font-size: 14px; overflow-wrap: anywhere; }
+.buy-reference p { margin: 8px 0 0; }
 @media (max-width: 420px) {
   .stats-calendar-widget > [class*='animal-header-'] { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
   .stats-calendar-widget [class*='animal-monthLabel-'] { grid-column: 1 / -1; grid-row: 1; justify-self: center; white-space: nowrap; }
@@ -2084,8 +2103,6 @@ body button:not(#asset-planner-root button):focus-visible { outline: 2px solid #
 /* V9.122：挂单页区块标题的副标题也按需折行：宽度够就在标题同一行，不够自然换行 */
 .sec-head { flex-wrap: wrap; }
 .sec-head .sec-sub { flex-basis: auto; }
-.orders-flowbar > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--animal-text-color,#794f27); }
-.orders-flowbar[open] > summary { margin-bottom: 6px; }
 
 /* ================= 界面风格 V9.103：antd 风格覆盖 =================
    默认的动森风格（animal-island-ui）原样不动；<html data-ui-skin="antd"> 时把应用自己的

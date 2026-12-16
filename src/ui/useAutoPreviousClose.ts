@@ -54,7 +54,7 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
       const configuredSecids = configured ? { [name]: configured } : {}
       const clean = sanitizeAutoCloseSession(latest.current.session, window, configuredSecids)
       if (!job.force && hasManualCloseForWindow(clean, name, window)) {
-        setStatus(name, { loading: false, hint: '当前阶段采用手工昨收；下次交易阶段会自动更新，也可主动获取。' })
+        setStatus(name, { loading: false, hint: '手工昨收，下阶段自动更新' })
         continue
       }
       const startedWith = quoteInputKey(clean, name)
@@ -92,7 +92,7 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
           else {
             state.done.set(name, job.key)
             state.retry.delete(name)
-            setStatus(name, { loading: false, hint: `已自动确认（${description} · ${quote.fetchedOn} 获取）` })
+            setStatus(name, { loading: false, hint: `${quote.date} 收盘 · ${source}` })
           }
           if (job.notify && !quote.provisional) notificationOpen({ message: '已更新昨收', description, type: 'success' })
         } catch (error) {
@@ -173,7 +173,7 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
       const name = stock.name
       const key = identity(stock, window)
       if (hasManualCloseForWindow(clean, name, window)) {
-        if (!state.active.get(name)?.force) setStatus(name, { loading: false, hint: '当前阶段采用手工昨收；下次交易阶段会自动更新，也可主动获取。' })
+        if (!state.active.get(name)?.force) setStatus(name, { loading: false, hint: '手工昨收，下阶段自动更新' })
         continue
       }
       if (state.done.get(name) === key || state.active.has(name) || state.queued.has(name)) continue

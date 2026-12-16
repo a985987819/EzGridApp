@@ -150,7 +150,7 @@ try {
   await pause(200)
   await click(detail + ' > summary')
   await until(`document.querySelector('${detail}').open && !document.querySelector('${detail}').hasAttribute('data-opening')`)
-  check('台账展开后有可读内容', await run(`document.querySelector('${detail}').innerText.includes('撤销')`))
+  check('台账展开后有可读内容', await run(`document.querySelector('${detail} > :is(.data-block, .empty-box)')?.offsetHeight > 0 && !!document.querySelector('${detail} > :is(.data-block, .empty-box)')?.innerText.trim()`))
   await click(detail + ' > summary')
   await pause(60)
   await click(detail + ' > summary')
@@ -187,13 +187,14 @@ try {
 
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await nav('orders')
-  await run('window.scrollTo(0,900)')
-  await pause(100)
+  const ordersY = await run('Math.min(900, document.documentElement.scrollHeight - innerHeight)')
+  await run(`window.scrollTo(0,${ordersY})`)
+  await until(`document.querySelector('[data-sticky="orders"]').dataset.compact==='true'`)
   check('减少动态效果下摘要过渡瞬切', await run(`getComputedStyle(document.querySelector('[data-scroll-summary]')).transitionDuration.split(',').every(v=>parseFloat(v)===0)`))
   // V9.78：挂单页摘要条点击是展开换股下拉，不再回顶——减少动态效果下下拉也应当场出现
   await click('[data-testid="orders-compact"]')
   await pause(50)
-  check('减少动态效果下点摘要即展开换股下拉', await run(`Boolean(document.querySelector('.app-select-panel')) && scrollY===900`))
+  check('减少动态效果下点摘要即展开换股下拉', await run(`Boolean(document.querySelector('.app-select-panel')) && scrollY===${ordersY}`))
   await run(`(() => {
     const el = document.querySelector('[data-scroll-summary] .app-select')
     el?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))

@@ -127,7 +127,7 @@ try {
   await seed([record(2)])
   await until(`document.querySelector('[data-testid=buy-suggestion][data-price="500"]')`)
   let value = await run(`(()=>{const e=document.querySelector('[data-testid=buy-suggestion][data-price="500"]');return {reward:e.dataset.rewardQty,text:e.innerText}})()`)
-  check('普通5买7卖500股，下一轮基础500加200奖励，推荐700股', value.reward === '200' && value.text.includes('700') && value.text.includes('盈利奖励 200'), value)
+  check('普通5买7卖500股，下一轮基础500加200奖励，推荐700股', value.reward === '200' && value.text.includes('700') && value.text.includes('含奖励 200 股') && !value.text.includes('原推荐'), value)
   await refresh('#/trades?stock=T&showDone=1')
   await until(`document.querySelector('.app-main .trade-item[data-row="2"]')`)
   await openDrawer(2)
@@ -184,7 +184,7 @@ try {
   await act(`const suggestion=(await rewardSuggestions())[0];await rewardApp.savePlans('buy',[{key:suggestion.key,priceCents:600,qty:700}])`)
   await refresh('#/orders')
   const cashLimited = await run(`(()=>{const row=document.querySelector('[data-testid=buy-suggestion][data-price="600"]');return {reward:row?.dataset.rewardQty,text:row?.innerText}})()`)
-  check('改单到6元按实际挂价裁成100奖励，推荐基础500加100共600股', cashLimited.reward === '100' && cashLimited.text.includes('600') && cashLimited.text.includes('盈利奖励 100'), cashLimited)
+  check('改单到6元按实际挂价裁成100奖励，推荐基础500加100共600股', cashLimited.reward === '100' && cashLimited.text.includes('600') && cashLimited.text.includes('含奖励 100 股'), cashLimited)
 
   const chainLink = { id: 'chainlink:2', anchorRow: 2, stockName: 'T', memberRows: [3], closedAt: null, at: 1 }
   await seed([record(2, { buyPriceCents: 1000 }), record(3, { buyDateSerial: 46011, sellDateSerial: 46012, earlyBuyPriceCents: 500 })], [chainLink])
@@ -226,7 +226,7 @@ try {
   await shot('level-profit-320', '[data-testid=level-profit]')
   await click('[aria-label="关闭"]')
   await refresh('#/orders')
-  check('320px700股奖励推荐、原推荐和来源按钮无横向溢出', await run('document.documentElement.scrollWidth<=innerWidth'))
+  check('320px700股奖励推荐和来源按钮无横向溢出', await run('document.documentElement.scrollWidth<=innerWidth'))
   check('320px推荐行的来源、改单和成交按钮均在屏幕内，不能被裁切隐藏', await run(`(()=>{const buttons=[...document.querySelector('[data-testid=buy-suggestion][data-price="500"]').querySelectorAll('.acts button')];return buttons.length>0&&buttons.every(button=>{const rect=button.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth})})()`))
   await shot('reward-order-320', '[data-testid=buy-suggestion][data-price="500"]')
   check('无浏览器运行时异常或React警告', problems.length === 0, problems)
