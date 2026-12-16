@@ -124,6 +124,8 @@ try {
     check(page + ' 快速往返不抖动、不改写用户滚动位置', jitter.flips <= 2 && Math.abs(jitter.y - 300) <= 1, jitter)
     if (page === 'orders') {
       // V9.78：挂单页收起后点摘要条不再回顶，而是直接展开换股下拉
+      await run('window.scrollTo(0,900)')
+      await until(`!document.querySelector('[data-sticky="orders"] [data-scroll-summary]').inert`)
       await click(`[data-testid="${page}-compact"]`)
       await until(`Boolean(document.querySelector('.app-select-panel'))`)
       check(page + ' 收起后点摘要展开换股下拉', true)
@@ -177,9 +179,9 @@ try {
   await pause(250)
   await run(`document.querySelector('.trade-item').click()`)
   await pause(200)
-  check('弹层打开时保留摘要状态', await run(`document.body.style.position==='fixed' && document.querySelector('[data-sticky="trades"]').dataset.compact==='true'`))
+  check('弹层打开时保留摘要状态', await run(`document.documentElement.hasAttribute('data-page-scroll-held') && Math.abs(scrollY-900)<=2 && document.querySelector('[data-sticky="trades"]').dataset.compact==='true'`))
   await click('[aria-label="关闭"]')
-  await until(`document.body.style.position!== 'fixed'`)
+  await until(`!document.documentElement.hasAttribute('data-page-scroll-held')`)
   await pause(450)
   check('弹层关闭后恢复原滚动位置', await run('Math.abs(scrollY-900)<=2'))
 

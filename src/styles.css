@@ -56,6 +56,11 @@ html, body { overflow-anchor: none; }
 
 html, body, #root { height: 100%; }
 
+/* 页面使用文档滚动，弹层库的 body 锁会把列表裁成一屏。滚动和滚动条宽度统一由 html 管理。 */
+html { scrollbar-gutter: stable; }
+html[data-page-scroll-held] { overflow-y: hidden; overscroll-behavior: none; }
+html body { overflow: clip visible !important; width: auto !important; }
+
 /* 管理页随身指南：窄屏阅读列，目录/问题保留清晰层级，长表格独立滚动。 */
 .guide { min-width: 0; color: #514432; }
 .guide-intro { position: relative; padding: 20px 4px 22px; border-bottom: 1px solid var(--line-strong); }
@@ -806,12 +811,10 @@ button { font-family: inherit; }
 .app-select-arrow { flex: none; color: #a09080; transition: transform var(--dur-1) var(--ease-soft); }
 .app-select.open .app-select-arrow { transform: rotate(180deg); color: #19c8b9; }
 .app-select-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  z-index: 80;
+  position: fixed;
+  z-index: 1100;
   width: max-content;
-  min-width: 100%;
-  max-width: calc(100vw - 16px);
+  visibility: hidden;
   padding: 6px 0;
   border-radius: 16px;
   background: #ffeea0;
@@ -820,12 +823,12 @@ button { font-family: inherit; }
   overscroll-behavior: contain;
   animation: app-select-in var(--dur-1) var(--ease-soft);
 }
-.app-select-panel.up { top: auto; bottom: calc(100% + 6px); }
 @keyframes app-select-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: none; }
 }
 .app-select-panel.up { animation-name: app-select-in-up; }
+.app-select-panel.mini { border-radius: 12px; }
 @keyframes app-select-in-up {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
@@ -860,7 +863,6 @@ button { font-family: inherit; }
   border-radius: 8px;
   font-size: 11.5px;
 }
-.app-select.mini .app-select-panel { border-radius: 12px; }
 .app-select.mini .app-select-option { padding: 8px 12px; font-size: 12.5px; }
 
 /* ---------- 吸顶块（概览/明细/挂单顶部） ---------- */
@@ -998,7 +1000,6 @@ button { font-family: inherit; }
 /* V9.78：摘要条本身就是换股下拉的触发框（整行宽、不带默认 Select 外观） */
 .orders-compact-inner .app-select { flex: 1; min-width: 0; display: block; }
 .orders-compact-inner .app-select-trigger { width: 100%; }
-.orders-compact-inner .app-select-panel { min-width: 148px; }
 .orders-compact {
   display: flex;
   align-items: center;
@@ -2128,6 +2129,7 @@ html[data-ui-skin='antd'] .ant-card { border-radius: 8px; }
 html[data-ui-skin='antd'] .ant-modal .ant-modal-content { padding: 16px; }
 html[data-ui-skin='antd'] .ant-modal .ant-modal-header { margin-bottom: 10px; }
 html[data-ui-skin='antd'] .ant-drawer .ant-drawer-body { padding: 12px 14px; }
+.ant-drawer-body, .ant-modal-wrap { overscroll-behavior: contain; }
 html[data-ui-skin='antd'] .antd-cal-day { display: flex; flex-direction: column; align-items: center; }
 html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content { height: auto; min-height: 30px; display: flex; align-items: center; justify-content: center; }
 html[data-ui-skin='antd'] .antd-calendar-wrap .ant-picker-calendar-date-content .cal-day-stat { width: 100%; }

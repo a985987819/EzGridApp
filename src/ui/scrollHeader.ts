@@ -29,8 +29,7 @@ export function useScrollHeader(compactClass: string) {
     }
     const sync = () => {
       frame = 0
-      // 编辑弹层把 body 钉住时 scrollY 会变0；摘要不能因此闪回完整设置。
-      if (document.body.style.position === 'fixed') return
+      if (document.documentElement.hasAttribute('data-page-scroll-held')) return
       const top = header.getBoundingClientRect().top
       const focused = expanded.contains(document.activeElement)
       apply(!focused && hiddenHeight > 0 && window.scrollY > 24 &&

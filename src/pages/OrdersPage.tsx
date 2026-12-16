@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { allocatePlan, bookingContributions } from '../domain/booking'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { Button, Card, Input, Modal, Tag, notificationOpen } from '../ui/kit'
@@ -23,7 +23,6 @@ import { useFlashOnAppear } from '../ui/motion'
 import { todayIso, money, price, qty, signedMoney } from '../ui/format'
 import { DateField } from '../ui/DateField'
 import { StatusChip } from '../ui/StatusChip'
-import { useScrollHold } from '../ui/scrollHold'
 import { useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
 import { enterSubmit } from '../ui/enterSave'
@@ -91,12 +90,35 @@ function lotLabel(lotId: string, index: RecordNoIndex): string {
   return recordNoLabel(Number(lotId.replace('lot:', '')), index)
 }
 
+export interface OrdersViewPosition {
+  y: number
+  openDisclosures: string[]
+}
+
 export function OrdersPage({
-  goTrades,
+  goTrades: navigateToTrades,
+  restorePosition,
+  onLeaveForTrades,
 }: {
   goTrades: (q: TradesQuery) => void
-  goOverview?: () => void
+  restorePosition?: OrdersViewPosition
+  onLeaveForTrades?: (position: OrdersViewPosition) => void
 }) {
+  const pageRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!restorePosition) return
+    const open = new Set(restorePosition.openDisclosures)
+    pageRef.current?.querySelectorAll<HTMLDetailsElement>('details[data-order-disclosure]').forEach(details => {
+      details.open = open.has(details.dataset.orderDisclosure!)
+    })
+    window.scrollTo({ top: restorePosition.y, behavior: 'instant' })
+  }, [restorePosition])
+
+  const goTrades = (query: TradesQuery) => {
+    const open = pageRef.current?.querySelectorAll<HTMLDetailsElement>('details[data-order-disclosure][open]') ?? []
+    onLeaveForTrades?.({ y: window.scrollY, openDisclosures: Array.from(open, details => details.dataset.orderDisclosure!) })
+    navigateToTrades(query)
+  }
   const {
     ledger,
     recordNo,
@@ -514,7 +536,7 @@ export function OrdersPage({
             )}
         </div>
         {/* V9.54：推荐挂单默认展开来源——点开才知道这档是从哪几笔欠出来的 */}
-        <details><summary className="tiny muted">{link.query ? link.rows.length : r.sources.length} 笔来源{link.query && r.sources.length > link.rows.length ? ` · ${r.sources.length} 个档位` : ''} · 查看明细</summary>
+        <details data-order-disclosure={`buy:${r.key}`}><summary className="tiny muted">{link.query ? link.rows.length : r.sources.length} 笔来源{link.query && r.sources.length > link.rows.length ? ` · ${r.sources.length} 个档位` : ''} · 查看明细</summary>
           {/* V9.55 修：同一张卖单拆出的两档共用 sourceRow，撞价合并后会并进同一条建议 →
               key 只用「类型+行号」会重复；带上拆分段身份/股数才唯一 */}
           {r.sources.map((v)=>{
@@ -647,7 +669,7 @@ export function OrdersPage({
           </div>
           {/* V9.80 同价合并的卖出挂单逐条列数量；V9.90（§4.1.3）成员明细收进 <details> 默认收起，减少首屏行数 */}
           {r.merged && (
-            <details className="tiny muted merge-members" data-testid="sell-merge-members" style={{ marginTop: 2 }}>
+            <details className="tiny muted merge-members" data-testid="sell-merge-members" data-order-disclosure={`sell:${r.key}`} style={{ marginTop: 2 }}>
               <summary>{r.targets.length} 笔明细</summary>
               {r.targets.map((t) => {
                 const lot = view.lots.find((l) => l.id === t.lotId)
@@ -737,14 +759,6 @@ export function OrdersPage({
   /** V9.55：保存回补成交在途保护（连点两下会记两笔） */
   const [savingExec, setSavingExec] = useState(false)
   const execCheck = useBookingCheck('order-rebuy', { side: 'buy', stockName: execOrder?.stockName ?? '', date: todayIso(), priceCents: toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))), qty: Number(inputOrDefault(execQty, String(execDefaults.qty))) }, [execOrder?.id, execSplitKey, execQty, execPrice, execReward])
-
-  /**
-   * V9.55：这一页所有编辑弹层（记成交 / 改单 / 记回补 / 挂钩）合并成一个开关，
-   * 关掉后把页面滚回原处——不然改完一笔要从顶上重新往下找。
-   */
-  useScrollHold(
-    trade !== null || planRef !== null || execOrder !== null || hedgeRow !== null || execEdit !== null,
-  )
 
   function openPlan(
     kind: 'buy' | 'sell',
@@ -955,6 +969,7 @@ export function OrdersPage({
   return (
     <div
       id="orders-page"
+      ref={pageRef}
       className="stack orders-swipe-area"
       onPointerDown={onOrdersPointerDown}
       onPointerMove={onOrdersPointerMove}
@@ -1155,7 +1170,7 @@ export function OrdersPage({
       </div>
 
       {/* V9.90（§4.1.1）：今日流程条——纯展示，不改状态机；V9.97 默认收起，减少顶部高度 */}
-      <details className="orders-flowbar" data-testid="orders-flowbar">
+      <details className="orders-flowbar" data-testid="orders-flowbar" data-order-disclosure="flow">
         <summary>今日流程 · 确认昨收 → 看三组 → 记成交 → 收台账</summary>
         <ol className="flow-steps">
           <li className={`flow-step${range ? ' done' : ' active'}`} data-step="1" data-done={range ? '1' : undefined}>
@@ -1197,7 +1212,7 @@ export function OrdersPage({
           {(mustExcluded.length + bonusExcluded.length) > 0 && ' 较高或同价档位未纳入推荐，原欠股与回补记录仍在下方台账中保留。'}
         </p>
         {excludedBuyPlans.length > 0 && (
-          <details className="divider-top" data-testid="excluded-buy-plans">
+          <details className="divider-top" data-testid="excluded-buy-plans" data-order-disclosure="excluded-buy-plans">
             <summary className="tiny muted">{excludedBuyPlans.length} 条改单未纳入推荐 · 调整计划</summary>
             <p className="tiny muted">可调低或清除原改单；这里只管理计划，不提供成交入口。</p>
             <div className="row">
@@ -1241,7 +1256,7 @@ export function OrdersPage({
         )}
         {sellOut.length > 0 && (
           // V9.95（用户口径）：越界（今日涨跌停区间外）的卖档不予显示——保留 DOM 供派生核对，界面上隐藏
-          <details className="divider-top" data-testid="sell-out" style={{ display: 'none' }}>
+          <details className="divider-top" data-testid="sell-out" data-order-disclosure="sell-out" style={{ display: 'none' }}>
             <summary className="tiny muted">区间外 · {outSummary(sellOut)}</summary>
             <div className="data-block">{sellOut.map(sellLine)}</div>
           </details>
@@ -1275,7 +1290,7 @@ export function OrdersPage({
           </div>
         )}
         {mustOut.length > 0 && (
-          <details className="divider-top" data-testid="must-out">
+          <details className="divider-top" data-testid="must-out" data-order-disclosure="must-out">
             <summary className="tiny muted">区间外 · {outSummary(mustOut)}</summary>
             <div className="data-block">{mustOut.map(buySuggestionLine)}</div>
           </details>
@@ -1313,13 +1328,13 @@ export function OrdersPage({
           <div className="data-block">{bonusToday.map(buySuggestionLine)}</div>
         )}
         {bonusOut.length > 0 && (
-          <details className="divider-top" data-testid="bonus-out">
+          <details className="divider-top" data-testid="bonus-out" data-order-disclosure="bonus-out">
             <summary className="tiny muted">区间外 · {outSummary(bonusOut)}</summary>
             <div className="data-block">{bonusOut.map(buySuggestionLine)}</div>
           </details>
         )}
         {baseTDonePriceGroups.length > 0 && (
-          <details className="divider-top base-t-done-section" data-testid="base-t-done-section" open>
+          <details className="divider-top base-t-done-section" data-testid="base-t-done-section" data-order-disclosure="base-t-done-section" open>
             <summary className="tiny muted">已完成底仓做T · {baseTDonePriceGroups.length} 轮</summary>
             <div className="data-block">
               {baseTDonePriceGroups.map((g) => {
@@ -1373,7 +1388,7 @@ export function OrdersPage({
 
       {/* 5. 台账：逐笔回补的状态、撤销与挂钩入口——审计工具，默认收起（V9.58） */}
       <Card>
-        <details data-testid="rebuy-ledger">
+        <details data-testid="rebuy-ledger" data-order-disclosure="rebuy-ledger">
           <summary className="tiny muted">台账 · 逐笔回补 {orders.length} 条（状态 / 撤销 / 挂钩）</summary>
           {orders.length === 0 ? (
             <div className="empty-box">

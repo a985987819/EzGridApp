@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 /**
@@ -39,9 +39,6 @@ const GAP = 6
 const EDGE = 8
 /** 面板最多占屏高比例 */
 const MAX_VH = 0.5
-/** 下方不足这个高度就考虑向上翻转 */
-const MIN_BELOW = 220
-type Position = { top: number; left: number; maxHeight: number; width: number; up: boolean }
 
 export function Select({
   options,
@@ -57,7 +54,6 @@ export function Select({
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState<Position | null>(null)
   const [active, setActive] = useState(0)
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -66,50 +62,50 @@ export function Select({
   const selectedIndex = options.findIndex((o) => o.key === value)
   const selected = selectedIndex < 0 ? undefined : options[selectedIndex]
 
-  // 展开时量一次：朝上还是朝下、可用高度、左右位置；滚动/缩放时重新量。
-  const measure = useCallback(() => {
-    const t = triggerRef.current
-    const p = panelRef.current
-    if (!t || !p) return
-    const r = t.getBoundingClientRect()
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    const below = vh - r.bottom - GAP - EDGE
-    const above = r.top - GAP - EDGE
-    const need = p.scrollHeight
-    const useUp = below < Math.min(need, MIN_BELOW) && above > below
-    const maxHeight = Math.round(Math.max(96, Math.min(useUp ? above : below, vh * MAX_VH)))
-    const top = useUp
-      ? Math.max(EDGE, r.top - maxHeight - GAP)
-      : Math.min(vh - EDGE - maxHeight, r.bottom + GAP)
-    const pw = p.offsetWidth
-    let left = r.left
-    if (left + pw > vw - EDGE) left = vw - EDGE - pw
-    if (left < EDGE) left = EDGE
-    setPos({ top: Math.round(top), left: Math.round(left), maxHeight, width: Math.round(r.width), up: useUp })
-  }, [])
-
   useLayoutEffect(() => {
-    if (!open) return
-    measure()
-  }, [open, options.length, selectedIndex, measure])
+    const trigger = triggerRef.current
+    const panel = panelRef.current
+    if (!open || !trigger || !panel) return
+    let frame = 0
+    let previous = ''
+    const update = () => {
+      const rect = trigger.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const x = viewport?.offsetLeft ?? 0
+      const y = viewport?.offsetTop ?? 0
+      const width = Math.min(viewport?.width ?? Infinity, document.documentElement.clientWidth)
+      const height = viewport?.height ?? window.innerHeight
+      if (trigger.closest('[inert]') || rect.bottom <= y || rect.top >= y + height) {
+        setOpen(false)
+        return
+      }
+
+      // 宽度先受可视区域约束，再用实际面板尺寸贴边，避免用上一次的宽度计算左边距。
+      const geometry = [rect.left, rect.top, rect.width, rect.height, x, y, width, height, panel.offsetWidth, panel.scrollHeight].join('|')
+      if (geometry !== previous) {
+        previous = geometry
+        const maxWidth = Math.max(0, width - EDGE * 2)
+        panel.style.minWidth = `${Math.min(rect.width, maxWidth)}px`
+        panel.style.maxWidth = `${maxWidth}px`
+        const above = rect.top - y - GAP - EDGE
+        const below = y + height - rect.bottom - GAP - EDGE
+        const needed = Math.min(panel.scrollHeight, height * MAX_VH)
+        const up = below < needed && above > below
+        panel.style.maxHeight = `${Math.max(0, Math.min(up ? above : below, height * MAX_VH))}px`
+        panel.classList.toggle('up', up)
+        panel.style.top = `${up ? rect.top - GAP - panel.offsetHeight : rect.bottom + GAP}px`
+        panel.style.left = `${Math.max(x + EDGE, Math.min(rect.left, x + width - EDGE - panel.offsetWidth))}px`
+        panel.style.visibility = 'visible'
+      }
+      // 吸顶摘要和抽屉动画可以只移动触发器，不改变尺寸，也不触发滚动事件。
+      frame = requestAnimationFrame(update)
+    }
+    update()
+    return () => cancelAnimationFrame(frame)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
-    const remeasure = () => measure()
-    window.addEventListener('scroll', remeasure, true)
-    window.addEventListener('resize', remeasure)
-    return () => {
-      window.removeEventListener('scroll', remeasure, true)
-      window.removeEventListener('resize', remeasure)
-    }
-  }, [open, measure])
-
-  useEffect(() => {
-    if (!open) {
-      setPos(null)
-      return
-    }
     setActive(Math.max(0, selectedIndex))
   }, [open, options.length, selectedIndex])
 
@@ -126,13 +122,18 @@ export function Select({
   // 高亮项滚进可视区（键盘操作）
   useEffect(() => {
     if (!open) return
-    const el = panelRef.current?.children[active] as HTMLElement | undefined
-    el?.scrollIntoView({ block: 'nearest' })
+    const panel = panelRef.current
+    const el = panel?.children[active] as HTMLElement | undefined
+    if (!panel || !el) return
+    const start = el.offsetTop
+    const end = start + el.offsetHeight
+    if (start < panel.scrollTop) panel.scrollTop = start
+    else if (end > panel.scrollTop + panel.clientHeight) panel.scrollTop = end - panel.clientHeight
   }, [open, active])
 
   function close(focus = false) {
     setOpen(false)
-    if (focus) triggerRef.current?.focus()
+    if (focus) triggerRef.current?.focus({ preventScroll: true })
   }
 
   function pick(key: string) {
@@ -174,6 +175,7 @@ export function Select({
       if (opt) pick(opt.key)
     } else if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
       close(true)
     } else if (e.key === 'Tab') {
       close()
@@ -221,19 +223,9 @@ export function Select({
       {open && createPortal(
         <div
           ref={panelRef}
-          className={`app-select-panel${pos?.up ? ' up' : ''}`}
+          className={mini ? 'app-select-panel mini' : 'app-select-panel'}
           role="listbox"
           aria-label={ariaLabel}
-          style={{
-            position: 'fixed',
-            top: pos?.top ?? 0,
-            bottom: 'auto',
-            left: pos?.left ?? 0,
-            minWidth: pos?.width,
-            zIndex: 1100,
-            maxHeight: pos?.maxHeight,
-            visibility: pos ? undefined : 'hidden',
-          }}
         >
           {options.length === 0 ? (
             <div className="app-select-empty" role="option" aria-disabled="true" aria-selected="false">

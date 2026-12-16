@@ -10,6 +10,7 @@ import { saveTextWithNotice } from './ui/saveFileNotice'
 import { SaveFilePanel } from './ui/SaveFilePanel'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { SkinGate } from './components/SkinGate'
+import type { OrdersViewPosition } from './pages/OrdersPage'
 import './styles.css'
 
 /**
@@ -49,8 +50,12 @@ function Shell() {
   const [dir, setDir] = useState<'forward' | 'back'>('forward')
   const routeRef = useRef(route)
   const mainRef = useRef<HTMLElement>(null)
+  const ordersReturn = useRef<OrdersViewPosition>()
+  const [ordersPosition, setOrdersPosition] = useState<OrdersViewPosition>()
   usePageMotion(mainRef, route.tab)
   useEffect(() => {
+    const previousRestoration = history.scrollRestoration
+    history.scrollRestoration = 'manual'
     const onHash = () => {
       const next = parseHash()
       const previous = routeRef.current
@@ -60,11 +65,17 @@ function Shell() {
         (['section', 'doc', 'topic', 'scenario'] as const).some(key => previous.manage?.[key] !== next.manage?.[key])
       const returningManage = changedManage && (!next.manage?.section ||
         ((previous.manage?.doc || previous.manage?.topic || previous.manage?.scenario) && !next.manage?.doc && !next.manage?.topic && !next.manage?.scenario))
-      const direction = returningManage || TABS.findIndex(t => t.key === next.tab) < TABS.findIndex(t => t.key === previous.tab) ? 'back' : 'forward'
+      const entryPosition = history.state?.ordersPosition as OrdersViewPosition | undefined
+      const returningOrders = changedPage && next.tab === 'orders' ? entryPosition ?? ordersReturn.current : undefined
+      const direction = returningOrders || returningManage || TABS.findIndex(t => t.key === next.tab) < TABS.findIndex(t => t.key === previous.tab) ? 'back' : 'forward'
       const update = () => {
         if (changedPage || changedManage) {
           setDir(direction)
           window.scrollTo({ top: 0, behavior: 'instant' })
+        }
+        if (changedPage && next.tab === 'orders') {
+          setOrdersPosition(returningOrders)
+          ordersReturn.current = undefined
         }
         setRoute(next)
       }
@@ -72,7 +83,10 @@ function Shell() {
       else update()
     }
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('hashchange', onHash)
+      history.scrollRestoration = previousRestoration
+    }
   }, [])
   const { ready, ledger, exportBackup, markBackupDelivered } = useApp()
   const retryPage = () => {
@@ -88,6 +102,11 @@ function Shell() {
   // 明细页内部的筛选点击不走这里，不会把人顶上去
   const goTrades = (q: TradesQuery) => {
     navigate('trades', q)
+  }
+
+  const rememberOrdersPosition = (position: OrdersViewPosition) => {
+    ordersReturn.current = position
+    history.replaceState({ ...history.state, ordersPosition: position }, '')
   }
 
   // 底部导航：已在明细时只回顶部、不动筛选；从其他 tab 回明细时恢复上次离开时的筛选
@@ -115,7 +134,8 @@ function Shell() {
         ) : route.tab === 'trades' ? (
           <PageSuspense><TradesPage urlQuery={route.query} /></PageSuspense>
         ) : route.tab === 'orders' ? (
-          <PageSuspense><OrdersPage goTrades={goTrades} goOverview={() => navigate('overview')} /></PageSuspense>
+          <PageSuspense><OrdersPage goTrades={goTrades} restorePosition={ordersPosition}
+            onLeaveForTrades={rememberOrdersPosition} /></PageSuspense>
         ) : route.tab === 'stats' ? (
           <PageSuspense><StatsPage goTrades={goTrades} /></PageSuspense>
         ) : (

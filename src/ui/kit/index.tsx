@@ -5,6 +5,7 @@ import type {
   ModalProps, NotificationConfig, SwitchProps, TagProps,
 } from 'animal-island-ui'
 import { animalKit } from './animal'
+import { useScrollHold } from '../scrollHold'
 import type { UiKit, UiSkin } from './types'
 
 export type { UiSkin } from './types'
@@ -109,6 +110,7 @@ export function Input(props: InputProps) {
 
 export function Modal(props: ModalProps) {
   const Component = useUiKit().Modal
+  useScrollHold(props.open)
   return <Component {...props} />
 }
 
@@ -119,7 +121,8 @@ export function Switch(props: SwitchProps) {
 
 export function Drawer(props: DrawerProps) {
   const Component = useUiKit().Drawer
-  return <Component {...props} />
+  useScrollHold(props.open)
+  return <Component pushBackground={false} {...props} />
 }
 
 export function Collapse(props: CollapseProps) {
