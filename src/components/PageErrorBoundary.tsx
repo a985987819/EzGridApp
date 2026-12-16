@@ -1,11 +1,13 @@
 import { Component, type ReactNode } from 'react'
 import { Button } from '../ui/kit'
+import { isSaveDelivered, type SaveOutcome } from '../ui/saveFile'
+import { saveDeliveryLabel } from '../ui/saveFileNotice'
 
 interface Props {
   children: ReactNode
   resetKey: string
   onRetry: () => void
-  onBackup: () => Promise<void>
+  onBackup: () => Promise<SaveOutcome>
 }
 
 interface State {
@@ -34,10 +36,12 @@ export class PageErrorBoundary extends Component<Props, State> {
     const resetKey = this.props.resetKey
     this.setState({ backingUp: true, backupMessage: '' })
     try {
-      await this.props.onBackup()
-      if (resetKey === this.props.resetKey) this.setState({ backupMessage: '备份文件已生成，请核对浏览器下载记录。' })
+      const outcome = await this.props.onBackup()
+      if (resetKey === this.props.resetKey) this.setState({ backupMessage: isSaveDelivered(outcome)
+        ? `${saveDeliveryLabel(outcome)}。请核对保存结果。`
+        : '备份文件未交付，可重试导出。' })
     } catch {
-      if (resetKey === this.props.resetKey) this.setState({ backupMessage: '备份未完成。请重试，或到管理 → 备份查看。' })
+      if (resetKey === this.props.resetKey) this.setState({ backupMessage: '备份未完成。请重试，或到「我的 → 数据与备份」查看。' })
     } finally {
       if (resetKey === this.props.resetKey) this.setState({ backingUp: false })
     }

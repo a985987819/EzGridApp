@@ -5,6 +5,7 @@ import { transitionView } from '../../ui/transitions'
 import { scrollToPageTop } from '../../ui/scrollHeader'
 import { GuideMarkdown } from '../../help/GuideMarkdown'
 import { categories, documentHeadings, documents, guideLink, issues, plainText, scenarioRows, topics } from '../../help/content'
+import { saveTextWithNotice } from '../../ui/saveFileNotice'
 
 const MODES: { key: GuideMode; title: string }[] = [
   { key: 'questions', title: '处理步骤' }, { key: 'scenarios', title: '场景核对' },
@@ -33,12 +34,7 @@ function Highlight({ text, search }: { text: string; search: string }) {
 }
 
 function downloadDocument(title: string, body: string): void {
-  const url = URL.createObjectURL(new Blob([body], { type: 'text/markdown;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${title}.md`
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  void saveTextWithNotice(`${title}.md`, body, 'text/markdown;charset=utf-8')
 }
 
 export default function ManageGuide({ query }: { query: ManageQuery }) {

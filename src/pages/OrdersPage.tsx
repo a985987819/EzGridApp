@@ -17,7 +17,8 @@ import { buildBuyWindow, selectBuyWindow } from '../domain/buyWindow'
 import { GRID_MODE_LABEL } from '../domain/gridStrategy'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { buildTradeSourceIndex, tradeSourceLink, type TradeSourceLink } from '../ui/tradeLinks'
-import { downloadText, toCsv } from '../ui/csv'
+import { toCsv } from '../ui/csv'
+import { saveTextWithNotice } from '../ui/saveFileNotice'
 import { useFlashOnAppear } from '../ui/motion'
 import { todayIso, money, price, qty, signedMoney } from '../ui/format'
 import { DateField } from '../ui/DateField'
@@ -926,7 +927,7 @@ export function OrdersPage({
     }
     for (const r of mustToday) rows.push(['应该买入', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
     for (const r of bonusToday) rows.push(['锦上添花', r.sources.map((v)=>recordNoLabel(v.row,recordNo)).join(' + '),price(r.priceCents),r.qty,(r.amountCents/100).toFixed(2),zone(r.priceCents)])
-    downloadText(`${effectiveStock}-挂单清单.csv`, toCsv(rows), 'text/csv;charset=utf-8')
+    void saveTextWithNotice(`${effectiveStock}-挂单清单.csv`, toCsv(rows), 'text/csv;charset=utf-8')
   }
 
   if (stockNames.length === 0) {

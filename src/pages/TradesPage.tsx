@@ -21,7 +21,8 @@ import { replaceRoute, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { normalizeRecordIds } from '../ui/recordIds'
 import { centsToYuan, toCents } from '../domain/money'
-import { downloadBytes, downloadText, toCsv } from '../ui/csv'
+import { toCsv } from '../ui/csv'
+import { saveBytesWithNotice, saveTextWithNotice } from '../ui/saveFileNotice'
 import { exportRecordsWorkbook } from '../io/parseWorkbook'
 import { exportLedgerWorkbook } from '../io/ledgerWorkbook'
 import { useFlashOnAppear } from '../ui/motion'
@@ -855,7 +856,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         .join(' '),
       '查看用；恢复请用完整台账',
     ])
-    downloadText('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8')
+    void saveTextWithNotice('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8', { description: `${visible.length} 行 · 仅供查看` })
   }
 
   /** 当前筛选仅供查看；账务恢复必须使用包含全部关联的完整台账。 */
@@ -876,15 +877,13 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       r.rec.earlyBuyPriceCents === null ? null : r.rec.earlyBuyPriceCents / 100,
     ])
     const data = await exportRecordsWorkbook(body, true)
-    downloadBytes(`交易明细-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    notificationOpen({ message: '已导出查看明细', description: `${visible.length} 行 · 不包含关联；恢复请用完整台账 Excel`, type: 'success' })
+    await saveBytesWithNotice(`交易明细-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: `${visible.length} 行 · 不包含关联；恢复请用完整台账 Excel` })
   }
 
   async function exportFullExcel() {
     try {
       const data = await exportLedgerWorkbook(JSON.parse(await exportBackup()))
-      downloadBytes(`网格完整台账-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-      notificationOpen({ message: '完整台账已导出', description: '全部数据与关联，可在导入页预览后恢复', type: 'success' })
+      await saveBytesWithNotice(`网格完整台账-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: '全部数据与关联，可在导入页预览后恢复' })
     } catch (e) {
       notificationOpen({ message: '导出失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
     }

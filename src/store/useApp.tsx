@@ -208,6 +208,7 @@ interface AppContextValue {
   removeStock: (id: string) => Promise<void>
   resetAll: () => Promise<void>
   exportBackup: () => Promise<string>
+  markBackupDelivered: () => Promise<void>
   restoreBackup: (json: string) => Promise<void>
   basename: string
   lastBackupAt: number | null
@@ -1498,12 +1499,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPreview(null)
   }, [])
 
-  const exportBackup = useCallback(async () => {
-    const json = JSON.stringify(await readLedgerSnapshot(), null, 2)
-    const stamp = String(Date.now())
-    await db.meta.put({ key: 'lastBackupAt', value: stamp })
-    setLastBackupAt(Number(stamp))
-    return json
+  const exportBackup = useCallback(async () => JSON.stringify(await readLedgerSnapshot(), null, 2), [])
+
+  const markBackupDelivered = useCallback(async () => {
+    const stamp = Date.now()
+    await db.meta.put({ key: 'lastBackupAt', value: String(stamp) })
+    setLastBackupAt(stamp)
   }, [])
 
   const restoreBackup = useCallback(
@@ -1624,6 +1625,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     removeStock,
     resetAll,
     exportBackup,
+    markBackupDelivered,
     restoreBackup,
     basename,
     lastBackupAt,

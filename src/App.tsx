@@ -6,7 +6,8 @@ import { IconChart, IconGear, IconGrid, IconList, IconTag } from './ui/icons'
 import { navigate, parseHash, type Tab, type TradesQuery } from './ui/nav'
 import { transitionView } from './ui/transitions'
 import { usePageMotion } from './ui/pageMotion'
-import { downloadText } from './ui/csv'
+import { saveTextWithNotice } from './ui/saveFileNotice'
+import { SaveFilePanel } from './ui/SaveFilePanel'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { SkinGate } from './components/SkinGate'
 import './styles.css'
@@ -73,14 +74,14 @@ function Shell() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-  const { ready, ledger, exportBackup } = useApp()
+  const { ready, ledger, exportBackup, markBackupDelivered } = useApp()
   const retryPage = () => {
     setPages(createPages())
     setPageAttempt(attempt => attempt + 1)
   }
   const backupAfterError = async () => {
     const json = await exportBackup()
-    downloadText(`grid-backup-${new Date().toISOString().replaceAll(':', '-')}.json`, json, 'application/json;charset=utf-8')
+    return saveTextWithNotice(`grid-backup-${new Date().toISOString().replaceAll(':', '-')}.json`, json, 'application/json;charset=utf-8', { onDelivered: markBackupDelivered })
   }
 
   // V9.66：跨页深链（树/统计/挂单跳明细）落在页面顶部——筛选区是展开状态、不用再滚回去找；
@@ -152,6 +153,7 @@ export default function App() {
     <AppProvider>
       <SkinGate>
         <Shell />
+        <SaveFilePanel />
       </SkinGate>
     </AppProvider>
   )

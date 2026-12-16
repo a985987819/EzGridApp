@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { Button, Card, Collapse, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
-import { downloadText, downloadBytes } from '../../ui/csv'
+import { saveBytesWithNotice, saveDeliveryLabel, saveTextWithNotice } from '../../ui/saveFileNotice'
+import { backupBeforeRestore } from '../../ui/backupBeforeRestore'
 import { openFilePicker } from '../../ui/pickFile'
 import { readFileAsArrayBuffer, readFileAsText } from '../../ui/readFile'
 import { IconDownload, IconUpload } from '../../ui/icons'
@@ -14,6 +15,7 @@ import { LedgerRestorePreview } from '../../components/LedgerRestorePreview'
 export function ManageBackup() {
   const {
     exportBackup,
+    markBackupDelivered,
     restoreBackup,
     resetAll,
     records,
@@ -25,6 +27,7 @@ export function ManageBackup() {
   } = useApp()
   const [excelPreview, setExcelPreview] = useState<LedgerWorkbookPreview | null>(null)
   const [excelBusy, setExcelBusy] = useState(false)
+  const [jsonBusy, setJsonBusy] = useState(false)
   const excelRef = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -40,8 +43,7 @@ export function ManageBackup() {
               try {
                 const snapshot = JSON.parse(await exportBackup()) as LedgerSnapshot
                 const data = await exportLedgerWorkbook(snapshot)
-                downloadBytes(`网格完整台账-${new Date().toISOString().slice(0, 10)}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-                notificationOpen({ message: '完整台账 Excel 已导出', type: 'success' })
+                await saveBytesWithNotice(`网格完整台账-${new Date().toISOString().slice(0, 10)}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { onDelivered: markBackupDelivered })
               } catch (e) { notificationOpen({ message: '导出失败', description: e instanceof Error ? e.message : String(e), type: 'error' }) }
               finally { setExcelBusy(false) }
             })()
@@ -81,12 +83,19 @@ export function ManageBackup() {
           <Button
             block
             type="primary"
+            disabled={jsonBusy}
+            data-action="export-json"
             onClick={() => {
-              void exportBackup().then((json) => {
-                const stamp = new Date().toISOString().slice(0, 10)
-                downloadText(`grid-backup-${stamp}.json`, json, 'application/json;charset=utf-8')
-                notificationOpen({ message: '备份已导出', type: 'success' })
-              })
+              setJsonBusy(true)
+              void (async () => {
+                try {
+                  const json = await exportBackup()
+                  const stamp = new Date().toISOString().slice(0, 10)
+                  await saveTextWithNotice(`grid-backup-${stamp}.json`, json, 'application/json;charset=utf-8', { onDelivered: markBackupDelivered })
+                } catch (e) {
+                  notificationOpen({ message: '导出失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
+                } finally { setJsonBusy(false) }
+              })()
             }}
           >
             <IconDownload /> 导出全量 JSON
@@ -102,7 +111,7 @@ export function ManageBackup() {
             htmlFor="restore-file-input"
             style={{ display: 'block', cursor: 'pointer', position: 'relative' }}
             onClick={(e) => {
-              if (e.target === fileRef.current) return
+              if (e.target === fileRef.current || jsonBusy) return
               e.preventDefault()
               openFilePicker(fileRef.current)
             }}
@@ -110,6 +119,7 @@ export function ManageBackup() {
             <input
               ref={fileRef}
               id="restore-file-input"
+              disabled={jsonBusy}
               type="file"
               accept=".json,application/json,text/plain,application/octet-stream"
               style={{
@@ -124,48 +134,26 @@ export function ManageBackup() {
               onChange={(e) => {
                 const f = e.target.files?.[0]
                 e.currentTarget.value = ''
-                if (!f) return
+                if (!f || jsonBusy) return
+                setJsonBusy(true)
                 void (async () => {
-                  // V9.87：读取单独 try/catch——旧 WebView 缺 File.text() 时原来会在
-                  // onChange 里同步抛错被吞掉，界面「点了选文件却毫无反应」。
-                  let text: string
                   try {
-                    text = await readFileAsText(f)
-                  } catch (err) {
-                    notificationOpen({
-                      message: '读取备份文件失败',
-                      description: err instanceof Error ? err.message : String(err),
-                      type: 'error',
-                    })
-                    return
-                  }
-                  // S4：恢复是整库覆盖，先把当前库强制导出一份快照，手滑了还有后悔药。
-                  // V9.87：快照导出失败不阻断恢复（否则用户永远恢复不了），仅提示已覆盖。
-                  let snapName = ''
-                  try {
-                    const snapshot = await exportBackup()
-                    const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
-                    snapName = `grid-backup-before-restore-${stamp}.json`
-                    downloadText(snapName, snapshot, 'application/json;charset=utf-8')
-                  } catch (err) {
-                    console.warn('恢复前快照导出失败', err)
-                  }
-                  try {
+                    let text: string
+                    try { text = await readFileAsText(f) } catch (err) {
+                      notificationOpen({ message: '读取备份文件失败', description: err instanceof Error ? err.message : String(err), type: 'error' })
+                      return
+                    }
+                    const backup = await backupBeforeRestore({ exportBackup, markBackupDelivered })
+                    if (!backup) return
                     await restoreBackup(text)
                     notificationOpen({
                       message: '备份已恢复',
-                      description: snapName
-                        ? `恢复前已自动导出当前数据：${snapName}`
-                        : '已恢复（恢复前快照未能导出，当前数据已被备份覆盖）',
+                      description: backup === 'confirmed-without-backup' ? '已按确认覆盖，未保存恢复前快照。' : `恢复前快照${saveDeliveryLabel(backup)}。`,
                       type: 'success',
                     })
                   } catch (err) {
-                    notificationOpen({
-                      message: '恢复失败（当前数据未动）',
-                      description: err instanceof Error ? err.message : String(err),
-                      type: 'error',
-                    })
-                  }
+                    notificationOpen({ message: '恢复失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' })
+                  } finally { setJsonBusy(false) }
                 })()
               }}
             />
@@ -192,10 +180,8 @@ export function ManageBackup() {
         </div>
         <p className="hint-block" style={{ margin: '10px 0 0' }}>
           当前数据源：{basename}。数据只存在本机 IndexedDB，长期不打开会被浏览器清理，<b>建议每周导出一次</b>。
-          <br />
-          从 JSON 恢复会<b>整库覆盖</b>：点恢复时会先把当前数据自动导出一份「恢复前快照」JSON（S4），再写入备份内容。
-          快照也算一次备份，会刷新「上次备份」时间（即使随后的恢复失败）。
-          <br />
+          从 JSON 恢复会<b>整库覆盖</b>。恢复前会尝试交付一份当前台账快照；未交付时需要再次确认。
+          仅在文件交给浏览器下载或系统分享后记录备份时间。
           上次备份：
           <b>
             {lastBackupAt

@@ -266,6 +266,8 @@ function notify(config: NotificationConfig) {
     onClick: config.onClick,
     className: config.className,
     style: config.style,
+    // animal-island-ui 的 btn（重试按钮）在 antd 对应 actions 槽位
+    actions: config.btn,
   })
 }
 

@@ -4,6 +4,7 @@ import html2canvas from 'html2canvas';
 import { Modal } from '@/components/ui/Modal';
 import { ReceiptCard } from './ReceiptCard';
 import { usePortfolioStore } from '@/stores/portfolioStore';
+import { saveBlobWithNotice } from '../../../ui/saveFileNotice';
 import type { Snapshot } from '@/types';
 
 interface ReceiptPreviewModalProps {
@@ -61,10 +62,8 @@ export function ReceiptPreviewModal({ open, onClose, snapshot }: ReceiptPreviewM
         },
       });
       const dataUrl = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.download = `asset-receipt-${new Date().toISOString().split('T')[0]}.png`;
-      link.href = dataUrl;
-      link.click();
+      const blob = await (await fetch(dataUrl)).blob();
+      await saveBlobWithNotice(`asset-receipt-${new Date().toISOString().split('T')[0]}.png`, blob);
     } catch (err) {
       console.error('Screenshot failed:', err);
       alert('导出图片失败，请重试');

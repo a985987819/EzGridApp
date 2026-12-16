@@ -9,7 +9,8 @@ import { compareBaseline } from '../../domain/baseline'
 import { buildNanoIdIndex } from '../../ui/nanoid'
 import { openFilePicker } from '../../ui/pickFile'
 import { CheckList } from '../../components/CheckGrid'
-import { downloadBytes, downloadText, toCsv } from '../../ui/csv'
+import { toCsv } from '../../ui/csv'
+import { saveBytesWithNotice, saveTextWithNotice } from '../../ui/saveFileNotice'
 import { money, price, qty } from '../../ui/format'
 import type { TradesQuery } from '../../ui/nav'
 import { IconDownload, IconUpload } from '../../ui/icons'
@@ -134,7 +135,7 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
     if (!previewLedger) return
     const rows: (string | number)[][] = [['类型', 'Excel行号', '股票', '说明']]
     for (const a of previewLedger.anomalies) rows.push([ANOMALY_LABEL[a.kind] ?? a.kind, a.sourceRow, a.stockName, a.detail])
-    downloadText('异常清单.csv', toCsv(rows), 'text/csv;charset=utf-8')
+    void saveTextWithNotice('异常清单.csv', toCsv(rows), 'text/csv;charset=utf-8')
   }
 
   return (
@@ -219,10 +220,7 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
             size="small"
             data-action="download-template"
             onClick={() => {
-              void buildTemplateWorkbook().then((data) => {
-                downloadBytes('网格交易导入模板.xlsx', data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-                notificationOpen({ message: '模板已下载', description: '【交易记录】表填数据，【填写说明】看格式，存成 .xlsx 再导入', type: 'success' })
-              })
+              void buildTemplateWorkbook().then((data) => saveBytesWithNotice('网格交易导入模板.xlsx', data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: '【交易记录】表填数据，【填写说明】看格式，存成 .xlsx 再导入' }))
             }}
           >
             <IconDownload /> 下载 Excel 模板

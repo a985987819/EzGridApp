@@ -4,6 +4,7 @@
 // ============================================================
 
 import { useSettingsStore } from '@/stores/settingsStore';
+import { saveBlobWithNotice } from '../../ui/saveFileNotice';
 
 export async function exportWatchlistToFile(): Promise<number> {
   const { watchlist, categories } = useSettingsStore.getState();
@@ -24,6 +25,7 @@ export async function exportWatchlistToFile(): Promise<number> {
   // 动态加载写库，避免拖慢首屏
   const { default: writeExcelFile } = await import('write-excel-file/browser');
   const date = new Date().toISOString().split('T')[0];
-  await writeExcelFile(rows).toFile(`自选列表-${date}.xlsx`);
+  const blob = await writeExcelFile(rows).toBlob();
+  await saveBlobWithNotice(`自选列表-${date}.xlsx`, blob);
   return watchlist.length;
 }

@@ -23,6 +23,7 @@ import { migrateLegacyData } from '@/lib/dataMigration';
 import { useCategories } from '@/hooks/useCategories';
 import { PageHeader } from '@/components/ui/Common';
 import { CategoryManageModal } from '@/components/ui/CategoryManageModal';
+import { saveTextWithNotice } from '../../ui/saveFileNotice';
 import { SnapshotManageModal } from '@/components/snapshot/SnapshotManageModal';
 
 export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: () => void }) {
@@ -59,15 +60,15 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
 
   const handleExport = () => {
     const json = JSON.stringify(buildDocument(), null, 2);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `asset-planner-backup-${new Date().toISOString().split('T')[0]}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setExported(true);
-    window.setTimeout(() => setExported(false), 2000);
+    void saveTextWithNotice(
+      `asset-planner-backup-${new Date().toISOString().split('T')[0]}.json`,
+      json,
+      'application/json',
+      { onDelivered: () => {
+        setExported(true);
+        window.setTimeout(() => setExported(false), 2000);
+      } },
+    );
   };
 
   const handleImport = () => {
@@ -299,7 +300,7 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
           <button onClick={handleExport} className="btn-secondary w-full justify-between">
             <span className="flex items-center gap-2">
               {exported ? <Check size={16} className="text-green-500" /> : <Download size={16} />}
-              {exported ? '已导出' : '导出 JSON'}
+              {exported ? '已交付' : '导出 JSON'}
             </span>
             <span className="text-xs text-gray-400">备份到本地</span>
           </button>
