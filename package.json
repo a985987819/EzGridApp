@@ -16,7 +16,8 @@
     "e2e": "node e2e/smoke.mjs http://127.0.0.1:5173",
     "e2e:assets": "node e2e/assetPlanner.mjs http://127.0.0.1:5173",
     "e2e:export": "node e2e/exportSave.mjs http://127.0.0.1:5173",
-    "test:export": "vitest run src/ui/saveFile"
+    "test:export": "vitest run src/ui/saveFile",
+    "e2e:linebreaks": "node e2e/lineBreaks.mjs http://127.0.0.1:5173"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

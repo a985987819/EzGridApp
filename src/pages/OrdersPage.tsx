@@ -1516,7 +1516,6 @@ export function OrdersPage({
           {trade && (
             <>
               这条挂单 {qty(trade.buy ? trade.buy.qty : trade.sell!.qty)} 股：成交量填小一点就是部分成交，剩下的继续挂着。
-              <br />
             </>
           )}
           同价来源按列表顺序分配，部分成交仅扣减本次成交的数量。
@@ -1550,7 +1549,6 @@ export function OrdersPage({
               数量还能再往下改——那就是部分成交。
               {planRef.members && planRef.members.length > 1 && (
                 <>
-                  <br />
                   这一条是<b>改单撞价合并</b>出来的 {planRef.members.length} 条：改价/改量会
                   <b>一起作用到每一条来源</b>（数量按各自份额分，合计等于填的量），来源不动。
                 </>

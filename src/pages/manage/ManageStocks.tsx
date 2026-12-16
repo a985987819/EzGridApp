@@ -189,8 +189,7 @@ export function ManageStocks() {
       {missing.length > 0 && (
         <Card>
           <p className="hint-block" style={{ margin: 0 }}>
-            <b>明细里有这些股票还没配置：</b>{missing.join('、')}
-            <br />
+            <b>明细里有这些股票还没配置：</b>{missing.join('、')}。
             间隔缺失时不会派生目标价，相关行会进「待补价格」。
           </p>
         </Card>

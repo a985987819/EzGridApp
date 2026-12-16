@@ -145,8 +145,8 @@ export default function ManageGuide({ query }: { query: ManageQuery }) {
   return <div className="guide" data-testid="manage-guide">
     <header className="guide-intro">
       <div className="guide-eyebrow">随手查 · 慢慢核对</div>
-      <h2>遇到这种情况<br />该怎么处理？</h2>
-      <p>{topics.length} 个处理步骤，{scenarioRows.length} 个核对场景。<br />从操作到结果，把每一步看明白。</p>
+      <h2>遇到这种情况该怎么处理？</h2>
+      <p>{topics.length} 个处理步骤，{scenarioRows.length} 个核对场景。从操作到结果，把每一步看明白。</p>
       <span className="guide-edition">更新于 2026.10.29 · 可离线阅读</span>
     </header>
 
@@ -181,6 +181,6 @@ export default function ManageGuide({ query }: { query: ManageQuery }) {
         <span className="guide-number">{item.id}</span><span><small>{item.category} · {item.body.includes('状态：本次已修复') ? '本次已修复' : '查看当前边界'}</small><strong><Highlight text={item.title} search={search} /></strong><p><Highlight text={excerpt(item.body, search)} search={search} /></p></span><IconChevron width={16} height={16} />
       </button>)}
     </div>
-    <footer className="guide-library-footer">内容与项目文档同步，随应用保存。<br />完整资源缓存后可离线查阅，换设备仍需备份迁移台账。</footer>
+    <footer className="guide-library-footer">内容与项目文档同步，随应用保存。完整资源缓存后可离线查阅，换设备仍需备份迁移台账。</footer>
   </div>
 }

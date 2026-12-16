@@ -641,9 +641,10 @@ button { font-family: inherit; }
 /* ---------- 抽屉里的明细 ---------- */
 /* V9.105：成交数据一行一组——买入价×买入数量｜卖出价格×卖出数量｜累计盈利｜买入日期-卖出日期 */
 .detail-trade-data .trade-data-groups { display: flex; flex-direction: column; gap: 6px; }
-.detail-trade-data .trade-data-group { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; }
-.detail-trade-data .trade-data-group .tdg-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
-.detail-trade-data .trade-data-group .tdg-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; }
+.detail-trade-data .trade-data-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 6px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; }
+/* V9.122：组内也跟着自然折行——空间够就同一行，不够才折，不再强制日期另起一行 */
+.detail-trade-data .trade-data-group .tdg-main,
+.detail-trade-data .trade-data-group .tdg-dates { display: contents; }
 .detail-trade-data .trade-data-group .tdg-bar { color: var(--animal-text-color-secondary, #9f927d); font-weight: 400; }
 .detail-trade-data .trade-data-group .tdg-date { font-size: 12px; font-weight: 400; color: var(--animal-text-color-secondary, #9f927d); }
 .detail-trade-data .detail-trade-extra { margin: 6px 0 0; }
@@ -2072,16 +2073,16 @@ body button:not(#asset-planner-root button):focus-visible { outline: 2px solid #
 
 /* V9.96 明细卡与挂单行：不同意义的信息各自强制换行，替代「排满才换行」 */
 .trade-item .mid { align-items: flex-start; }
-.trade-item .path { display: flex; flex-direction: column; gap: 2px; }
-.trade-item .path .path-fact { display: flex; flex-direction: column; gap: 1px; }
-.trade-item .path .path-line { display: block; }
+.trade-item .path { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; row-gap: 2px; }
+.trade-item .path .path-fact { display: inline; }
+.trade-item .path .path-line { display: inline; }
 .trade-item .head { flex-wrap: wrap; }
 /* V9.107：买入日期与卖出日期同行显示，省一行高度（撤销 V9.96 的列向换行） */
 .trade-item .dates { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
 .trade-item .dates .sep { display: inline-block; }
-/* 挂单页区块标题：副标题（档数/股数/金额）单独一行，不与标题挤在一行 */
+/* V9.122：挂单页区块标题的副标题也按需折行：宽度够就在标题同一行，不够自然换行 */
 .sec-head { flex-wrap: wrap; }
-.sec-head .sec-sub { flex-basis: 100%; }
+.sec-head .sec-sub { flex-basis: auto; }
 .orders-flowbar > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--animal-text-color,#794f27); }
 .orders-flowbar[open] > summary { margin-bottom: 6px; }
 
