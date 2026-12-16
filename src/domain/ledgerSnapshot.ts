@@ -4,11 +4,12 @@ import { buildNextRoundBuyRows } from './buyBoard'
 import { buildBuySuggestions, consumedNextRounds } from './suggestions'
 import { mergeTargetRows } from './merge'
 import type { BookingReceipt } from './booking'
-import type { AuditLog, ExtraBuyTarget, ExtraTarget, HedgeLink, LotMergeLink, RawRecord, RebuyExecution, RepairChainLink, StockConfig, TradePlan } from './types'
+import { CURRENT_BACKUP_SCHEMA_VERSION } from './backupSchemaPolicy'
+import type { AuditLog, ChainToBaseTConversion, ExtraBuyTarget, ExtraTarget, HedgeLink, LotMergeLink, RawRecord, RebuyExecution, RepairChainLink, StockConfig, TradePlan } from './types'
 
 /** 全量交换格式：只保存派生输入，稳定身份沿用内部主键，与工作表行位置无关。 */
 export interface LedgerSnapshot {
-  schemaVersion: 11 | 12 | 13 | 14
+  schemaVersion: 11 | 12 | 13 | 14 | typeof CURRENT_BACKUP_SCHEMA_VERSION
   exportedAt: string
   settings: { deriveSellPrice: boolean }
   stocks: StockConfig[]
@@ -22,6 +23,7 @@ export interface LedgerSnapshot {
   hedges: HedgeLink[]
   merges: LotMergeLink[]
   chainLinks: RepairChainLink[]
+  chainConversions?: ChainToBaseTConversion[]
   bookingReceipts?: BookingReceipt[]
 }
 
@@ -32,7 +34,7 @@ export type SnapshotRow = Record<string, SnapshotCell>
 export function snapshotViews(data: LedgerSnapshot): Record<string, SnapshotRow[]> {
   const ledger = buildLedger(data.records, data.stocks, {
     ...data.settings, executions: data.rebuyExecutions, plans: data.plans,
-    extraTargets: data.extraTargets, buyTargets: data.buyTargets, hedges: data.hedges, chainLinks: data.chainLinks,
+    extraTargets: data.extraTargets, buyTargets: data.buyTargets, hedges: data.hedges, chainLinks: data.chainLinks, chainConversions: data.chainConversions,
   })
   const scalar = (x: object): SnapshotRow => Object.fromEntries(Object.entries(x)
     .filter(([, v]) => v === null || ['string', 'number', 'boolean'].includes(typeof v)))
@@ -47,7 +49,8 @@ export function snapshotViews(data: LedgerSnapshot): Record<string, SnapshotRow[
     '核对_记录序号': data.records.map((r) => ({ 记录ID: r.sourceRow, 序号: no.of(r.sourceRow) })),
     '核对_高位关联': ledger.effectiveHedges.flatMap((h) => h.items.map((it) => ({
       卖出记录ID: h.sellRow, 买入记录ID: it.row, 股数: it.qty,
-      来源: data.hedges.some((m) => m.sellRow === h.sellRow) ? '人工' : '自动',
+      来源: data.chainConversions?.some(conversion => conversion.hedges.some(link => link.sellRow === h.sellRow))
+        ? '转换保留' : data.hedges.some((m) => m.sellRow === h.sellRow) ? '人工' : '自动',
     }))),
     '核对_回本链': ledger.repairChains.map(scalar),
     '核对_链分支': ledger.repairChains.flatMap((c) => c.branches.map((b) => ({ 链ID: c.id, ...scalar(b) }))),

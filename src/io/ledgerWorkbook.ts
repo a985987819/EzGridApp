@@ -1,6 +1,6 @@
 import type { WorkBook } from 'xlsx'
 import { validateBackup } from '../domain/backup'
-import { isSupportedBackupSchemaVersion } from '../domain/backupSchemaPolicy'
+import { CURRENT_BACKUP_SCHEMA_VERSION, isSupportedBackupSchemaVersion } from '../domain/backupSchemaPolicy'
 import { snapshotViews, type LedgerSnapshot, type SnapshotCell, type SnapshotRow } from '../domain/ledgerSnapshot'
 import { loadXlsx } from './parseWorkbook'
 
@@ -36,6 +36,11 @@ const TABLES = [
   { key: 'hedgeItems', name: '人工高位分配', columns: cols('parentId|关联ID|s;row|买入记录ID|i;qty|分配股数|i') },
   { key: 'chainLinks', name: '人工回本链', columns: cols('id|关联ID|s;anchorRow|锚点记录ID|i;stockName|股票|s;closedAt|结束时间戳|i~;at|设置时间戳|i') },
   { key: 'chainMembers', name: '人工链成员', columns: cols('parentId|关联ID|s;row|成员记录ID|i') },
+  { key: 'chainConversions', name: '回本链转底仓做T', columns: cols('id|转换ID|s;chainId|原回本链ID|s;anchorRow|锚点记录ID|i;stockName|股票|s;at|转换时间戳|i;qty|股数|i;profitCents|价差（分）|i') },
+  { key: 'conversionSales', name: '转换卖出来源', columns: cols('parentId|转换ID|s;sellId|卖出成交ID|s;sourceRow|卖出记录ID|i;highLotId|底仓批次ID|s;date|卖出日期|s;priceCents|卖价（分）|i;qty|股数|i;targetPriceCents|恢复目标（分）|i;targetDerived|推导恢复目标|b') },
+  { key: 'conversionBuys', name: '转换买回来源', columns: cols('parentId|转换ID|s;lotId|买回批次ID|s;sourceRow|来源记录ID|i;date|买回日期|s;priceCents|买价（分）|i;qty|股数|i') },
+  { key: 'conversionPairs', name: '转换做T配对', columns: cols('parentId|转换ID|s;sellIdx|卖出来源位置|i;buyIdx|买回来源位置|i;qty|股数|i;sellPriceCents|卖价（分）|i;buyPriceCents|买价（分）|i;profitCents|价差（分）|i') },
+  { key: 'conversionHedges', name: '转换高位交割', columns: cols('parentId|转换ID|s;sellRow|卖出记录ID|i;at|分配时间戳|i;row|高位记录ID|i;qty|交割股数|i') },
   { key: 'merges', name: '批次合并', columns: cols('id|合并ID|s;stockName|股票|s;priceCents|成本价（分）|i;at|设置时间戳|i') },
   { key: 'mergeMembers', name: '合并成员', columns: cols('parentId|合并ID|s;row|成员记录ID|i') },
   { key: 'plans', name: '挂单计划', columns: cols('id|计划ID|s;kind|买卖方向|s|buy,sell;refId|挂单身份|s;priceCents|计划价（分）|i;qty|计划股数|i;at|设置时间戳|i') },
@@ -73,6 +78,11 @@ function sourceTables(s: LedgerSnapshot): Record<string, Row[]> {
     hedgeItems: s.hedges.flatMap((h) => h.items.map((it) => ({ parentId: h.id, ...it }))),
     chainLinks: s.chainLinks.map((c) => ({ id: c.id, anchorRow: c.anchorRow, stockName: c.stockName, closedAt: c.closedAt, at: c.at })),
     chainMembers: s.chainLinks.flatMap((c) => c.memberRows.map((row) => ({ parentId: c.id, row }))),
+    chainConversions: (s.chainConversions ?? []).map(conversion => ({ ...conversion })),
+    conversionSales: (s.chainConversions ?? []).flatMap(c => c.sellSlices.map(slice => ({ parentId: c.id, ...slice }))),
+    conversionBuys: (s.chainConversions ?? []).flatMap(c => c.buySlices.map(slice => ({ parentId: c.id, ...slice }))),
+    conversionPairs: (s.chainConversions ?? []).flatMap(c => c.pairs.map(pair => ({ parentId: c.id, ...pair }))),
+    conversionHedges: (s.chainConversions ?? []).flatMap(c => c.hedges.flatMap(hedge => hedge.items.map(item => ({ parentId: c.id, sellRow: hedge.sellRow, at: hedge.at, ...item })))),
     merges: s.merges.map((m) => ({ id: m.id, stockName: m.stockName, priceCents: m.priceCents, at: m.at })),
     mergeMembers: s.merges.flatMap((m) => m.rows.map((row) => ({ parentId: m.id, row }))),
   }
@@ -98,8 +108,11 @@ export function ledgerWorkbookRows(snapshot: LedgerSnapshot): Record<string, Sna
     ['核对说明', '核对表不在 Excel 内计算。编辑数据后，导入预览会显示与原快照的差异，请核对后恢复。'],
   ])
   const tables = sourceTables(snapshot)
-  for (const t of TABLES) append(t.name, [[ORDER, ...t.columns.map((c) => c.label)],
-    ...tables[t.key].map((r, i) => [i + 1, ...t.columns.map((c) => encode(r[c.key], c))])])
+  for (const t of TABLES) {
+    if (snapshot.schemaVersion < CURRENT_BACKUP_SCHEMA_VERSION && (t.key === 'chainConversions' || t.key.startsWith('conversion'))) continue
+    append(t.name, [[ORDER, ...t.columns.map((c) => c.label)],
+      ...tables[t.key].map((r, i) => [i + 1, ...t.columns.map((c) => encode(r[c.key], c))])])
+  }
   for (const [name, rows] of Object.entries(snapshotViews(snapshot))) {
     const headers = [...new Set(rows.flatMap((r) => Object.keys(r)))].sort()
     // 空表也有明确列头，保证删表/漏表不被当作空数据。
@@ -172,7 +185,10 @@ export async function parseLedgerWorkbook(buffer: ArrayBuffer | Uint8Array): Pro
   if (typeof meta.get('推定已成交售价') !== 'boolean') throw new Error('台账说明：推定已成交售价必须为布尔值')
   if (typeof meta.get('导出时间') !== 'string' || !Number.isFinite(Date.parse(meta.get('导出时间') as string))) throw new Error('台账说明：导出时间不合法')
   const tables: Record<string, Row[]> = {}
+  const schemaVersion = Number(meta.get('备份结构版本') ?? 11)
+  if (!isSupportedBackupSchemaVersion(schemaVersion)) throw new Error('台账说明：不支持的备份结构版本')
   for (const t of TABLES) {
+    if (schemaVersion < CURRENT_BACKUP_SCHEMA_VERSION && (t.key === 'chainConversions' || t.key.startsWith('conversion')) && !wb.SheetNames.includes(t.name)) { tables[t.key] = []; continue }
     if (t.key === 'bookingReceipts' && !wb.SheetNames.includes(t.name)) { tables[t.key] = []; continue }
     const [headers, ...rows] = await readRows(wb, t.name)
     const columns = [{ key: '__order', label: ORDER, type: 'i' }, ...t.columns]
@@ -195,7 +211,7 @@ export async function parseLedgerWorkbook(buffer: ArrayBuffer | Uint8Array): Pro
       })
       if ((out.__order as number) <= 0 || ordered.has(out.__order)) throw new Error(`${location}：原始顺序重复或小于 1`)
       ordered.add(out.__order)
-      const id = out.id ?? out.sourceRow
+      const id = out.id ?? (t.key === 'records' ? out.sourceRow : undefined)
       if (id !== undefined) {
         if (seen.has(id)) throw new Error(`${location}：ID ${String(id)} 重复`)
         seen.add(id)
@@ -221,13 +237,32 @@ export async function parseLedgerWorkbook(buffer: ArrayBuffer | Uint8Array): Pro
   attach('hedges', 'hedgeItems', 'items', true)
   attach('chainLinks', 'chainMembers', 'memberRows', false)
   attach('merges', 'mergeMembers', 'rows', false)
+  const conversions = new Map(tables.chainConversions.map(row => [row.id, row]))
+  for (const [table, property] of [['conversionSales', 'sellSlices'], ['conversionBuys', 'buySlices'], ['conversionPairs', 'pairs'], ['conversionHedges', 'hedges']] as const) {
+    for (const row of conversions.values()) row[property] = []
+    for (const { parentId, ...item } of tables[table]) {
+      const parent = conversions.get(parentId)
+      if (!parent) throw new Error(`回本链转换：来源指向不存在的转换ID ${String(parentId)}`)
+      const attached = parent[property] as Row[]
+      if (property !== 'hedges') attached.push(item)
+      else {
+        let link = attached.find(hedge => hedge.sellRow === item.sellRow)
+        if (!link) {
+          link = { id: `hedge:${String(item.sellRow)}`, sellRow: item.sellRow, at: item.at, items: [] }
+          attached.push(link)
+        }
+        if (link.at !== item.at) throw new Error('转换高位交割：分配时间不一致')
+        ;(link.items as Row[]).push({ row: item.row, qty: item.qty })
+      }
+    }
+    delete tables[table]
+  }
+  if (schemaVersion < CURRENT_BACKUP_SCHEMA_VERSION && tables.chainConversions.length === 0) delete tables.chainConversions
   tables.bookingReceipts = tables.bookingReceipts.map(r => {
     const { recordRowsJson, executionIdsJson, ...rest } = r
     try { return { ...rest, recordRows: JSON.parse(String(recordRowsJson)), executionIds: JSON.parse(String(executionIdsJson)) } }
     catch { throw new Error(`成交回执 ${String(r.id)}：分配JSON不合法`) }
   })
-  const schemaVersion = meta.get('备份结构版本') ?? 11
-  if (!isSupportedBackupSchemaVersion(Number(schemaVersion))) throw new Error('台账说明：不支持的备份结构版本')
   tables.extraTargets = tables.extraTargets.map(r => {
     const { strategyJson, ...rest } = r
     if (strategyJson === undefined) return rest

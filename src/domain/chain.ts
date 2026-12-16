@@ -527,9 +527,17 @@ export interface ChainBuildResult {
   realCoverBySell: Map<number, number>
   /** 与 realCoverBySell 使用同一次分配得到的实际来源，不另按同价猜匹配。 */
   realCoverSlicesBySell: Map<number, RealRebuyCoverSlice[]>
+  conversionSources: ReadonlyMap<number, ChainConversionSources>
+}
+
+export interface ChainConversionSources {
+  sales: readonly SellExecution[]
+  buys: { lot: Lot; qty: number; sourceRow: number; sold: boolean }[]
+  hasLaterSales: boolean
 }
 
 export function buildRepairChains(opts: {
+  convertedAnchors?: ReadonlySet<number>
   lots: readonly Lot[]
   sells: readonly SellExecution[]
   executions: readonly RebuyExecution[]
@@ -572,6 +580,7 @@ export function buildRepairChains(opts: {
   const legacyRows = new Set((opts.legacyHedgeRows ?? []).filter((r) => !linkByAnchor.has(r)))
   const newRootRows = new Set(sells.filter((s) => s.sellBeforeBuy && !legacyRows.has(s.sourceRow)).map((s) => s.sourceRow))
   const seeds = collectSeeds(lots, sellsByLot, memberOwner, newRootRows)
+  for (const row of opts.convertedAnchors ?? []) seeds.delete(row)
   // 每笔先卖后买都能看链；同一低位网格的后续卖单沿用最早的链，盈亏只归属一次。
   const rootOwner = new Map<number, number>()
   const roots = sells.filter((s) => s.sellBeforeBuy && !s.lotId && s.hedgedFromSellRow === undefined)
@@ -745,6 +754,7 @@ export function buildRepairChains(opts: {
     }
   }
   const sortedExecs = [...executions].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))
+  const executionBaseParts = new Map<string, Part[]>()
   // 已被价位槽自动收编的回补成交，不再走人工/锚点归属（每份盈亏只算一次）
   const pending = new Set(sortedExecs.filter((e) => !auto.autoLotIds.has(`lot:exec:${e.id}`)))
   let changed = true
@@ -780,6 +790,8 @@ export function buildRepairChains(opts: {
         const ended = p.anchor === null ? null : linkByAnchor.get(p.anchor)?.closedAt
         return ended && e.at > ended ? { ...p, anchor: null } : p
       })
+      executionBaseParts.set(`lot:exec:${e.id}`, slice(parts, offset, e.qty - e.rewardQty)
+        .filter(part => assigned.some(owner => owner.anchor === part.anchor)))
       owners.set(`lot:exec:${e.id}`, assigned)
       pending.delete(e)
       changed = true
@@ -980,10 +992,40 @@ export function buildRepairChains(opts: {
     })
   }
 
+  const conversionSources = new Map<number, ChainConversionSources>()
+  const originalLotsByAnchor = new Map<number, Set<string | null>>()
+  const branchSales = new Set(profitSlices.filter(part => part.kind === 'branch').map(part => part.chainId))
+  for (const chain of chains) {
+    const seed = seeds.get(chain.anchorRow)!
+    const originalSellIds = new Set(seed.sells.map(sale => sale.hedgedFromSellRow === undefined ? sale.id : `sell:${sale.hedgedFromSellRow}`))
+    conversionSources.set(chain.anchorRow, {
+      sales: seed.lossSells,
+      buys: [],
+      hasLaterSales: branchSales.has(chain.id) || [...(slotRootsByAnchor.get(chain.anchorRow) ?? [])].some(id => !originalSellIds.has(id)),
+    })
+    originalLotsByAnchor.set(chain.anchorRow, new Set(seed.lossSells.map(sale => sale.lotId)))
+  }
+  const executionByLot = new Map(executions.map(e => [`lot:exec:${e.id}`, e]))
+  for (const lot of lots) {
+    const execution = executionByLot.get(lot.id)
+    const root = ownRootByRow.get(lot.sourceRow)
+    const parts = owners.get(lot.id) ?? []
+    const ownParts = root ? slice(sellParts.get(root.id) ?? [], 0, root.ownLotCoverQty ?? 0) : null
+    const baseParts = execution ? executionBaseParts.get(lot.id) ?? slice(parts, 0, execution.qty - execution.rewardQty) : ownParts ?? parts
+    const soldParts = slice(parts.length ? parts : ownParts ?? [], 0, lot.soldQty)
+    for (const [anchor, assigned] of groupBy(baseParts, part => part.anchor)) {
+      if (anchor === null || originalLotsByAnchor.get(anchor)?.has(lot.id)) continue
+      const qty = sum(assigned, part => part.qty)
+      const sourceRow = execution ? Number(execution.sellExecId.slice('sell:'.length)) : lot.sourceRow
+      conversionSources.get(anchor)?.buys.push({ lot, qty, sourceRow, sold: soldParts.some(part => part.anchor === anchor) })
+    }
+  }
+
   return {
     chains: chains.sort((a, b) => a.anchorRow - b.anchorRow),
     profitSlices,
     realCoverBySell: auto.realCoverBySell,
     realCoverSlicesBySell: auto.realCoverSlicesBySell,
+    conversionSources,
   }
 }

@@ -94,7 +94,7 @@ try {
   }
   assert(backupFile, '异常界面未生成备份文件')
   const backup = JSON.parse(readFileSync(join(downloads, backupFile), 'utf8').replace(/^\uFEFF/, ''))
-  check('异常界面直接导出含原记录的有效JSON备份', backup.schemaVersion === 14 && backup.records.length === 1 && backup.records[0].buyQtyRaw === 100)
+  check('异常界面直接导出含原记录的有效JSON备份', backup.schemaVersion === 15 && backup.records.length === 1 && backup.records[0].buyQtyRaw === 100)
   check('导出备份后原交易和关联没有变化', await snapshot() === before)
   await evaluate('window.__allowPageRender=true')
   await click('[data-action=retry-page]')

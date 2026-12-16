@@ -372,6 +372,51 @@ export interface RepairChainLink {
 }
 
 /**
+ * 回本链转底仓做T（V9.123）：一条已买回、买回份额未再卖、份额相等的回本链，
+ * 用户主动点「转为底仓做T」后落库的不可变转换单。单向不可逆，没有转回。
+ * 真实 records 一字不改；派生层按本单把原链去掉、改按底仓做T解释。
+ */
+export interface ChainToBaseTConversion {
+  id: string
+  /** 原回本链 id：chain:<anchorRow> */
+  chainId: string
+  anchorRow: number
+  stockName: string
+  at: number
+  qty: number
+  profitCents: number
+  sellSlices: {
+    sellId: string
+    sourceRow: number
+    priceCents: number
+    qty: number
+    date: string
+    highLotId: string
+    targetPriceCents: number
+    targetDerived: boolean
+  }[]
+  buySlices: {
+    lotId: string
+    sourceRow: number
+    priceCents: number
+    qty: number
+    date: string
+  }[]
+  pairs: {
+    sellIdx: number
+    buyIdx: number
+    qty: number
+    sellPriceCents: number
+    buyPriceCents: number
+    profitCents: number
+  }[]
+  /** 原裸卖的实际高位交割，冻结来源供之后重算。 */
+  hedges: HedgeLink[]
+}
+
+export type ChainConversionPreview = { conversion: Omit<ChainToBaseTConversion, 'at'> } | { reason: string }
+
+/**
  * 合并同价买单（V9.45）：几笔同股票、同买入价、还没卖完的批次人工绑成一组。
  * 只影响挂单页「待卖」提醒的合并显示——数量相加、日期取最早的那笔；
  * records 本身一分不改（各自的数量 / 买入日期都还在），解除即恢复。
@@ -569,6 +614,9 @@ export interface Ledger {
   checks: CheckResult[]
   /** V9.36 回本链：高位批次被回补了结后的待回本账（没有就不返回） */
   repairChains: RepairChain[]
+  /** V9.123 已转为底仓做T的回本链（不可变转换单，派生时原链已扣除） */
+  chainConversions: ChainToBaseTConversion[]
+  chainConversionPreviews: ReadonlyMap<string, ChainConversionPreview>
   totals: {
     rows: number
     buyQty: number

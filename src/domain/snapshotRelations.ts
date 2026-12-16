@@ -1,4 +1,8 @@
 import type { LedgerSnapshot } from './ledgerSnapshot'
+import { conversionSourceRows, validateRestoredBaseTSales } from './chainToBaseT'
+import { serialToIso } from './defaults'
+import { deriveBuyQty } from './qty'
+import { isSellFirst } from './sellFirst'
 
 export function validateSnapshotRelations(s: LedgerSnapshot): void {
   const rows = new Map(s.records.map((r) => [r.sourceRow, r]))
@@ -80,6 +84,52 @@ export function validateSnapshotRelations(s: LedgerSnapshot): void {
     if (e.rewardQty > e.qty) throw new Error(`回补成交 ${e.id}：奖励股数大于成交股数`)
     if (e.rewardQty % 100 !== 0) throw new Error(`回补成交 ${e.id}：奖励股数必须为整手`)
   }
+  const usedSales = new Map<string, number>()
+  const usedBuys = new Map<string, number>()
+  const frozenHedges = new Map<number, string>()
+  const checkCapacity = (used: Map<string, number>, key: string, qty: number, max: number) => {
+    const total = (used.get(key) ?? 0) + qty
+    if (total > max) throw new Error(`回本链转换：来源 ${key} 的份额重复或超量`)
+    used.set(key, total)
+  }
+  for (const c of s.chainConversions ?? []) {
+    const error = (detail: string): never => { throw new Error(`回本链转换 ${c.id}：${detail}`) }
+    if (conversionSourceRows(c).some(row => rows.get(row)?.stockName !== c.stockName || rows.get(row)?.deletedAt)) error('记录来源缺失、已删或股票不一致')
+    const hedgeByRow = new Map(c.hedges.map(h => [h.sellRow, h]))
+    if (hedgeByRow.size !== c.hedges.length) error('高位来源重复')
+    for (const h of c.hedges) {
+      const root = rows.get(h.sellRow)
+      const allocation = JSON.stringify(h.items)
+      const previous = frozenHedges.get(h.sellRow)
+      if (!root || !isSellFirst(root) || root.stockName !== c.stockName || h.id !== `hedge:${h.sellRow}` ||
+        !c.sellSlices.some(slice => slice.sourceRow === h.sellRow) || (previous !== undefined && previous !== allocation) ||
+        h.items.reduce((sum, item) => sum + item.qty, 0) > (root.soldQty ?? 0) || new Set(h.items.map(item => item.row)).size !== h.items.length) error('高位交割与原成交不一致')
+      frozenHedges.set(h.sellRow, allocation)
+    }
+    for (const slice of c.sellSlices) {
+      const sale = rows.get(slice.sourceRow)!
+      const highRow = Number(slice.highLotId.slice(4))
+      const high = rows.get(highRow)
+      if (sale.targetPriceCents !== slice.priceCents || serialToIso(sale.sellDateSerial) !== slice.date || !high?.buyPriceCents) error('卖出价格、日期或高位成本与原成交不一致')
+      checkCapacity(usedSales, slice.sellId, slice.qty, sale.soldQty ?? 0)
+      if (isSellFirst(sale)) checkCapacity(usedSales, `${slice.sellId}:${slice.highLotId}`, slice.qty, hedgeByRow.get(slice.sourceRow)?.items.find(item => item.row === highRow)?.qty ?? 0)
+      else if ((sale.soldLotId ?? `lot:${sale.sourceRow}`) !== slice.highLotId) error('卖出引用了不同的买入来源')
+    }
+    for (const slice of c.buySlices) {
+      if (slice.lotId.startsWith('lot:exec:')) {
+        const execution = executionsById.get(slice.lotId.slice(9))
+        if (!execution || execution.stockName !== c.stockName || execution.priceCents !== slice.priceCents || execution.sellExecId !== `sell:${slice.sourceRow}`) error('回补成交来源不存在或不一致')
+        checkCapacity(usedBuys, slice.lotId, slice.qty, execution!.qty - execution!.rewardQty)
+      } else {
+        const buy = rows.get(slice.sourceRow)!
+        if (buy.buyPriceCents !== slice.priceCents || buy.soldLotId || serialToIso(buy.buyDateSerial) !== slice.date) error('买回日期或价格与原成交不一致')
+        const qty = buy.buyQtyRaw ?? (buy.qtyNeedsDerive ? deriveBuyQty(slice.priceCents) : 0)
+        checkCapacity(usedBuys, slice.lotId, slice.qty, qty - (buy.profitRewardQty ?? 0))
+      }
+    }
+  }
+  const restoredSaleIssue = validateRestoredBaseTSales(s.chainConversions ?? [], s.records)
+  if (restoredSaleIssue) throw new Error(restoredSaleIssue)
   for (const [label, list] of [['挂单计划', s.plans], ['买单拆卖', s.extraTargets], ['卖单拆买', s.buyTargets]] as const) {
     for (const t of list) { positive(t.qty, `${label} ${t.id} 股数`, 'strategy' in t && Boolean(t.strategy)); positive(t.priceCents, `${label} ${t.id} 价格`) }
   }

@@ -37,6 +37,7 @@ export function TradeItem({
   kind,
   done,
   ordinalText,
+  restoredTargetPrices,
   onSwipeDelete,
   onSwipeEdit,
 }: {
@@ -71,6 +72,7 @@ export function TradeItem({
   done?: boolean
   /** 「当前价格将要第 N 次卖出」次数徽标（V9.97 并入目标行，不再单独成徽标） */
   ordinalText?: string
+  restoredTargetPrices?: readonly number[]
   /**
    * 左滑露出的删除动作（明细页传；价格树 hover 浮层不传，保持只读）。
    * 不需要先打开详情抽屉就能删；原生拖拽/触摸都支持，竖向滚动不受影响。
@@ -92,6 +94,8 @@ export function TradeItem({
   // V9.26.1 状态区分：文字一律默认色；待卖（红）/待买（蓝）用左边框 + 右下角挂单角标表达
   const stateCls = holding ? ' pending-sell' : awaitingBuy ? ' pending-buy' : ''
   const targetP = lot?.targetPriceCents ?? rec.targetPriceCents
+  const targetLabel = restoredTargetPrices?.length === 1 ? price(restoredTargetPrices[0]) :
+    restoredTargetPrices?.length ? `${restoredTargetPrices.length} 档` : price(targetP)
 
   // —— 左滑动作（删除 / 编辑）：给出 onSwipeDelete 或 onSwipeEdit 时启用，二者并排 ——
   const swipeActionCount = (onSwipeEdit ? 1 : 0) + (onSwipeDelete ? 1 : 0)
@@ -259,7 +263,7 @@ export function TradeItem({
           {!awaitingBuy && (
             <span className="path-target path-line">
               {holding ? (
-                <>→ 计划卖 {price(targetP)}{ordinalText ? `（${ordinalText}）` : ''}</>
+                <>→ 计划卖 {targetLabel}{ordinalText ? `（${ordinalText}）` : ''}</>
               ) : (
                 <>已卖出</>
               )}
@@ -287,7 +291,7 @@ export function TradeItem({
         {deleted && <Tag size="small" variant="soft" color="app-red">已删除</Tag>}
         {holding && (
           <span className="order-chip sell">
-            挂卖 {price(targetP)} × {qty(lot?.remainingQty ?? 0)}
+            挂卖 {targetLabel} × {qty(lot?.remainingQty ?? 0)}
           </span>
         )}
         {awaitingBuy && (

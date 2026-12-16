@@ -13,7 +13,8 @@ import { isSoldOut } from '../domain/tradeState'
 import { isHedgeable } from '../domain/hedge'
 import type { ManualInput } from '../domain/manual'
 import { inputOrDefault, manualFormDefaults, resolveManualForm } from '../domain/formDefaults'
-import type { BuySplit, RawRecord, RepairChain, SellExecution } from '../domain/types'
+import type { BuySplit, ChainToBaseTConversion, RawRecord, RepairChain, SellExecution } from '../domain/types'
+import { conversionSourceRows, isRestoredBaseTTarget } from '../domain/chainToBaseT'
 import { buildSellLevelProfit, dominantSellPriceCents } from '../domain/sellLevelProfit'
 import { buildTradeDataGroups } from '../domain/tradeDataGroups'
 import { isoDate, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
@@ -36,6 +37,7 @@ import { HedgeBinder, HedgeSheet } from '../components/HedgeBinder'
 import { LotMergeBinder } from '../components/LotMergeBinder'
 import { RepairChainCard } from '../components/RepairChainCard'
 import { ChainBinder } from '../components/ChainBinder'
+import { ChainConversionDetail } from '../components/ChainConversionDetail'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { TradeFilterTools } from '../components/TradeFilterTools'
 import { SplitExecModal } from '../components/SplitExecModal'
@@ -208,6 +210,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     addBuyTarget,
     removeBuyTarget,
     setSellGridMode,
+    convertChainToBaseT,
     exportBackup,
   } = useApp()
   const [stockFilter, setStockFilter] = useState(urlQuery.stock ?? 'all')
@@ -256,6 +259,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [execSplit, setExecSplit] = useState<BuySplit | null>(null)
   /** m00139：底仓做T点「拆分」直接生成子单（预填价量+仅选日期） */
   const [baseTChildSeed, setBaseTChildSeed] = useState<BaseTChildSeed | null>(null)
+  const [conversionPreview, setConversionPreview] = useState<Omit<ChainToBaseTConversion, 'at'> | null>(null)
+  const [converting, setConverting] = useState(false)
+  const [conversionError, setConversionError] = useState('')
   /** V9.79：改一笔已有子单（价/量/日期都能改，日期允许晚于卖出日） */
   const [baseTChildEdit, setBaseTChildEdit] = useState<BaseTChildEditing | null>(null)
   /** 先卖后买回补成交：行内编辑/删除这一笔 */
@@ -355,6 +361,30 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     }))
   }, [records, ledger])
   const profitByGroup = useMemo(() => new Map(ledger.groups.map(group => [group.groupKey, group])), [ledger.groups])
+  const convertedRows = useMemo(() => {
+    const sources = new Map<number, ChainToBaseTConversion[]>()
+    const sales = new Map<number, { qty: number; profitCents: number }>()
+    for (const conversion of ledger.chainConversions) {
+      for (const row of conversionSourceRows(conversion)) sources.set(row, [...(sources.get(row) ?? []), conversion])
+      for (const pair of conversion.pairs) {
+        const row = conversion.sellSlices[pair.sellIdx].sourceRow
+        const summary = sales.get(row) ?? { qty: 0, profitCents: 0 }
+        summary.qty += pair.qty
+        summary.profitCents += pair.profitCents
+        sales.set(row, summary)
+      }
+    }
+    return { sources, sales }
+  }, [ledger.chainConversions])
+  const restoredTargetPrices = useMemo(() => {
+    const prices = new Map<string, number[]>()
+    for (const target of ledger.targets) if (isRestoredBaseTTarget(target.id)) prices.set(target.lotId, [])
+    for (const target of ledger.targets) {
+      const list = prices.get(target.lotId)
+      if (list && !list.includes(target.priceCents)) list.push(target.priceCents)
+    }
+    return prices
+  }, [ledger.targets])
   /**
    * V9.104（用户口径）：抽屉的「当前价位累计盈利」改按**卖出价**归组，并逐笔列出。
    * `group` 仍是买入成本价价位的奖励额度池（决定还能再买几股），`detail` 才是
@@ -396,6 +426,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
      * 这些行不一定带 `sellBeforeBuy`（链的归属批次是普通买入），所以按链成员再补一次。
      */
     const sellFirstRows = new Set<number>(chainRows)
+    for (const row of convertedRows.sales.keys()) sellFirstRows.add(row)
     for (const s of ledger.sells) if (s.strategyMode === 'baseT') sellFirstRows.add(s.sourceRow)
     const list = rows.filter((r) => {
       // nanoId 深链要能命中已软删的行，showDeleted 的门对目标行放行
@@ -407,13 +438,14 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         // 停用的股票不出现在明细里
         if (!enabledSet.has(r.rec.stockName) && !deepLink) return false
       } else if (r.rec.stockName !== stockFilter) return false
+      const restoredPrices = r.lot ? restoredTargetPrices.get(r.lot.id) ?? [] : []
       if (priceFilter !== null) {
-        const prices = [r.rec.targetPriceCents, r.rec.buyPriceCents, r.sell?.priceCents ?? null, r.rec.earlyBuyPriceCents]
+        const prices = [r.rec.targetPriceCents, r.rec.buyPriceCents, r.sell?.priceCents ?? null, r.rec.earlyBuyPriceCents, ...restoredPrices]
         if (!prices.includes(priceFilter)) return false
       }
       // 价格区间（聚合枝跳转）：四个价格字段任一落进 [lo, hi] 即命中（与精确 price 同口径的 OR）
       if (priceLo !== null || priceHi !== null) {
-        const prices = [r.rec.targetPriceCents, r.rec.buyPriceCents, r.sell?.priceCents ?? null, r.rec.earlyBuyPriceCents]
+        const prices = [r.rec.targetPriceCents, r.rec.buyPriceCents, r.sell?.priceCents ?? null, r.rec.earlyBuyPriceCents, ...restoredPrices]
         const hit = prices.some(
           (p) => p !== null && (priceLo === null || p >= priceLo) && (priceHi === null || p <= priceHi),
         )
@@ -426,7 +458,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       // V9.88 批次二：按类型快速分组（纯展示，复用 resolveTradeKind，不改任何完成/筛选口径）
       if (kindFilter !== 'all') {
         const rKind = resolveTradeKind({
-          isBaseT: r.sell?.strategyMode === 'baseT',
+          isBaseT: r.sell?.strategyMode === 'baseT' || (kindFilter === 'baseT' && convertedRows.sales.has(r.rec.sourceRow)),
           isSimpleT: isSimpleT(r.rec.sourceRow, ledger),
           isChain: chainRows.has(r.rec.sourceRow),
           sellFirst: Boolean(r.sell?.sellBeforeBuy) || (r.sell?.ownLotCoverQty ?? 0) > 0 || sellFirstRows.has(r.rec.sourceRow),
@@ -439,7 +471,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       // m00139：底仓做T全部回补的行带 ✅，即使开了「隐藏已完成」也要留着，否则用户看不到完成标记
       const baseTDone = r.sell?.strategyMode === 'baseT' && (r.sell.qty ?? 0) > 0
         && (() => { const s = baseTRowSummary(r.sell!); return s.remainingQty === 0 && s.boughtQty === r.sell!.qty })()
-      if (hideDone && !deepLink && !statuses.includes('soldout') && (isDone(r) || sellFirstFullyBought(r)) && !chainRows.has(r.rec.sourceRow) && !baseTDone) { doneHidden += 1; return false }
+      if (hideDone && !deepLink && !statuses.includes('soldout') && (isDone(r) || sellFirstFullyBought(r)) && !chainRows.has(r.rec.sourceRow) && !baseTDone && !convertedRows.sales.has(r.rec.sourceRow)) { doneHidden += 1; return false }
       // 日期区间：卖出日期优先，其次买入日期；没日期的行在有区间条件时直接排除
       if (fromDate || toDate) {
         const d = tradeDate(r)
@@ -453,7 +485,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       return true
     })
     return { filtered: list, noDateHidden: hidden, doneHidden }
-  }, [rows, stockFilter, priceFilter, priceLo, priceHi, statuses, showDeleted, enabledSet, fromDate, toDate, idFilter, selectedIdSet, nano, hideDone, kindFilter, ledger, ledger.repairChains, ledger.sells])
+  }, [rows, stockFilter, priceFilter, priceLo, priceHi, statuses, showDeleted, enabledSet, fromDate, toDate, idFilter, selectedIdSet, nano, hideDone, kindFilter, ledger, convertedRows, restoredTargetPrices])
 
   /** 已生效的条件 chips：每颗都能单独点掉 */
   const activeChips = useMemo(() => {
@@ -545,8 +577,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const current = visible.find((r) => r.rec.sourceRow === openRow) ?? null
   const editCheck = useBookingCheck('backfill', { side: 'buy', stockName: current?.rec.stockName ?? '', date: serialToIso(isoToSerial(draft.buyDate)), priceCents: toCents(draft.buyPrice), qty: Number(draft.buyQty) }, [openRow, draft])
   const drawerOpen = current !== null
+  const currentConversions = current ? convertedRows.sources.get(current.rec.sourceRow) : undefined
   /** V9.68：这一行是否已按多笔真实买入买回全部卖出份额——只做展示口径，不改总账 */
-  const currentPureT = current !== null && current.sell !== null && isSimpleT(current.rec.sourceRow, ledger)
+  const currentPureT = current !== null && current.sell !== null && !currentConversions && isSimpleT(current.rec.sourceRow, ledger)
   const currentPureTProfit = current !== null && current.sell !== null && currentPureT ? simpleTProfitCents(current.sell) : null
   /** V9.69：先卖后买的显式模式；默认回本链，只有显式标了底仓做T才切到右侧 */
   const currentSellMode: GridMode =
@@ -578,7 +611,22 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   })
   /** 可切换模式：先卖后买、不是来源批次的子卖出、未删除、未自动判定为单纯做T（已完整买回） */
   const canSwitchMode = current !== null && !current.rec.deletedAt && !current.rec.soldLotId
-    && current.sell?.sellBeforeBuy === true && !currentPureT
+    && current.sell?.sellBeforeBuy === true && !currentPureT && !currentConversions
+
+  async function confirmChainConversion() {
+    if (!conversionPreview || converting) return
+    setConverting(true)
+    setConversionError('')
+    try {
+      await convertChainToBaseT(conversionPreview)
+      setConversionPreview(null)
+      notificationOpen({ message: '已转为底仓做T', type: 'success' })
+    } catch (error) {
+      setConversionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setConverting(false)
+    }
+  }
 
   async function switchSellMode(mode: GridMode) {
     if (current === null || modeBusy || currentSellMode === mode) return
@@ -1201,8 +1249,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         </Card>
       ) : (
         visible.map((r) => {
+          const conversionSale = convertedRows.sales.get(r.rec.sourceRow)
+          const locked = convertedRows.sources.has(r.rec.sourceRow)
+          const convertedDone = conversionSale !== undefined && conversionSale.qty === r.sell?.qty
           // V9.68：先卖后买已按真实成交买回全部份额 → 单纯做T，不再挂回本链/挂钩标签
-          const pureT = r.sell !== null && isSimpleT(r.rec.sourceRow, ledger)
+          const pureT = r.sell !== null && !locked && isSimpleT(r.rec.sourceRow, ledger)
           // V9.69：显式底仓做T——不挂回本链/高位关联，只显示做T价差或剩余待买
           const isBaseT = r.sell?.strategyMode === 'baseT'
           const baseTSummary = isBaseT && r.sell ? baseTRowSummary(r.sell) : null
@@ -1210,7 +1261,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           // 点一下直接弹绑定面板（不用先开抽屉）；被挂的高位批次 → 「挂钩暂记 · 原目标 x」
           // V9.33：这条挂钩有异常（失效 / 超挂 / 挂不满）→ 标签变红，点进去看红条
           let hedgeTag: ReactNode = null
-          if (!pureT && !isBaseT && hedgeableRows.has(r.rec.sourceRow)) {
+          if (!locked && !pureT && !isBaseT && hedgeableRows.has(r.rec.sourceRow)) {
             const linked = hedgeOf.has(r.rec.sourceRow)
             const broken = hedgeIssues.has(r.rec.sourceRow)
             hedgeTag = (
@@ -1252,8 +1303,8 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           const holdingRow = (r.lot?.remainingQty ?? 0) > 0
           const chainObj = anchorChain ?? (memberChain && memberChain[0]) ?? null
           const sellFirstFlag = r.sell?.sellBeforeBuy === true || (r.sell?.ownLotCoverQty ?? 0) > 0
-          const kind = resolveTradeKind({ isBaseT, isSimpleT: pureT, isChain: !!chainObj, sellFirst: sellFirstFlag, holding: holdingRow })
-          const done = sellFirstFullyBought(r)
+          const kind = resolveTradeKind({ isBaseT: isBaseT || Boolean(conversionSale && (kindFilter === 'baseT' || !chainObj)), isSimpleT: pureT, isChain: !!chainObj, sellFirst: sellFirstFlag, holding: holdingRow })
+          const done = convertedDone || sellFirstFullyBought(r)
             ? true
             : isBaseT
             ? baseTDoneOf(r)
@@ -1308,19 +1359,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               no={recordNo.of(r.rec.sourceRow)}
               onClick={() => open(r)}
               // 自动归链后仍保留改挂入口；其它成员显示回本链标签。
-              extraTag={hedgeTag ?? chainTag}
+              extraTag={conversionSale ? <Tag size="small" variant="soft" color="app-teal">由回本链转入</Tag> : hedgeTag ?? chainTag}
               anim={anim}
               chain={pureT || isBaseT ? undefined : anchorChain ? 'anchor' : memberChain ? (isBranch ? 'branch' : 'member') : undefined}
-              profitCents={isBaseT ? baseTSummary?.profitCents ?? null : undefined}
+              profitCents={conversionSale?.profitCents ?? (isBaseT ? baseTSummary?.profitCents ?? null : undefined)}
               edited={editedRows.has(r.rec.sourceRow)}
-              baseTDone={baseTDoneOf(r)}
+              baseTDone={convertedDone || baseTDoneOf(r)}
               kind={kind}
               done={done}
               ordinalText={ordinalText}
+              restoredTargetPrices={r.lot ? restoredTargetPrices.get(r.lot.id) : undefined}
               // V9.106：所有条目左滑都露出「编辑」（与删除并排）；全部回补的底仓做T没有删除
               // （V9.79 起没有删除入口），只露编辑去改子单（见 TradeItem 的 onSwipeEdit）。
-              onSwipeEdit={() => open(r)}
-              onSwipeDelete={baseTDoneOf(r) ? undefined : () => {
+              onSwipeEdit={locked ? undefined : () => open(r)}
+              onSwipeDelete={locked || baseTDoneOf(r) ? undefined : () => {
                 // 行上左滑直接删/恢复：不必先打开详情抽屉。已删除行露出的是「恢复」。
                 if (r.rec.deletedAt) void onRestore(r.rec.sourceRow)
                 else void onDelete(r.rec.sourceRow)
@@ -1380,7 +1432,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         footer={
           current ? (
             <div className="row nowrap" style={{ gap: 8 }}>
-              {editing ? (
+              {currentConversions ? (
+                <span className="tiny muted" data-testid="chain-conversion-locked">底仓做T转换来源 · 历史成交已锁定</span>
+              ) : editing ? (
                 <>
                   <Button type="primary" data-emphasis="true" style={{ flex: 1 }} onClick={() => void save()}>保存</Button>
                   <Button onClick={() => setEditing(false)}>取消</Button>
@@ -1411,7 +1465,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       >
         {current && (
           <div className="stack">
-            {editing ? (
+            {editing && !currentConversions ? (
               <>
               {current.rec.buyPriceCents === null && draft.buyPrice && <BookingCheck check={editCheck} />}
               <div className="form-grid">
@@ -1473,6 +1527,12 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               </>
             ) : (
               <>
+                {currentConversions?.map(conversion => (
+                  <div className="hint-block" key={conversion.id} data-testid="chain-converted">
+                    <strong>底仓做T · 已完成</strong>
+                    <ChainConversionDetail conversion={conversion} rowLabel={recordNoLabelOf} />
+                  </div>
+                ))}
                 {currentPureT && (
                   <div className="hint-block" data-testid="simple-t-profit">
                     <strong>单纯做T · {signedMoney(currentPureTProfit)}</strong>
@@ -1595,11 +1655,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                               {price(t.priceCents)} × {qty(t.qty)}
                             </div>
                             <div className="t2">
-                              {t.autoGenerated ? '自动（E 列）' : '手动拆分'}
+                              {isRestoredBaseTTarget(t.id) ? '底仓做T恢复档' : t.autoGenerated ? '自动（E 列）' : '手动拆分'}
                               {` · 预期 ${signedMoney(t.expectProfitCents)}`}
                             </div>
                           </div>
-                          {!t.autoGenerated && (
+                          {!t.autoGenerated && !isRestoredBaseTTarget(t.id) && (
                             <Button
                               size="small"
                               danger
@@ -1877,7 +1937,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
 
                 {/* V9.26 先卖后买挂钩：裸卖未回补时人工指定未完成买单（V9.30 面板抽成 HedgeBinder）
                     V9.69：底仓做T不需要关联高位买单，只有回本链显示这个入口 */}
-                {!currentPureT && !currentBaseT && isHedgeable(current.rec, 0) && (
+                {!currentConversions && !currentPureT && !currentBaseT && isHedgeable(current.rec, 0) && (
                   <div className="divider-top" data-testid="hedge-section">
                     <div className="sec-head sm">
                       <strong>裸卖待挂钩</strong>
@@ -1901,21 +1961,29 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                     ]
                       .filter((c): c is RepairChain => Boolean(c))
                       .filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i)
-                      .map((c) => (
-                        <RepairChainCard key={c.id} chain={c} ledger={ledger} rowLabel={recordNoLabelOf} />
-                      ))}
-                    <ChainBinder
+                      .map((c) => {
+                        const preview = ledger.chainConversionPreviews.get(c.id)
+                        return (
+                          <div key={c.id} className="stack tight">
+                            <RepairChainCard chain={c} ledger={ledger} rowLabel={recordNoLabelOf} />
+                            {preview && ('conversion' in preview ? (
+                              <Button data-action="chain-conversion-preview" onClick={() => { setConversionError(''); setConversionPreview(preview.conversion) }}>转为底仓做T</Button>
+                            ) : <p className="tiny muted" data-testid="chain-conversion-unavailable">转为底仓做T · {preview.reason}</p>)}
+                          </div>
+                        )
+                      })}
+                    {!currentConversions && <ChainBinder
                       key={`chain-binder-${current.rec.sourceRow}`}
                       row={current.rec.sourceRow}
                       onAddToChain={startAddIntoChain}
-                    />
+                    />}
                   </div>
                 )}
 
                 <div className="divider-top" data-testid="related-executions">
                   <strong>关联成交</strong>
                   {ledger.sells.filter((v)=>v.lotId===current.lot?.id || v.sourceRow===current.rec.sourceRow).map((v)=><div key={v.id} className="line tiny"><span>{v.soldAt??'未填日期'} · 卖 {price(v.priceCents)} × {qty(v.qty)}{v.hedgedFromSellRow!==undefined?' · 挂钩分配':''}</span><span>{signedMoney(v.profitCents)}</span></div>)}
-                  {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny" data-exec-id={e.id}><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span><Button size="small" type="text" data-action="rebuy-exec-edit" onClick={()=>{setExecEditDelete(false);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>编辑</Button><Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={()=>{setExecEditDelete(true);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>删除</Button></div>)}
+                  {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny" data-exec-id={e.id}><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span>{!currentConversions && <><Button size="small" type="text" data-action="rebuy-exec-edit" onClick={()=>{setExecEditDelete(false);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>编辑</Button><Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={()=>{setExecEditDelete(true);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>删除</Button></>}</div>)}
                   {current.rec.soldLotId && <p className="tiny muted">来源批次：{current.rec.soldLotId.startsWith('lot:exec:')?'回补批次':recordNoLabelOf(Number(current.rec.soldLotId.replace('lot:','')))}</p>}
                 </div>
                 <div className="divider-top">
@@ -1981,6 +2049,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
 
       {/* V9.30 裸卖待挂钩弹层：行上标签点开，直接选未完成买单 → 绑定 */}
       <HedgeSheet sellRow={hedgeRow} onClose={() => setHedgeRow(null)} />
+
+      {conversionPreview && (
+        <Modal open title="确认转为底仓做T" typewriter={false} onClose={() => { if (!converting) setConversionPreview(null) }}
+          footer={<div className="row" style={{ gap: 8 }}>
+            <Button type="primary" disabled={converting} data-action="chain-conversion-confirm" onClick={() => void confirmChainConversion()}>确认转换</Button>
+            <Button disabled={converting} onClick={() => setConversionPreview(null)}>取消</Button>
+          </div>}>
+          <div className="stack tight">
+            <ChainConversionDetail conversion={conversionPreview} rowLabel={recordNoLabelOf} />
+            <p className="tiny muted">确认后整条链归为底仓做T，按上面的目标恢复待卖。历史账务照原成交保留，来源会锁定。此操作不可逆。</p>
+            {conversionError && <p role="alert" className="tiny">{conversionError}</p>}
+          </div>
+        </Modal>
+      )}
 
       <Modal
         open={adding}

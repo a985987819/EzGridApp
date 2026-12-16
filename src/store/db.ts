@@ -3,6 +3,7 @@ import type { BookingReceipt } from '../domain/booking'
 import type { DailySnapshot } from '../domain/dailySnapshot'
 import type {
   AuditLog,
+  ChainToBaseTConversion,
   ExtraBuyTarget,
   ExtraTarget,
   HedgeLink,
@@ -45,6 +46,7 @@ class GridTradingDB extends Dexie {
   chainLinks!: Table<RepairChainLink, string>
   bookingReceipts!: Table<BookingReceipt, string>
   dailySnapshots!: Table<DailySnapshot, string>
+  chainConversions!: Table<ChainToBaseTConversion, string>
 
   constructor() {
     super('grid-trading')
@@ -94,6 +96,7 @@ class GridTradingDB extends Dexie {
     this.version(11).stores({ bookingReceipts: 'id, &externalRef, stockName, at' })
     // V9.108：每日快照（只存本地，不进 JSON/Excel 备份 schema），主键是上海日期
     this.version(12).stores({ dailySnapshots: 'date' })
+    this.version(13).stores({ chainConversions: 'id, &chainId' })
   }
 }
 

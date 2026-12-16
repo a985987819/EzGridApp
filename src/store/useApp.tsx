@@ -38,8 +38,10 @@ import { importDiffFields, IMPORT_FIELD_LABEL, importFieldValue, planImport, typ
 import { prepareBackup } from '../domain/backup'
 import { formatImportIssue, validateImportRecords } from '../domain/importValidation'
 import { validateFinancialTotals } from '../domain/financialSafety'
+import { isConversionSource, isRestoredBaseTTarget, validateRestoredBaseTSales } from '../domain/chainToBaseT'
 import type {
   AuditLog,
+  ChainToBaseTConversion,
   ExtraTarget,
   ExtraBuyTarget,
   HedgeLink,
@@ -103,6 +105,7 @@ const LEDGER_TX_TABLES = () => [
   db.hedges,
   db.extraTargets,
   db.chainLinks,
+  db.chainConversions,
   db.buyTargets,
   db.auditLogs,
   db.bookingReceipts,
@@ -111,6 +114,10 @@ const LEDGER_TX_TABLES = () => [
   db.batches,
   db.meta,
 ]
+
+async function assertConversionSourcesEditable(rows: readonly number[], executions: readonly string[] = []) {
+  if (isConversionSource(await db.chainConversions.toArray(), rows, executions)) throw new Error('这笔成交是已转换底仓做T的来源，历史成交已锁定')
+}
 
 /** `sell:12` → 12；合成卖出（sell:hedged:* / sell:closed:*）与沙盒行认不出 → null */
 function sellRowOfExecId(id: string): number | null {
@@ -198,6 +205,7 @@ interface AppContextValue {
   addExtraTarget: (lotId: string, priceCents: number, qty: number) => Promise<void>
   saveGridLadder: (input: LadderInput, commandId: string) => Promise<void>
   setSellGridMode: (row: number, mode: GridMode) => Promise<void>
+  convertChainToBaseT: (preview: Omit<ChainToBaseTConversion, 'at'>) => Promise<void>
   removeExtraTarget: (id: string) => Promise<void>
   /** V9.50 卖单拆买：给一笔先卖后买拆出一档买入（超欠量由 ledger 截断） */
   addBuyTarget: (sellRow: number, priceCents: number, qty: number) => Promise<void>
@@ -259,6 +267,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [hedges, setHedges] = useState<HedgeLink[]>([])
   const [merges, setMerges] = useState<LotMergeLink[]>([])
   const [chainLinks, setChainLinks] = useState<RepairChainLink[]>([])
+  const [chainConversions, setChainConversions] = useState<ChainToBaseTConversion[]>([])
   const [bookingReceipts, setBookingReceipts] = useState<BookingReceipt[]>([])
   const [batches, setBatches] = useState<ImportBatch[]>([])
   const [deriveSellPrice, setDeriveSellPriceState] = useState(false)
@@ -323,7 +332,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onVisibility = () => { if (document.visibilityState === 'visible') run() }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { alive = false; document.removeEventListener('visibilitychange', onVisibility) }
-  }, [ready, records, stocks, audits, executions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, bookingReceipts, batches])
+  }, [ready, records, stocks, audits, executions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, chainConversions, bookingReceipts, batches])
 
   // 持久化到 localStorage（V9.28）：昨收跨会话保留，重开浏览器还在
   useEffect(() => {
@@ -353,6 +362,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setHedges(previous => same(previous, snapshot.hedges))
     setMerges(previous => same(previous, snapshot.merges))
     setChainLinks(previous => same(previous, snapshot.chainLinks))
+    setChainConversions(previous => same(previous, snapshot.chainConversions ?? []))
     setBookingReceipts(previous => same(previous, snapshot.bookingReceipts ?? []))
     setBatches(previous => same(previous, snapshot.batches))
     setDeriveSellPriceState(snapshot.settings.deriveSellPrice)
@@ -462,8 +472,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const ledger = useMemo(
     () =>
-      buildLedger(records, stocks, { deriveSellPrice, executions, plans, extraTargets, buyTargets, hedges, chainLinks }),
-    [records, stocks, deriveSellPrice, executions, plans, extraTargets, buyTargets, hedges, chainLinks],
+      buildLedger(records, stocks, { deriveSellPrice, executions, plans, extraTargets, buyTargets, hedges, chainLinks, chainConversions }),
+    [records, stocks, deriveSellPrice, executions, plans, extraTargets, buyTargets, hedges, chainLinks, chainConversions],
   )
 
   const recordNo = useMemo(() => buildRecordNoIndex(records), [records])
@@ -479,6 +489,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const plan = planImport(existing, p.records, p.absentFields ?? p.missingColumns, choices, tradeFacts(existing, await db.rebuyExecutions.toArray(), await db.bookingReceipts.toArray()))
       if (plan.conflicts.length) throw new Error(`还有 ${plan.conflicts.length} 行匹配不明确，请先在预览中选择来源`)
       const execs=await db.rebuyExecutions.toArray()
+      if (plan.updates.length) await assertConversionSourcesEditable(plan.updates.map(update => update.from.sourceRow))
       for(const u of plan.updates){
         if(activeDependents(u.from.sourceRow,existing,execs).length>0)throw new Error('导入将更改已有后续成交的记录，请先撤销后续成交再同步')
         const done=execs.filter((e)=>e.sellExecId===`sell:${u.from.sourceRow}`)
@@ -503,6 +514,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const nextRecords = new Map(existing.map(record => [record.sourceRow, record]))
       for (const record of fresh) nextRecords.set(record.sourceRow, record)
       for (const update of plan.updates) nextRecords.set(update.to.sourceRow, update.to)
+      const restoredSaleIssue = validateRestoredBaseTSales(await db.chainConversions.toArray(), [...nextRecords.values()])
+      if (restoredSaleIssue) throw new Error(restoredSaleIssue)
       const financialProblem = validateFinancialTotals([...nextRecords.values()], execs)
       if (financialProblem) throw new Error(financialProblem)
       await db.transaction('rw', db.records, db.batches, db.auditLogs, async () => {
@@ -545,6 +558,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const all=await db.records.toArray()
       const rows = all.filter((r) => r.batchId === batchId)
       const rowSet = new Set(rows.map((r) => r.sourceRow))
+      await assertConversionSourcesEditable([...rowSet])
       if (all.some(r => !rowSet.has(r.sourceRow) && r.nextRoundOfRow !== undefined && rowSet.has(r.nextRoundOfRow))) throw new Error('这批导入已有下一轮买入依赖，请先核对后续交易；不能回滚来源')
       const execs=await db.rebuyExecutions.toArray()
       if(rows.some((r)=>activeDependents(r.sourceRow,all,execs).some((child)=>!rows.some((v)=>v.sourceRow===child.sourceRow))))throw new Error('这批导入已有后续卖出，请先撤销后续成交')
@@ -639,6 +653,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const count = await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
       const current = await db.records.get(sourceRow)
       if (!current) throw new Error(`找不到第 ${sourceRow} 行`)
+      await assertConversionSourcesEditable([sourceRow])
       const strategyTargets = await db.extraTargets.toArray()
       if (strategySales(await db.records.toArray(), strategyTargets, await db.rebuyExecutions.toArray()).has(sourceRow)
         || strategyTargets.some(t=>t.strategy&&t.lotId===`lot:${sourceRow}`)) throw new Error('该记录参与拆档策略，原始字段保持只读；请先处理策略及后续成交')
@@ -655,6 +670,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const state=await currentLedger()
         const lot=state.ledger.lots.find((l)=>l.id===current.soldLotId)
         if(!lot || (record.soldQty??0)>lot.remainingQty+(current.soldQty??0))throw new Error('卖出数量超过来源批次可用量')
+        if (isRestoredBaseTTarget(current.soldTargetId)) {
+          const problem = validateRestoredBaseTSales(state.ledger.chainConversions, state.records.map(row => row.sourceRow === sourceRow ? record : row))
+          if (problem) throw new Error(problem)
+        }
       }
       if(activeDependents(sourceRow,await db.records.toArray(),await db.rebuyExecutions.toArray()).length>0 && changes.some((c)=>['buyPrice','buyQty','buyDate','soldQty','earlyBuyPrice'].includes(c.field))) {
         throw new Error('这笔已有后续成交，请先撤销后续成交再更正数量或买入信息')
@@ -688,6 +707,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
       const current = await db.records.get(sourceRow)
       if (!current) return
+      await assertConversionSourcesEditable([sourceRow])
       if ((await db.extraTargets.toArray()).some(t=>t.strategy&&(t.lotId===`lot:${sourceRow}`||t.strategy.sellRow===sourceRow))) throw new Error('该记录参与拆档/底仓做T策略，请先处理策略及后续依赖')
       const allRows = await db.records.toArray()
       if ((await db.bookingReceipts.toArray()).some(r => !r.voidedAt && r.recordRows.includes(sourceRow) && r.recordRows.length + r.executionIds.length > 1)) throw new Error('这行属于一次合并成交，请在管理 → 成交流水撤销整笔，不能只删除一份分配')
@@ -725,6 +745,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const state=await currentLedger()
         const lot=state.ledger.lots.find((l)=>l.id===current.soldLotId)
         if(!lot || lot.remainingQty<(current.soldQty??0))throw new Error('来源批次不存在或剩余不足，不能恢复这笔卖出')
+        if (isRestoredBaseTTarget(current.soldTargetId)) {
+          const problem = validateRestoredBaseTSales(state.ledger.chainConversions, state.records.map(row => row.sourceRow === sourceRow ? { ...row, deletedAt: null } : row))
+          if (problem) throw new Error(problem)
+        }
       }
       if(current.nextRoundOfRow!==undefined){
         const state=await currentLedger()
@@ -767,6 +791,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (invalid.length) throw new Error(formatImportIssue(invalid[0]))
         await db.records.add(record)
         if (options?.anchorRow !== undefined) {
+          await assertConversionSourcesEditable([options.anchorRow])
           const anchor = all.find(r => r.sourceRow === options.anchorRow && !r.deletedAt)
           if (!anchor || anchor.stockName !== record.stockName) throw new Error('回本链锚点已变化，请重新选择')
           const id = `chainlink:${anchor.sourceRow}`
@@ -980,6 +1005,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
         const exec = await db.rebuyExecutions.get(id)
         if (!exec) throw new Error('这笔回补成交不存在，请刷新后重试')
+        await assertConversionSourcesEditable([], [id])
         const lotId = `lot:exec:${id}`
         const records = await db.records.toArray()
         if (records.some((r) => r.soldLotId === lotId)) throw new Error('这笔回补已有后续卖出或软删除历史引用，请先撤销后续卖出再改')
@@ -1026,6 +1052,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
         const exec = await db.rebuyExecutions.get(id)
+        await assertConversionSourcesEditable([], [id])
         const children=(await db.records.toArray()).some((r)=>r.soldLotId===`lot:exec:${id}`)
         if(children)throw new Error('该回补批次已有卖出或软删除历史引用，不能撤销来源；请先核对后续卖出与历史')
         for (const t of await db.extraTargets.where('lotId').equals(`lot:exec:${id}`).toArray()) await db.extraTargets.delete(t.id)
@@ -1088,6 +1115,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
       const receipt = await db.bookingReceipts.get(id)
       if (!receipt || receipt.voidedAt) throw new Error('成交不存在或已撤销')
+      await assertConversionSourcesEditable(receipt.recordRows, receipt.executionIds)
       const all = await db.records.toArray(), execs = await db.rebuyExecutions.toArray()
       const affected = all.filter(r => receipt.recordRows.includes(r.sourceRow))
       if (affected.some(r => !r.soldLotId && r.buyPriceCents !== null && (r.buyQtyRaw ?? 0) > 0 && (r.soldQty ?? 0) > 0)) throw new Error('这笔含历史同行买卖，请在原明细核对更正；不能只撤销一个方向并影响另一方向')
@@ -1115,6 +1143,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setSellGridMode = async (row: number, mode: GridMode) => {
     await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
+      await assertConversionSourcesEditable([row])
       const records = await db.records.toArray(), targets = await db.extraTargets.toArray()
       const rec = records.find(r=>r.sourceRow===row&&!r.deletedAt)
       if (!rec || rec.soldLotId) throw new Error('只支持先卖后买的行；来源批次的子卖出请在拆档时选择模式')
@@ -1218,6 +1247,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const removeExtraTarget = useCallback(async (id: string) => {
     await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
+      if (isRestoredBaseTTarget(`target:${id}`)) throw new Error('这档待卖来自底仓做T转换，可改单和记成交')
       const target = await db.extraTargets.get(id)
       if (target?.strategy && (await db.records.toArray()).some(r => r.soldTargetId === `target:${id}`)) throw new Error('此策略档已有成交或撤销历史，保留来源不可删除；请只调整未占用份额')
       await db.extraTargets.delete(id)
@@ -1254,7 +1284,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       const link: HedgeLink = { id: `hedge:${sellRow}`, sellRow, items, at: Date.now() }
       if ((await db.extraTargets.toArray()).some(t=>t.strategy?.sellRow===sellRow)) throw new Error('此先卖单已启用底仓做T，固定关联原高位批次，不能再改高位关联')
-      await db.transaction('rw', db.hedges, db.auditLogs, async () => {
+      await db.transaction('rw', [db.hedges, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([sellRow])
         // V9.33：旧值写上一次的分配（改挂也能回溯），新值写这次的分配
         const prev = await db.hedges.get(`hedge:${sellRow}`)
         const fmt = (list: { row: number; qty: number }[]) =>
@@ -1273,7 +1304,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (sellRow: number) => {
       if ((await db.extraTargets.toArray()).some(t=>t.strategy?.sellRow===sellRow)) throw new Error('此先卖单已启用底仓做T，固定关联原高位批次，不能解除高位关联')
       const prev = (await currentLedger()).ledger.effectiveHedges.find((h) => h.sellRow === sellRow)
-      await db.transaction('rw', db.hedges, db.auditLogs, async () => {
+      await db.transaction('rw', [db.hedges, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([sellRow])
         // 空关联是明确的人工解除，避免重算时又自动挂回最高价批次。
         await db.hedges.put({ id: `hedge:${sellRow}`, sellRow, items: [], at: Date.now() })
         await db.auditLogs.add(
@@ -1345,6 +1377,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // V9.46：回本链归属。只写 chainLinks 表，records 一分不动——盈亏仍每次重算、纯派生。
+  const convertChainToBaseT = async (expected: Omit<ChainToBaseTConversion, 'at'>) => {
+    await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
+      const input = await readLedgerInputs()
+      const ledger = buildLedger(input.records, input.stocks, input.options)
+      if (ledger.chainConversions.some(item => item.chainId === expected.chainId)) throw new Error('这条回本链已转为底仓做T')
+      const preview = ledger.chainConversionPreviews.get(expected.chainId)
+      if (!preview || 'reason' in preview) throw new Error(preview?.reason ?? '这条回本链已变化，请重新打开明细')
+      if (JSON.stringify(preview.conversion) !== JSON.stringify(expected)) throw new Error('成交配对或恢复目标已变化，请重新核对预览')
+      const conversion = { ...preview.conversion, at: Date.now() }
+      const refreshed = buildLedger(input.records, input.stocks, { ...input.options, chainConversions: [...ledger.chainConversions, conversion] })
+      const totals = ['buyQty', 'sellQty', 'buyAmountCents', 'sellAmountCents', 'profitCents', 'netQty'] as const
+      if (totals.some(key => refreshed.totals[key] !== ledger.totals[key]) || refreshed.checks.some((check, index) => !check.ok && ledger.checks[index]?.ok)) {
+        throw new Error('转换后的账务核对不一致，整条回本链保持原样')
+      }
+      await db.chainConversions.add(conversion)
+      await db.auditLogs.add(audit(conversion.id, '回本链转底仓做T', conversion.chainId,
+        `${conversion.pairs.length} 笔配对 · ${conversion.qty} 股 · 价差 ${conversion.profitCents} 分`, 'chain', 'chain'))
+    })
+    await reloadRecords()
+  }
+
   const upsertChainLink = useCallback(
     async (anchorRow: number, memberRows: number[], closedAt: number | null) => {
       const anchor = await db.records.get(anchorRow)
@@ -1368,7 +1421,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const picked = [...new Set(memberRows.filter((r) => Number.isInteger(r) && r > 0 && r !== anchorRow))].sort(
         (a, b) => a - b,
       )
-      await db.transaction('rw', [db.records, db.chainLinks, db.auditLogs], async () => {
+      await db.transaction('rw', [db.records, db.chainLinks, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([anchorRow, ...picked])
         const prev = await db.chainLinks.get(`chainlink:${anchorRow}`)
         const all=await db.chainLinks.toArray()
         if(all.some((l)=>l.memberRows.includes(anchorRow)))throw new Error('链成员不能再作为另一条链的锚点')
@@ -1401,7 +1455,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (row: number) => {
       const hit = (await db.chainLinks.toArray()).find((l) => l.anchorRow === row || l.memberRows.includes(row))
       if (!hit) return
-      await db.transaction('rw', db.chainLinks, db.auditLogs, async () => {
+      await db.transaction('rw', [db.chainLinks, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([row])
         if (hit.anchorRow === row) {
           await db.chainLinks.delete(hit.id)
         } else {
@@ -1418,7 +1473,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const closeRepairChain = useCallback(
     async (anchorRow: number) => {
-      await db.transaction('rw', [db.records, db.chainLinks, db.auditLogs], async () => {
+      await db.transaction('rw', [db.records, db.chainLinks, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([anchorRow])
         const prev = await db.chainLinks.get(`chainlink:${anchorRow}`)
         await upsertChainLink(anchorRow, prev?.memberRows ?? [], Date.now())
         await db.auditLogs.add(audit(`chainlink:${anchorRow}`, '结束回本链', '进行中', '已结束', 'chain', 'chain'))
@@ -1430,7 +1486,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const reopenRepairChain = useCallback(
     async (anchorRow: number) => {
-      await db.transaction('rw', db.chainLinks, db.auditLogs, async () => {
+      await db.transaction('rw', [db.chainLinks, db.auditLogs, db.chainConversions], async () => {
+        await assertConversionSourcesEditable([anchorRow])
         const prev = await db.chainLinks.get(`chainlink:${anchorRow}`)
         if (!prev) return
         if (prev.memberRows.length === 0) await db.chainLinks.delete(prev.id)
@@ -1481,6 +1538,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       db.hedges.clear(),
       db.merges.clear(),
       db.chainLinks.clear(),
+      db.chainConversions.clear(),
       db.bookingReceipts.clear(),
     ]))
     setRecords([])
@@ -1493,6 +1551,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setHedges([])
     setMerges([])
     setChainLinks([])
+    setChainConversions([])
     // V9.57：清库时把拆分买入也清掉（原来只清表、忘了清内存，行号复用时旧档会静默套上）
     setBuyTargets([])
     setBasename('—')
@@ -1548,6 +1607,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // V9.46：回本链归属同样整表替换（老备份没有这段就清空）
         await db.chainLinks.clear()
         if (data.chainLinks) await db.chainLinks.bulkPut(data.chainLinks)
+        await db.chainConversions.clear()
+        if (data.chainConversions?.length) await db.chainConversions.bulkAdd(data.chainConversions)
         await db.bookingReceipts.clear()
         if (data.bookingReceipts) await db.bookingReceipts.bulkAdd(data.bookingReceipts)
         await db.auditLogs.clear()
@@ -1610,6 +1671,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addExtraTarget,
     saveGridLadder,
     setSellGridMode,
+    convertChainToBaseT,
     removeExtraTarget,
     addBuyTarget,
     removeBuyTarget,

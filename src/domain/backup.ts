@@ -16,6 +16,10 @@ import { DEFAULT_STOCKS } from './defaults'
 import { validateSnapshotRelations } from './snapshotRelations'
 import { validateFinancialTotals } from './financialSafety'
 import { CURRENT_BACKUP_SCHEMA_VERSION, isValidBackupSchemaVersion } from './backupSchemaPolicy'
+import { isPositiveInt, pairConversionSlices } from './chainToBaseT'
+import { isoToSerial } from './edit'
+import { serialToIso } from './defaults'
+import type { ChainToBaseTConversion } from './types'
 
 export interface BackupShape {
   schemaVersion?: number
@@ -33,6 +37,7 @@ export interface BackupShape {
   hedges?: unknown
   merges?: unknown
   chainLinks?: unknown
+  chainConversions?: unknown
   bookingReceipts?: unknown
 }
 
@@ -44,6 +49,30 @@ const isRow = (v: unknown): v is number => typeof v === 'number' && Number.isSaf
 const isNonNegative = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
 const isTime = (v: unknown): v is number => isNonNegative(v) && v <= 8640000000000000
 const NULLABLE_RECORD_FIELDS = ['buyDateSerial', 'buyPriceCents', 'buyQtyRaw', 'targetPriceCents', 'soldQty', 'sellDateSerial', 'earlyBuyPriceCents', 'rawProfitCents'] as const
+
+function checkConversions(values: unknown[]): string | null {
+  const date = (value: unknown) => typeof value === 'string' && serialToIso(isoToSerial(value)) === value
+  for (const [i, value] of values.entries()) {
+    const error = (reason: string) => `chainConversions[${i}] ${reason}`
+    if (!isObj(value) || !isRow(value.anchorRow) || value.id !== `chain-base-t:${value.anchorRow}` || value.chainId !== `chain:${value.anchorRow}` ||
+      typeof value.stockName !== 'string' || !value.stockName.trim() || !isTime(value.at) || !isPositiveInt(value.qty) || !Number.isSafeInteger(value.profitCents)) return error('转换身份、股数或金额不合法')
+    if (!Array.isArray(value.sellSlices) || !Array.isArray(value.buySlices) || !Array.isArray(value.pairs) || !Array.isArray(value.hedges)) return error('缺卖出、买回、配对或高位交割')
+    const validSlice = (slice: unknown): slice is Obj => isObj(slice) && isPositiveInt(slice.priceCents) && isPositiveInt(slice.qty) && isRow(slice.sourceRow) && date(slice.date)
+    if (!value.sellSlices.every(s => validSlice(s) && s.sellId === `sell:${s.sourceRow}` && typeof s.highLotId === 'string' && /^lot:\d+$/.test(s.highLotId) && isPositiveInt(s.targetPriceCents) && typeof s.targetDerived === 'boolean')) return error('卖出配对来源不合法')
+    if (!value.buySlices.every(b => validSlice(b) && typeof b.lotId === 'string' && (/^lot:exec:.+$/.test(b.lotId) || b.lotId === `lot:${b.sourceRow}`))) return error('买回配对来源不合法')
+    const conversion = value as unknown as ChainToBaseTConversion
+    const storedPairs = value.pairs
+    const pairs = pairConversionSlices(conversion.sellSlices, conversion.buySlices)
+    if (!pairs || pairs.length !== storedPairs.length || pairs.some((pair, j) => {
+      const stored = storedPairs[j]
+      return !isObj(stored) || Object.entries(pair).some(([key, expected]) => stored[key] !== expected)
+    }) ||
+      pairs.reduce((sum, p) => sum + p.qty, 0) !== value.qty || pairs.reduce((sum, p) => sum + p.profitCents, 0) !== value.profitCents) return error('配对顺序、日期、股数或价差不一致')
+    const problem = checkHedges(conversion.hedges)
+    if (problem) return error(problem)
+  }
+  return null
+}
 
 function checkRecords(records: unknown[]): string | null {
   for (let i = 0; i < records.length; i += 1) {
@@ -247,6 +276,7 @@ const TABLES: { key: keyof BackupShape; label: string; check: (list: unknown[]) 
   { key: 'hedges', label: '挂钩分配', check: checkHedges },
   { key: 'merges', label: '合并买单', check: checkMerges },
   { key: 'chainLinks', label: '回本链归属', check: checkChainLinks },
+  { key: 'chainConversions', label: '回本链转底仓做T', check: checkConversions },
   { key: 'batches', label: '导入批次', check: checkBatches },
   { key: 'auditLogs', label: '审计记录', check: checkAudits },
 ]
@@ -388,12 +418,13 @@ function checkReferences(data: BackupShape): string | null {
 /** 通过返回 null；不通过返回中文原因，恢复方直接抛错 */
 export function validateBackup(data: BackupShape): string | null {
   if (!isObj(data)) return '备份必须是对象'
-  if (data.schemaVersion === CURRENT_BACKUP_SCHEMA_VERSION) {
-    for (const key of [...TABLES.map(table => table.key), 'batches', 'auditLogs', 'bookingReceipts'] as const) {
-      if (!Array.isArray(data[key])) return `当前结构14缺少完整的 ${key} 表`
+  if (data.schemaVersion === 14 || data.schemaVersion === CURRENT_BACKUP_SCHEMA_VERSION) {
+    for (const key of [...TABLES.map(table => table.key), 'bookingReceipts'] as const) {
+      if (key === 'chainConversions' && data.schemaVersion === 14) continue
+      if (!Array.isArray(data[key])) return `当前结构${data.schemaVersion}缺少完整的 ${key} 表`
     }
-    if (!isObj(data.settings) || typeof data.settings.deriveSellPrice !== 'boolean') return '当前结构14缺少有效的计算设置 settings'
-    if (typeof data.exportedAt !== 'string' || !Number.isFinite(Date.parse(data.exportedAt))) return '当前结构14缺少有效的导出时间 exportedAt'
+    if (!isObj(data.settings) || typeof data.settings.deriveSellPrice !== 'boolean') return `当前结构${data.schemaVersion}缺少有效的计算设置 settings`
+    if (typeof data.exportedAt !== 'string' || !Number.isFinite(Date.parse(data.exportedAt))) return `当前结构${data.schemaVersion}缺少有效的导出时间 exportedAt`
     for (const [i, record] of (data.records as unknown[]).entries()) {
       if (!isObj(record)) return `records[${i}] 不是对象`
       for (const key of NULLABLE_RECORD_FIELDS) if (!(key in record) || record[key] === undefined) return `records[${i}] 缺少必需字段 ${key}（未知值须显式为 null）`
@@ -463,7 +494,7 @@ export function validateBackup(data: BackupShape): string | null {
     const totals = validateFinancialTotals(data.records as RawRecord[], Array.isArray(data.rebuyExecutions) ? data.rebuyExecutions : [])
     if (totals) return totals
   }
-  if ([...TABLES.map(table => table.key), 'batches', 'auditLogs'].every(key => Array.isArray(data[key as keyof BackupShape]))) {
+  if (TABLES.filter(table => table.key !== 'chainConversions').every(table => Array.isArray(data[table.key]))) {
     try { validateSnapshotRelations(data as unknown as LedgerSnapshot) }
     catch (error) { return error instanceof Error ? error.message : String(error) }
   }
@@ -477,6 +508,10 @@ export function prepareBackup(value: unknown): LedgerSnapshot {
   if (!isValidBackupSchemaVersion(version)) {
     if (typeof version === 'number' && Number.isSafeInteger(version) && version > CURRENT_BACKUP_SCHEMA_VERSION) throw new Error('备份版本高于当前程序，拒绝导入（P11）')
     throw new Error('备份结构版本不合法')
+  }
+  if (version === 14) {
+    const problem = validateBackup(value as BackupShape)
+    if (problem) throw new Error(problem)
   }
   if (!Array.isArray(value.records)) throw new Error('这不是完整备份：缺少交易记录表，拒绝混合恢复')
   let data: Obj = value

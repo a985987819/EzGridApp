@@ -26,6 +26,7 @@ const validSlice = (slice: ChainProfitSlice) => validPrice(slice.costCents) && N
 export function buildRewardProfit(
   sells: readonly SellExecution[],
   chainBuild: Pick<ChainBuildResult, 'chains' | 'profitSlices'>,
+  convertedQty: ReadonlyMap<string, number> = new Map(),
 ): RewardProfitRow[] {
   const rows = new Map<string, RewardProfitRow>()
   const rowFor = (stockId: string, stockName: string, priceCents: number) => {
@@ -44,7 +45,9 @@ export function buildRewardProfit(
     if (!sale.costComplete || sale.groupKey === null || sale.profitCents === null || !Number.isSafeInteger(sale.profitCents) || !validPrice(sale.costCents)) continue
     const row = rowFor(sale.stockId, sale.stockName, sale.costCents)
     row.rawProfitCents += sale.profitCents
-    row.grossProfitCents += sale.profitCents
+    const historical = sale.priceCents === null ? 0 : (sale.priceCents - sale.costCents) * (convertedQty.get(sale.id) ?? 0)
+    row.grossProfitCents += sale.profitCents - historical
+    row.chainLockedCents += historical
     eligibleSales.set(sale.id, row)
   }
 

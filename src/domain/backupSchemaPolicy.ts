@@ -10,10 +10,10 @@
  */
 
 /** 当前程序写出的备份结构版本 */
-export const CURRENT_BACKUP_SCHEMA_VERSION = 14
+export const CURRENT_BACKUP_SCHEMA_VERSION = 15
 
 /** 完整台账 Excel 能读的备份结构版本（台账「备份结构版本」白名单） */
-export const SUPPORTED_BACKUP_SCHEMA_VERSIONS: readonly number[] = [11, 12, 13, 14] as const
+export const SUPPORTED_BACKUP_SCHEMA_VERSIONS: readonly number[] = [11, 12, 13, 14, CURRENT_BACKUP_SCHEMA_VERSION]
 
 /** 结构版本本身合法（1 到当前版本，整数）——旧备份迁移入口用 */
 export function isValidBackupSchemaVersion(value: unknown): value is number {

@@ -1,22 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { prepareBackup, validateBackup } from './backup'
 import { DEFAULT_STOCKS } from './defaults'
+import { CURRENT_BACKUP_SCHEMA_VERSION } from './backupSchemaPolicy'
 import type { LedgerSnapshot } from './ledgerSnapshot'
 
 function validSnapshot(): LedgerSnapshot {
   return {
-    schemaVersion: 14, exportedAt: '2026-11-05T00:00:00.000Z', settings: { deriveSellPrice: false },
+    schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION, exportedAt: '2026-11-05T00:00:00.000Z', settings: { deriveSellPrice: false },
     stocks: structuredClone(DEFAULT_STOCKS),
     records: [{ sourceRow: 1, importKey: 'snapshot:1', stockName: '柳工', buyDateSerial: 46000,
       buyPriceCents: 500, buyQtyRaw: 500, qtyNeedsDerive: false, targetPriceCents: 700,
       targetNeedsDerive: false, soldQty: null, sellDateSerial: null, earlyBuyPriceCents: null, rawProfitCents: null }],
     batches: [], auditLogs: [], rebuyExecutions: [], plans: [], extraTargets: [], buyTargets: [],
-    hedges: [], merges: [], chainLinks: [], bookingReceipts: [],
+    hedges: [], merges: [], chainLinks: [], bookingReceipts: [], chainConversions: [],
   }
 }
 
 describe('当前快照的完整契约', () => {
-  it('结构14缺少必需交易字段必须拒绝，不能把不完整数据当成正常记录', () => {
+  it('当前结构缺少必需交易字段必须拒绝，不能把不完整数据当成正常记录', () => {
     const snapshot = validSnapshot()
     expect(validateBackup(snapshot)).toBeNull()
     snapshot.records = [{ sourceRow: 1, stockName: '柳工', importKey: 'incomplete' }] as typeof snapshot.records
@@ -54,7 +55,7 @@ describe('当前快照的完整契约', () => {
     const original = structuredClone(legacy)
     const snapshot = prepareBackup(legacy)
     expect(legacy).toEqual(original)
-    expect(snapshot).toMatchObject({ schemaVersion: 14, settings: { deriveSellPrice: false }, batches: [], rebuyExecutions: [], plans: [], bookingReceipts: [] })
+    expect(snapshot).toMatchObject({ schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION, settings: { deriveSellPrice: false }, batches: [], rebuyExecutions: [], plans: [], bookingReceipts: [], chainConversions: [] })
     expect(snapshot.records[0]).toMatchObject({ buyDateSerial: null, buyQtyRaw: null, soldQty: null, qtyNeedsDerive: false, targetNeedsDerive: false })
     expect(validateBackup(snapshot)).toBeNull()
     expect(() => prepareBackup({ ...legacy, settings: null })).toThrow()

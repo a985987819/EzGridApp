@@ -28,7 +28,7 @@ export interface TradingStatistics {
 
 /** 网格表现视图：正收益卖出 + 全部回补后的实际价差；不回写总账、回本链或奖励池。 */
 export function buildTradingStatistics(
-  ledger: Pick<Ledger, 'sells' | 'lots'>,
+  ledger: Pick<Ledger, 'sells' | 'lots'> & Partial<Pick<Ledger, 'chainConversions'>>,
   records: readonly RawRecord[],
   receipts: readonly BookingReceipt[] = [],
 ): TradingStatistics {
@@ -45,8 +45,25 @@ export function buildTradingStatistics(
     }
   }
   const grouped = new Map<string, StatisticsEvent>()
+  const convertedSales = new Map<string, number>()
+  const convertedBuys = new Map<string, number>()
+  for (const conversion of ledger.chainConversions ?? []) {
+    for (const buy of conversion.buySlices) convertedBuys.set(buy.lotId, (convertedBuys.get(buy.lotId) ?? 0) + buy.qty)
+    conversion.pairs.forEach((pair, index) => {
+      const sale = conversion.sellSlices[pair.sellIdx]
+      const buy = conversion.buySlices[pair.buyIdx]
+      convertedSales.set(sale.sellId, (convertedSales.get(sale.sellId) ?? 0) + pair.qty)
+      const id = `${conversion.id}:${index}`
+      grouped.set(id, { id, kind: 'baseT', stockName: conversion.stockName, sourceRows: [...new Set([sale.sourceRow, buy.sourceRow])],
+        date: sale.date, originalSoldAt: sale.date, qty: pair.qty, sellPriceCents: sale.priceCents, buyPriceCents: buy.priceCents,
+        sellAmountCents: sale.priceCents * pair.qty, buyAmountCents: buy.priceCents * pair.qty, profitCents: pair.profitCents })
+    })
+  }
   let pendingRebuyCount = 0, unpricedCount = 0
-  for (const sell of realSells) {
+  for (const original of realSells) {
+    const convertedQty = convertedSales.get(original.id) ?? 0
+    if (convertedQty >= original.qty) continue
+    const sell = convertedQty > 0 ? { ...original, qty: original.qty - convertedQty } : original
     const record = recordByRow.get(sell.sourceRow)!
     // repair 的低位后续卖出也继承 sellBeforeBuy 标记，但已完成的是正常买入后卖出。
     const lowRepairSale = sell.lotId !== null && lotById.get(sell.lotId)?.strategyOrigin?.mode === 'repair'
@@ -83,8 +100,15 @@ export function buildTradingStatistics(
     let date = sell.soldAt
     let buyAmountCents: number
     if (sellFirst) {
-      if ((sell.actualRebuyQty ?? 0) < sell.qty) { pendingRebuyCount++; continue }
-      const fills = sell.actualRebuyFills ?? []
+      if (!convertedQty && (sell.actualRebuyQty ?? 0) < sell.qty) { pendingRebuyCount++; continue }
+      let left = sell.qty
+      const actualFills = sell.actualRebuyFills ?? []
+      const fills = convertedQty ? actualFills.flatMap(fill => {
+        const qty = Math.min(left, Math.max(0, fill.qty - (convertedBuys.get(fill.sourceLotId) ?? 0)))
+        left -= qty
+        return qty ? [{ ...fill, qty }] : []
+      }) : actualFills
+      if (convertedQty && left > 0) { pendingRebuyCount++; continue }
       if (fills.reduce((sum, fill) => sum + fill.qty, 0) !== sell.qty || fills.some(fill => fill.priceCents === null)) {
         unpricedCount++; continue
       }

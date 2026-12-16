@@ -203,7 +203,7 @@ try {
   check('应该买入并列显示回本链已完成买入（右浅灰框）',mb.done.some(d=>d.text.includes('买 5.30 × 125')&&d.right==='2px rgb(244, 245, 246)'),mustBorders)
   check('全过程所有守恒检查通过',v.checks.length===0,JSON.stringify(v.checks))
   const restored=await act(`const {exportLedgerWorkbook,parseLedgerWorkbook}=await import('/src/io/ledgerWorkbook.ts');const {snapshotViews}=await import('/src/domain/ledgerSnapshot.ts');window.backup=JSON.parse(await testApp.exportBackup());const before=JSON.stringify(snapshotViews(backup));const parsed=await parseLedgerWorkbook(await exportLedgerWorkbook(backup));await testApp.resetAll();await testApp.restoreBackup(JSON.stringify(parsed.snapshot));return {differences:parsed.differences,same:JSON.stringify(snapshotViews(JSON.parse(await testApp.exportBackup())))===before,version:parsed.snapshot.schemaVersion}`)
-  check('JSON与完整Excel保留模式/来源/再拆历史，重复恢复账务一致',restored.same&&restored.version===14&&restored.differences.length===0,JSON.stringify(restored))
+  check('JSON与完整Excel保留模式/来源/再拆历史，重复恢复账务一致',restored.same&&restored.version===15&&restored.differences.length===0,JSON.stringify(restored))
   await act(`await testApp.restoreBackup(JSON.stringify(backup))`)
   check('恢复后仍保留原始两笔记录',await evaluate('JSON.stringify(testApp.records.filter(r=>r.sourceRow===h1||r.sourceRow===h2))===original'))
   // 保存最终12元卖出时只按真实5元成本计算，不重复加策略收益。

@@ -164,7 +164,7 @@ try {
   check('刷新后抽屉显示实际已用500元与剩余500元，不重复显示200奖励', await run(`(()=>{const e=document.querySelector('[role=dialog] [data-testid=level-profit]');return e.dataset.used==='50000'&&e.dataset.available==='50000'&&e.dataset.rewardQty==='100'})()`))
   await click('[aria-label="关闭"]')
   const exchange = await act(`const json=await rewardApp.exportBackup(),data=JSON.parse(json);const {exportLedgerWorkbook,parseLedgerWorkbook}=await import('/src/io/ledgerWorkbook.ts');const xlsx=await exportLedgerWorkbook(data),preview=await parseLedgerWorkbook(xlsx);window.rewardBackup=json;window.rewardXlsxSnapshot=preview.snapshot;return {schema:data.schemaVersion,jsonRecord:data.records.find(r=>r.sourceRow===${saved.sourceRow}),excelRecord:preview.snapshot.records.find(r=>r.sourceRow===${saved.sourceRow}),differences:preview.differences.length}`)
-  check('JSON结构14及完整Excel往返保留实际奖励股数和永久价组', exchange.schema === 14 && exchange.jsonRecord.profitRewardQty === 100 && exchange.excelRecord.profitRewardQty === 100 && exchange.excelRecord.profitRewardGroupKey === 'stock:T|500' && exchange.differences === 0, exchange)
+  check('JSON及完整Excel往返保留实际奖励股数和永久价组', exchange.schema === 15 && exchange.jsonRecord.profitRewardQty === 100 && exchange.excelRecord.profitRewardQty === 100 && exchange.excelRecord.profitRewardGroupKey === 'stock:T|500' && exchange.differences === 0, exchange)
   await act(`await rewardApp.restoreBackup(JSON.stringify(rewardXlsxSnapshot))`)
   check('完整Excel恢复后奖励余额仍精确500元，不可重复领用', (await group()).usedProfitCents === 50000)
   const tailReceipt = await act(`const row=(await rewardNext()).find(r=>r.rows.includes(2));return await rewardApp.recordBuySuggestion([{kind:'next',id:row.key,row:2,qty:row.qty}],row.qty,500,'2026-10-25')`)
