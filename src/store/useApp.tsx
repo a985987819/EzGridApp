@@ -23,8 +23,8 @@ import { centsToYuan } from '../domain/money'
 import { deriveSecid, marketCloseWindow } from '../domain/prevClose'
 import { sanitizeAutoCloseSession, type AutoCloseMeta, type QuoteSession } from '../domain/quoteSession'
 import { useAutoPreviousClose, type PreviousCloseCoordinator } from '../ui/useAutoPreviousClose'
-import { describeDailySnapshotChange, type DailySnapshot } from '../domain/dailySnapshot'
-import { listDailySnapshots, syncDailySnapshot } from './dailySnapshot'
+import { describeDailySnapshotChange, type DailySnapshotInfo } from '../domain/dailySnapshot'
+import { listDailySnapshots, readDailySnapshot, syncDailySnapshot } from './dailySnapshot'
 import { serialToIso } from '../domain/defaults'
 import { buildLedger, stripAccountPrefix } from '../domain/ledger'
 import { buildLadder, strategySales, type GridMode, type LadderInput } from '../domain/gridStrategy'
@@ -225,7 +225,9 @@ interface AppContextValue {
   uiSkin: UiSkin
   setUiSkin: (skin: UiSkin) => Promise<void>
   /** V9.108：每日快照（本地，不进备份文件） */
-  dailySnapshots: DailySnapshot[]
+  dailySnapshots: DailySnapshotInfo[]
+  readDailySnapshot: typeof readDailySnapshot
+  dailySnapshotError: string
   reloadDailySnapshots: () => Promise<void>
   ordersSession: OrdersSession
   patchOrdersSession: (p: Partial<OrdersSession> | ((session: OrdersSession) => Partial<OrdersSession>)) => void
@@ -288,7 +290,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lastBackupAt, setLastBackupAt] = useState<number | null>(null)
   const [systemFont, setSystemFontState] = useState(false)
   const [uiSkin, setUiSkinState] = useState<UiSkin>('animal')
-  const [dailySnapshots, setDailySnapshots] = useState<DailySnapshot[]>([])
+  const [dailySnapshots, setDailySnapshots] = useState<DailySnapshotInfo[]>([])
+  const [dailySnapshotError, setDailySnapshotError] = useState('')
   const [ordersSession, setOrdersSession] = useState<OrdersSession>(loadOrdersSession)
   const quoteSecids = useMemo(() => Object.fromEntries(stocks.flatMap(stock => {
     const secid = deriveSecid(stock.code)
@@ -313,8 +316,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const run = () => {
       void syncDailySnapshot().then(async (result) => {
         if (!alive) return
-        setDailySnapshots(await listDailySnapshots())
+        const list = await listDailySnapshots()
         if (!alive) return
+        setDailySnapshots(list)
+        setDailySnapshotError('')
         if (result.kind === 'baseline' || result.kind === 'created' || result.kind === 'updated') {
           notificationOpen({
             message: result.kind === 'baseline' ? '已保存今日快照' : '每日快照已更新',
@@ -325,14 +330,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           })
         }
       }).catch((error: unknown) => {
-        if (alive) console.warn('每日快照同步失败', error)
+        if (!alive) return
+        setDailySnapshotError(error instanceof Error ? error.message : '无法保存快照，请检查设备空间')
+        void reloadDailySnapshots().catch(() => undefined)
       })
     }
     run()
     const onVisibility = () => { if (document.visibilityState === 'visible') run() }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { alive = false; document.removeEventListener('visibilitychange', onVisibility) }
-  }, [ready, records, stocks, audits, executions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, chainConversions, bookingReceipts, batches])
+  }, [ready, records, stocks, audits, executions, plans, extraTargets, buyTargets, hedges, merges, chainLinks, chainConversions, bookingReceipts, batches, deriveSellPrice, reloadDailySnapshots])
 
   // 持久化到 localStorage（V9.28）：昨收跨会话保留，重开浏览器还在
   useEffect(() => {
@@ -1694,6 +1701,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     systemFont,
     uiSkin,
     dailySnapshots,
+    readDailySnapshot,
+    dailySnapshotError,
     reloadDailySnapshots,
     ordersSession,
     patchOrdersSession,

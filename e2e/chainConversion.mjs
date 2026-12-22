@@ -80,12 +80,12 @@ try {
     (await rejected(`await conversionApp.softDelete(${saleRow})`)).includes('历史成交已锁定') &&
     (await rejected(`await conversionApp.editRebuy(afterConversion.rebuyExecutions[0].id, { qty: 600, priceCents: 1200, dateIso: '2026-01-10' })`)).includes('历史成交已锁定'))
 
-  await until(`(await (await import('/src/store/db.ts')).db.dailySnapshots.toArray()).some(snapshot => snapshot.data.chainConversions?.length === 1)`)
+  await until(`(async()=>{const m=await import('/src/store/dailySnapshot.ts');const [row]=await m.listDailySnapshots();return row && (await m.readDailySnapshot(row.date)).chainConversions?.length===1})()`)
   const restored = await run(`
     const app = window.conversionApp
-    const { db } = await import('/src/store/db.ts')
+    const { listDailySnapshots, readDailySnapshot } = await import('/src/store/dailySnapshot.ts')
     const { exportLedgerWorkbook, parseLedgerWorkbook } = await import('/src/io/ledgerWorkbook.ts')
-    const convertedSnapshot = (await db.dailySnapshots.toArray()).find(snapshot => snapshot.data.chainConversions?.length === 1)
+    const convertedSnapshot = await readDailySnapshot((await listDailySnapshots())[0].date)
     const data = window.afterConversion
     const xlsx = await parseLedgerWorkbook(await exportLedgerWorkbook(data))
     const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ?
@@ -97,7 +97,7 @@ try {
     const json = sameConversion(JSON.parse(await app.exportBackup()))
     await app.restoreBackup(JSON.stringify(xlsx.snapshot))
     const excel = sameConversion(JSON.parse(await app.exportBackup()))
-    await app.restoreBackup(JSON.stringify(convertedSnapshot.data))
+    await app.restoreBackup(JSON.stringify(convertedSnapshot))
     const daily = sameConversion(JSON.parse(await app.exportBackup()))
     return { noConversion, json, excel, daily, differences: xlsx.differences }
   `)

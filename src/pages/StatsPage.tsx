@@ -82,9 +82,14 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
     </div>
   )
   const datedMonths = statistics.monthly.filter(m => !m.dateMissing)
-  const newestFirst = [...datedMonths].reverse()
-  const recentMonths = newestFirst.slice(0, 6)
-  const olderMonths = newestFirst.slice(recentMonths.length)
+  const currentYear = shanghaiTodayIso().slice(0, 4)
+  const monthsByYear = new Map<string, typeof datedMonths>()
+  for (const month of [...datedMonths].reverse()) {
+    const year = month.month.slice(0, 4)
+    const group = monthsByYear.get(year) ?? []
+    group.push(month)
+    monthsByYear.set(year, group)
+  }
   return (
     <div className="stack stats-page">
       <div className="page-title">
@@ -133,14 +138,13 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
           <div className="empty-box">尚无盈利卖出或已完成回补</div>
         ) : (
           <div className="data-block">
-            {recentMonths.map(monthRow)}
-            {statistics.monthly.filter(m => m.dateMissing).map(monthRow)}
-            {olderMonths.length > 0 && (
-              <details className="stats-more">
-                <summary>更早的 {olderMonths.length} 个月</summary>
-                {olderMonths.map(monthRow)}
+            {[...monthsByYear].map(([year, months]) => (
+              <details key={year} className="stats-more stats-year" data-month-year={year} open={year === currentYear}>
+                <summary><strong>{year} 年</strong> <span className="tiny muted">{months.length} 个月</span></summary>
+                {months.map(monthRow)}
               </details>
-            )}
+            ))}
+            {statistics.monthly.filter(m => m.dateMissing).map(monthRow)}
           </div>
         )}
       </Card>
@@ -281,7 +285,7 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
     [statistics.monthly, panel],
   )
 
-  // 按天聚合：一个格子一条「左当日总盈利 / 右成交笔数」（V9.7 修正口径）
+  // 按天聚合：一个格子统一「上当日总盈利 / 下成交笔数」（V9.7 修正口径）
   const events = useMemo(() => {
     return statistics.daily.filter(b => !b.dateMissing).map(b => ({
       start: b.day,

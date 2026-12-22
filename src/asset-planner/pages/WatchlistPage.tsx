@@ -2,7 +2,7 @@
 // 自选基金列表页
 // ============================================================
 
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, Pencil, Trash2, Search, Star, Upload, Download } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useCategories } from '@/hooks/useCategories';
@@ -10,6 +10,7 @@ import { importWatchlistFromFile } from '@/lib/watchlistImport';
 import { exportWatchlistToFile } from '@/lib/watchlistExport';
 import type { WatchlistItem } from '@/types';
 import { PageHeader, EmptyState } from '@/components/ui/Common';
+import { FilePicker } from '../../ui/FilePicker';
 import { Modal } from '@/components/ui/Modal';
 
 interface WatchlistForm {
@@ -38,7 +39,6 @@ export default function WatchlistPage() {
   const [form, setForm] = useState<WatchlistForm>(emptyForm);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // 品类 Tab（全部 + 有条目的品类，按品类管理顺序）
   const categoryTabs = useMemo(() => {
@@ -80,11 +80,7 @@ export default function WatchlistPage() {
     });
   }, [watchlist, search, activeCategory, categories]);
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
+  const handleFileChange = async (file: File) => {
     setImporting(true);
     try {
       const r = await importWatchlistFromFile(file);
@@ -164,17 +160,11 @@ export default function WatchlistPage() {
         subtitle="预先维护关注的基金/股票，添加资产时可直接选择"
         action={
           <div className="flex gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".xlsx"
-              className="hidden"
-              onChange={handleFileChange}
-            />
-            <button onClick={() => fileInputRef.current?.click()} disabled={importing} className="btn-secondary text-sm">
+            <FilePicker id="watchlist-file-input" label="导入自选 Excel" format="xlsx"
+              disabled={importing} onFile={handleFileChange} className="btn-secondary text-sm">
               <Upload size={16} />
-              导入
-            </button>
+              {importing ? '读取中' : '导入'}
+            </FilePicker>
             <button
               onClick={handleExport}
               disabled={exporting || watchlist.length === 0}

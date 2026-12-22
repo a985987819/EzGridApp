@@ -19,12 +19,23 @@ export function buyDateOf(r: TradeRow): string | null {
 
 /** 行上的卖出日期（可空） */
 export function sellDateOf(r: TradeRow): string | null {
-  return r.sell?.soldAt ?? null
+  return r.sell?.soldAt ?? ((r.rec.soldQty ?? 0) > 0 ? serialToIso(r.rec.sellDateSerial) : null)
+}
+
+/** 与日期区间筛选一致，优先显示卖出日，其次为买入日。 */
+export function tradeDate(r: TradeRow): string | null {
+  return sellDateOf(r) ?? buyDateOf(r)
+}
+
+export function tradeLabel(r: TradeRow): string {
+  const sold = r.sell !== null || (r.rec.soldQty ?? 0) > 0
+  const p = sold ? r.sell?.priceCents ?? r.rec.targetPriceCents : r.rec.buyPriceCents
+  const q = sold ? r.sell?.qty ?? r.rec.soldQty : r.lot?.qty ?? r.rec.buyQtyRaw
+  return `${tradeDate(r) ?? '日期未填'} · ${sold ? '卖' : '买'} ${price(p)} × ${qty(q)} 股`
 }
 
 export function TradeItem({
   row,
-  no,
   onClick,
   extraTag,
   anim,
@@ -39,8 +50,6 @@ export function TradeItem({
   onSwipeEdit,
 }: {
   row: TradeRow
-  /** 第几笔（V9.43 统一身份：导入与应用内新增一样） */
-  no?: number | null
   onClick?: () => void
   /** 追加到标签行的页内标签（明细页的挂钩状态等；hover 预览不传） */
   extraTag?: ReactNode
@@ -81,9 +90,12 @@ export function TradeItem({
   onSwipeEdit?: () => void
 }) {
   const { rec, lot, sell } = row
+  const buyDate = buyDateOf(row)
+  const sellDate = sellDateOf(row)
+  const date = tradeDate(row)
   const deleted = Boolean(rec.deletedAt)
   const holding = (lot?.remainingQty ?? 0) > 0
-  const awaitingBuy = !holding && sell?.rebuyStatus === 'pending'
+  const awaitingBuy = !done && !holding && sell?.rebuyStatus === 'pending'
   const buyP = rec.soldLotId ? null : rec.buyPriceCents
   const buyQ = lot ? lot.qty : rec.buyQtyRaw ?? 0
   // V9.26.1 状态区分：文字一律默认色；待卖（红）/待买（蓝）用左边框 + 右下角挂单角标表达
@@ -219,7 +231,9 @@ export function TradeItem({
       data-chain={chain}
     >
       <div className="head">
-        <Tag size="small" variant="soft">{no == null ? '记录' : `第 ${no} 笔`}</Tag>
+        {date
+          ? <time className="trade-date num" dateTime={date}>{sellDate ? '卖出' : '买入'} {date}</time>
+          : <span className="trade-date muted">日期未填</span>}
         <span className="name">{rec.stockName}</span>
         <span className="trade-result">
           {done && <span className="trade-done" data-testid="trade-done" role="img" aria-label="已完成" title="已完成">✅</span>}
@@ -267,16 +281,9 @@ export function TradeItem({
           )}
         </span>
       </div>
-      {/* V9.97：只显示已经发生的日期，未发生的日期不出现（未完成不会有对应日期） */}
-      {(buyDateOf(row) !== null || sellDateOf(row) !== null) && (
+      {buyDate && sellDate && (
         <div className="dates num">
-          {buyDateOf(row) !== null && (
-            <span>{rec.soldLotId ? '来源买入' : '买入'} <b>{buyDateOf(row)}</b></span>
-          )}
-          {buyDateOf(row) !== null && sellDateOf(row) !== null && <span className="sep" aria-hidden />}
-          {sellDateOf(row) !== null && (
-            <span>卖出 <b>{sellDateOf(row)}</b></span>
-          )}
+          <span>{rec.soldLotId ? '来源买入' : '买入'} <b>{buyDate}</b></span>
         </div>
       )}
       <div className="tag-row">

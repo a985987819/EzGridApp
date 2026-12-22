@@ -65,7 +65,7 @@ try {
   await until(`document.querySelectorAll('.trade-item').length === 62`)
   check('320px 所有完成行的 ✅ 与盈亏都能完整显示', await evaluate(`(() => {
     const marks = [...document.querySelectorAll('.trade-item [data-testid="trade-done"]')]
-    return marks.length === 27 && marks.every(el => {
+    return marks.length === 29 && marks.every(el => {
       const mark = el.getBoundingClientRect()
       const profit = el.nextElementSibling.getBoundingClientRect()
       const name = el.closest('.head').querySelector('.name').getBoundingClientRect()

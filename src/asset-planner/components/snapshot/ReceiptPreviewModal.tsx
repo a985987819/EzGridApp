@@ -73,7 +73,8 @@ export function ReceiptPreviewModal({ open, onClose, snapshot }: ReceiptPreviewM
   };
 
   const handleSaveSnapshot = () => {
-    createDailySnapshot();
+    try { createDailySnapshot(); }
+    catch (e) { alert(e instanceof Error ? e.message : '保存失败，请检查剩余空间'); return; }
     setSaved(true);
     window.setTimeout(() => {
       setSaved(false);

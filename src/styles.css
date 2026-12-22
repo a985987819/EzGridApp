@@ -432,6 +432,13 @@ button { font-family: inherit; }
 .trade-swipe[data-swiping='1'] .trade-item { box-shadow: 0 6px 20px rgba(63, 45, 18, 0.16); }
 .trade-item .head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .trade-item .head .name { font-weight: 700; font-size: 15px; }
+.trade-item .trade-date { font-size: 11.5px; color: var(--animal-text-color-secondary, #806f5c); white-space: nowrap; }
+@media (max-width: 360px) {
+  .trade-item .head { gap: 4px; }
+  .trade-item .trade-date { font-size: 10.5px; }
+  .trade-item .head .name { font-size: 13px; }
+  .trade-item .head .profit { font-size: 14px; }
+}
 .trade-item .mid { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .trade-item .path { font-size: 12.5px; font-weight: 400; color: var(--animal-text-color-secondary, #9f927d); }
 /* V9.94：只把「这一笔原本干了什么」加粗正黑；目标用浅色细体，状态交给颜色 chip */
@@ -486,9 +493,58 @@ button { font-family: inherit; }
 .order-details summary { line-height: 32px; width: fit-content; white-space: nowrap; }
 .order-details > div { clear: both; padding-block: 3px; }
 .orders-swipe-area .sec-sub { margin-left: auto; }
-.orders-quote, .orders-limits { gap: 4px; }
-.orders-quote button, .orders-limits button { padding-inline: 6px; }
+.orders-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.orders-quote label { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.orders-quote input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding-inline: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: #fffdf7;
+  color: inherit;
+  text-align: center;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+.orders-quote input:focus { outline: 2px solid var(--animal-primary-color, #19c8b9); }
+.orders-quote b { font-size: 14px; }
+.quote-refresh {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #e4f2ec;
+  color: #14796b;
+  cursor: pointer;
+}
+.quote-refresh svg { width: 18px; height: 18px; }
+.quote-refresh[data-state='success'] svg { stroke-width: 3; }
+.quote-refresh[data-state='error'] { color: #c13b30; background: #fce9e5; }
+@keyframes quote-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .quote-refresh[data-state='loading'] svg { animation: quote-spin .85s linear infinite; }
+}
+@media (max-width: 400px) {
+  .orders-setup > [class*='animal-card-'],
+  html[data-ui-skin='antd'] .orders-setup .ant-card .ant-card-body { padding-inline: 12px; }
+}
 @media (max-width: 360px) {
+  .orders-quote { gap: 4px; font-size: 11px; }
+  .orders-quote b { font-size: 12px; }
+  .orders-quote input { font-size: 13px; padding-inline: 1px; }
   .orders-swipe-area .data-block { padding-inline: 6px; }
   .order-row .acts button { padding-inline: 7px; }
   .order-row .acts [data-action="view-sources"] { padding-inline: 4px; }
@@ -1070,6 +1126,8 @@ button { font-family: inherit; }
 }
 .stat-link .left { margin-right: auto; }
 .stats-more > summary { padding-block: 7px; font-size: 13px; }
+.stats-year + .stats-year { border-top: 1px solid var(--line); }
+.stats-year > summary span { margin-left: 6px; }
 .stats-more p { margin: 0 0 4px; }
 .trend-chart {
   display: flex;
@@ -1379,8 +1437,18 @@ button { font-family: inherit; }
 /* 金额型指标：字号收一档 + 不换行，避免「+」被挤到单独一行 */
 .metrics .v.money { font-size: 14.5px; white-space: nowrap; letter-spacing: -0.01em; }
 
-/* 排序平铺 chips（V9.4）：复用 filter-chips 样式，自己占一行 */
-.sort-chips { margin-top: 8px; }
+.trades-title { align-items: center; flex-wrap: wrap; }
+.trades-title p { white-space: nowrap; }
+.trade-export-actions { padding: 4px 0 10px; }
+.trades-filters .trade-quick { margin-top: 0; align-items: center; }
+.trade-quick label { margin-left: auto; gap: 5px; font-size: 12px; }
+.filter-chips.scroll.sort-chips { margin-top: -4px; padding-bottom: 0; }
+.sort-chips .filter-chip { justify-content: center; padding-inline: 8px; }
+@media (max-width: 360px) {
+  .trades-title { gap: 4px; }
+  .trades-title button, .trade-quick .filter-chip { padding-inline: 7px; }
+  .sort-chips .filter-chip { padding-inline: 5px; }
+}
 
 /* 概览三格：可点击看构成（移动端没有悬停） */
 .metrics .metric-cell {
@@ -1470,7 +1538,7 @@ button { font-family: inherit; }
   color: var(--animal-error-color, #e05a5a);
   background: transparent;
 }
-/* 状态 chips 单行横滑：7 颗在 390px 下不换行，吸顶高度省一行 */
+/* 排序等单行选项在窄屏上可横滑。 */
 .filter-chips.scroll {
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -1479,8 +1547,7 @@ button { font-family: inherit; }
 .filter-chips.scroll::-webkit-scrollbar { display: none; }
 .filter-chips.scroll > * { flex: 0 0 auto; }
 
-.trade-filter-tools { margin-top: 10px; }
-.trade-filter-tools p, .trade-source-selection p { margin: 5px 0 0; line-height: 1.5; }
+.trade-range-filter p { margin: 5px 0 0; line-height: 1.5; }
 
 /* V9.69 先卖后买模式滑块：默认左侧回本链（蓝），右侧底仓做T（红）。 */
 .sell-mode-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
@@ -1509,11 +1576,10 @@ button { font-family: inherit; }
 }
 .trade-filter-error { color: var(--animal-error-color, #c54747); }
 .trade-range-filter { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
-.trade-range-filter summary { font-size: 12px; cursor: pointer; }
-.trade-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.trade-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .trade-range-fields label { min-width: 0; font-size: 11px; }
 .trade-range-fields label > span { display: block; margin-bottom: 4px; }
-.trade-range-filter form > .row { margin-top: 8px; }
+.trade-range-filter > .row { margin-top: 8px; }
 .trade-source-selection { padding: 9px 10px; margin-top: 10px; background: #f2f6ec; border: 1px solid #d2dfc8; border-radius: 12px; }
 .trade-source-chips { max-height: 120px; overflow-y: auto; }
 .trade-source-chips .filter-chip { max-width: 100%; overflow-wrap: anywhere; }
@@ -1769,19 +1835,19 @@ button { font-family: inherit; }
 /* V9.26 挂钩编辑器：候选行右端的股数输入 */
 .data-block .line .hedge-qty { width: 92px; flex: 0 0 auto; }
 /* V9.7：日历事件条撑满格宽（库里 chip 是收缩布局），聚合条才能左右分布 */
-/* V9.13：统计条占格子高度一半——bar-top 库里已算到格子垂直中点，从这起落到格底 */
+/* V9.13：统计条从格子垂直中点上方一点开始，给底仓做T的第三行留出完整高度 */
 [class*='animal-event-'] {
   left: calc(var(--animal-calendar-bar-left, 0px) - 6px);
   width: calc(var(--animal-calendar-bar-width, 100%) + 12px);
-  top: var(--animal-calendar-bar-top, 0px);
-  height: calc(var(--animal-calendar-cell-height) / 2);
+  top: calc(var(--animal-calendar-bar-top, 0px) - 5px);
+  height: calc(var(--animal-calendar-cell-height) / 2 + 5px);
   transform: none;
   display: flex;
   align-items: stretch;
   line-height: normal;
-  padding: 3px 4px;
+  padding: 2px 4px;
 }
-/* 日历格内的按天聚合条（V9.7）：左合计金额 / 右成交数量 */
+/* 日历格内的按天聚合条（V9.7）：上累计金额 / 下成交笔数 */
 .cal-day-stat {
   display: flex;
   flex-direction: column;
@@ -1790,8 +1856,10 @@ button { font-family: inherit; }
   gap: 1px;
   width: 100%;
   min-width: 0;
+  line-height: 1.05;
 }
 .cal-day-stat .amt {
+  flex: 0 0 auto;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1806,6 +1874,7 @@ button { font-family: inherit; }
 }
 /* V9.80：底仓做T的第三行改为「当日做T已回补盈利」，金额格式与常规订单一致（跟随当日盈亏色，不再固定红色） */
 .cal-day-stat .bt {
+  flex: 0 0 auto;
   color: inherit;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1899,7 +1968,9 @@ button { font-family: inherit; }
 [data-reveal='shown'] { opacity: 1; translate: none; }
 details > summary { cursor: pointer; }
 details > summary::marker { color: #9f927d; }
-details[data-opening='true'] { overflow: hidden; }
+details[data-opening] { overflow: hidden; }
+/* clip 只裁切高度，保持明细跨过右浮动的操作区，避免股数在动画中换行。 */
+.order-details[data-opening] { overflow: clip; }
 details:focus-within { scroll-margin-top: 64px; }
 /* 短暂高亮独立于滚入位移；不要为整页列表永久保留will-change图层。 */
 [data-reveal][data-anim='new'] { opacity: 1; translate: none; }
@@ -2058,19 +2129,6 @@ body button:not(#asset-planner-root button):focus-visible { outline: 2px solid #
 .metrics > .metric-cell { background-color: #fffdf7; border-right: none; }
 .app-select-panel { padding-bottom: 7px; }
 .app-select-option + .app-select-option { margin-top: 5px; }
-/* 参考价作为可展开的摘要，规则说明不占用挂单列表的空间。 */
-.buy-reference summary { font-size: 12px; }
-.buy-reference-values {
-  display: inline-grid;
-  vertical-align: middle;
-  width: calc(100% - 18px);
-  grid-template-columns: 1fr 1fr 1.55fr;
-  text-align: center;
-}
-.buy-reference-values > span { display: grid; gap: 2px; }
-.buy-reference-values .k { font-size: 11px; color: var(--animal-text-color-secondary, #9f927d); }
-.buy-reference-values b { font-size: 14px; overflow-wrap: anywhere; }
-.buy-reference p { margin: 8px 0 0; }
 @media (max-width: 420px) {
   .stats-calendar-widget > [class*='animal-header-'] { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
   .stats-calendar-widget [class*='animal-monthLabel-'] { grid-column: 1 / -1; grid-row: 1; justify-self: center; white-space: nowrap; }
@@ -2155,3 +2213,5 @@ html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body > .tree-wrap
 .daily-snapshot-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--block-bg); }
 .daily-snapshot-info { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .daily-snapshot-change { font-size: 12px; color: var(--animal-text-color-secondary); }
+.import-drop, .file-picker-block { display: block; }
+.file-picker:focus-within { outline: 2px solid var(--teal, #13877a); outline-offset: 2px; }

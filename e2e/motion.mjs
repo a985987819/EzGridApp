@@ -209,7 +209,7 @@ try {
   await nav('trades')
   await click('[data-action="hide-done"]')
   await pause(250)
-  check('缺少View Transition时导航与筛选仍正常', await run(`location.hash.includes('showDone=1') && document.querySelectorAll('.trade-item').length===62 && document.querySelectorAll('.trade-item [data-testid=trade-done]').length===27 && !document.documentElement.dataset.transition`))
+  check('缺少View Transition时导航与筛选仍正常', await run(`location.hash.includes('showDone=1') && document.querySelectorAll('.trade-item').length===62 && document.querySelectorAll('.trade-item [data-testid=trade-done]').length===29 && !document.documentElement.dataset.transition`))
   await run(`delete document.startViewTransition`)
 
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })

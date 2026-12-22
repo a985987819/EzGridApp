@@ -4,8 +4,9 @@
 
 import { create } from 'zustand';
 import type { CategoryDefinition, UserSettings, WatchlistItem } from '@/types';
-import { DEFAULT_SETTINGS, DEFAULT_CATEGORIES } from '@/types';
+import { DEFAULT_SETTINGS } from '@/types';
 import { generateId } from '@/lib/calculations';
+import { readSettings, writeAssets } from '../lib/assetStorage';
 import { storageKey } from '@/lib/syncIdentity';
 // 注意：循环引用（portfolioStore 也 import 本模块）。只在 action 函数内延迟使用，
 // 绝不在模块顶层/初始化时调用，避免 TDZ。
@@ -13,44 +14,8 @@ import { usePortfolioStore } from './portfolioStore';
 
 const STORAGE_KEY = 'asset-planner-settings';
 
-function loadSettings(): UserSettings {
-  try {
-    const raw = localStorage.getItem(storageKey(STORAGE_KEY));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const loadedCats: CategoryDefinition[] = parsed.categories?.length ? parsed.categories : [...DEFAULT_CATEGORIES];
-      // 迁移：补齐缺失的内置品类（新增 QDII/股票/低波基金），老数据自动获得
-      const builtinIds = new Set(loadedCats.filter((c) => c.isBuiltin).map((c) => c.id));
-      const missingBuiltins = DEFAULT_CATEGORIES.filter(
-        (c) => c.isBuiltin && !builtinIds.has(c.id)
-      );
-      return {
-        ...DEFAULT_SETTINGS,
-        ...parsed,
-        categories: [...loadedCats, ...missingBuiltins],
-        watchlist: Array.isArray(parsed.watchlist) ? parsed.watchlist : [],
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return { ...DEFAULT_SETTINGS };
-}
-
-function saveSettings(s: SettingsStore) {
-  try {
-    // 只序列化数据字段，不包含 action 函数
-    const data: UserSettings = {
-      monthlySalary: s.monthlySalary,
-      dcaRatioLimit: s.dcaRatioLimit,
-      currency: s.currency,
-      categories: s.categories,
-      watchlist: s.watchlist,
-    };
-    localStorage.setItem(storageKey(STORAGE_KEY), JSON.stringify(data));
-  } catch {
-    // ignore
-  }
+function saveSettings({ monthlySalary, dcaRatioLimit, currency, categories, watchlist }: UserSettings) {
+  writeAssets({ settings: { monthlySalary, dcaRatioLimit, currency, categories, watchlist } });
 }
 
 interface SettingsStore extends UserSettings {
@@ -87,7 +52,7 @@ interface SettingsStore extends UserSettings {
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => {
-  const loaded = loadSettings();
+  const loaded = readSettings();
 
   const persist = () => saveSettings(get());
 
@@ -181,8 +146,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
         createdAt: now,
         updatedAt: now,
       }));
-      set((s) => ({ watchlist: [...s.watchlist, ...newItems] }));
-      persist();
+      const watchlist = [...get().watchlist, ...newItems];
+      saveSettings({ ...get(), watchlist });
+      set({ watchlist });
     },
 
     updateWatchlistItem: (id, updates) => {
@@ -267,7 +233,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
     },
 
     reloadFromStorage: () => {
-      set({ ...loadSettings() });
+      set({ ...readSettings() });
     },
 
     persistLocal: persist,

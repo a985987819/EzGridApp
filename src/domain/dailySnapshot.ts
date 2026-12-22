@@ -1,4 +1,6 @@
+import { decodeFrame, encodeFrame, fullSnapshot, jsonBytes, type Decoded, type Frame } from './snapshotDelta'
 import type { LedgerSnapshot } from './ledgerSnapshot'
+import { isValidBackupSchemaVersion } from './backupSchemaPolicy'
 
 /** 每日快照最多保留多少份（每天至多一份，约 30 天）。 */
 export const DAILY_SNAPSHOT_LIMIT = 30
@@ -11,13 +13,62 @@ export interface DailySnapshotChange {
   other: boolean
 }
 
-export interface DailySnapshot {
+export interface SnapshotHeader {
   /** 上海日期 YYYY-MM-DD，作为主键：一天只有一份，当天后续变动原地更新 */
   date: string
   savedAt: number
   recordCount: number
   change: DailySnapshotChange | null
+}
+
+export interface DailySnapshot extends SnapshotHeader {
   data: LedgerSnapshot
+}
+export type StoredDailySnapshot = (DailySnapshot & { format?: undefined }) | (SnapshotHeader & Frame<LedgerSnapshot>)
+export interface DailySnapshotInfo extends SnapshotHeader { bytes: number; incremental: boolean }
+
+function header({ date, savedAt, recordCount, change }: SnapshotHeader): SnapshotHeader {
+  return { date, savedAt, recordCount, change }
+}
+
+export function snapshotInfo(entry: StoredDailySnapshot): DailySnapshotInfo {
+  return { ...header(entry), bytes: jsonBytes(entry), incremental: entry.format === 1 && !!entry.delta }
+}
+
+/** 按日期升序，从最近的完整版本还原。旧版没有 format，本身就是完整快照。 */
+export function readDailyFrame(entries: StoredDailySnapshot[], index: number): Decoded<LedgerSnapshot> {
+  if (!entries[index]) throw new Error('找不到对应日期的快照')
+  let start = index
+  while (start > 0) {
+    const item = entries[start]
+    if (item.format === undefined || !item.delta) break
+    start--
+  }
+  let decoded: Decoded<LedgerSnapshot> | undefined
+  for (let i = start; i <= index; i++) {
+    const item = entries[i]
+    decoded = item.format === undefined ? fullSnapshot(item.data) : decodeFrame(item, decoded)
+    if (!isValidBackupSchemaVersion(decoded.value?.schemaVersion))
+      throw new Error('快照中的台账版本不受支持，已保留原数据')
+    if (!Array.isArray(decoded.value?.records) || decoded.value.records.length !== item.recordCount)
+      throw new Error('快照条数与内容不一致')
+  }
+  return decoded!
+}
+
+/** 裁剪只重写受影响的第一段，在同一事务中先建立新基线，再删除过期版本。 */
+export function rebaseDaily(entries: StoredDailySnapshot[], cut: number): StoredDailySnapshot[] {
+  const updates: StoredDailySnapshot[] = []
+  let previous: Decoded<LedgerSnapshot> | undefined
+  for (let i = cut; i < entries.length; i++) {
+    const item = entries[i]
+    if (item.format === undefined || !item.delta) break
+    const { value } = readDailyFrame(entries, i)
+    const frame = encodeFrame(value, previous)
+    updates.push({ ...header(item), ...frame })
+    previous = { value, depth: frame.depth, checksum: frame.checksum }
+  }
+  return updates
 }
 
 /** 稳定序列化：object 的 key 排序，避免读库先后造成的假差异。 */
@@ -25,7 +76,7 @@ function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
   if (value !== null && typeof value === 'object') {
     const obj = value as Record<string, unknown>
-    return `{${Object.keys(obj).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`
+    return `{${Object.keys(obj).filter(k => obj[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`
   }
   return JSON.stringify(value) ?? 'null'
 }
@@ -92,6 +143,6 @@ export function pruneDailySnapshots(list: DailySnapshot[], limit = DAILY_SNAPSHO
 }
 
 /** 所有快照 JSON 字节数的粗略值，给界面显示占用。 */
-export function dailySnapshotBytes(list: DailySnapshot[]): number {
-  return new TextEncoder().encode(JSON.stringify(list)).length
+export function dailySnapshotBytes(list: (DailySnapshotInfo | DailySnapshot)[]): number {
+  return list.reduce((total, row) => total + ('bytes' in row ? row.bytes : jsonBytes(row)), 0)
 }

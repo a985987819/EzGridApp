@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import { replaceManageRoute } from '../ui/nav'
 import { initSync } from './lib/sync'
-import { mergeDuplicateCategories } from './lib/categoryMerge'
+import { mergeDuplicateCategories } from './lib/dataDocument'
 import { migrateLegacyData } from './lib/dataMigration'
 import { usePortfolioStore } from './stores/portfolioStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -29,6 +29,7 @@ function initialAssetTab(): AssetTab {
 
 export function AssetPlanner() {
   const [tab, setTabState] = useState<AssetTab>(initialAssetTab)
+  const [migrationError, setMigrationError] = useState(false)
   const setTab = (next: AssetTab) => {
     setTabState(next)
     replaceManageRoute({ section: 'assets', assetTab: next })
@@ -37,14 +38,15 @@ export function AssetPlanner() {
   useEffect(() => {
     // 先归并品类脏数据，再迁移旧全局数据到当前身份命名空间，最后启动同步，
     // 避免迁移完成前把空文档推上云端
-    mergeDuplicateCategories()
     let cancelled = false
     let cleanup: (() => void) | null = null
     ;(async () => {
       try {
+        mergeDuplicateCategories()
         await migrateLegacyData()
       } catch {
-        // 迁移失败不阻塞同步启动；下次启动会重试
+        if (!cancelled) setMigrationError(true)
+        return
       }
       if (!cancelled) cleanup = initSync()
     })()
@@ -69,6 +71,9 @@ export function AssetPlanner() {
   return (
     <div id="asset-planner-root" className="asset-planner">
       <div className="mx-auto max-w-lg min-h-screen bg-gray-50 px-4 pt-3">
+        {migrationError && <p role="alert" className="text-sm text-red-600">
+          旧版资产数据未能迁移，原数据已保留，云同步已暂停。请检查网络与存储空间后重新打开资产规划。
+        </p>}
         {tab === 'dashboard' && <DashboardPage />}
         {tab === 'base' && <BasePage />}
         {tab === 'dca' && <DCAPage />}

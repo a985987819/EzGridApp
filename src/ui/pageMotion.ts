@@ -86,7 +86,6 @@ export function usePageMotion(ref: RefObject<HTMLElement>, pageKey: string): voi
         parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
       const end = opening ? details.getBoundingClientRect().height : collapsed
       details.dataset.opening = String(opening)
-      details.style.overflow = 'hidden'
       const animation = details.animate(
         [{ height: `${start}px` }, { height: `${end}px` }],
         { duration: 220, easing: 'cubic-bezier(.2,.75,.25,1)', fill: 'both' },
@@ -94,7 +93,6 @@ export function usePageMotion(ref: RefObject<HTMLElement>, pageKey: string): voi
       const finish = () => {
         details.open = opening
         details.style.height = ''
-        details.style.overflow = ''
         delete details.dataset.opening
         animation.cancel()
         disclosures.delete(details)

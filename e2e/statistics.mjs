@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 
 const BASE = (process.argv[2] ?? 'http://127.0.0.1:5173').replace(/\/+$/, '')
+const SKIN = process.env.E2E_SKIN === 'antd' ? 'antd' : 'animal'
 const PORT = 9469
 const OUT = join(process.cwd(), 'e2e', 'out', 'statistics')
 const browserPath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -76,7 +77,36 @@ try {
   const [todayYear, todayMonthNumber] = todayShanghaiMonth.split('-').map(Number)
   const monthSteps = (todayYear - 2026) * 12 + (todayMonthNumber - 10)
   const goCalendar202610 = async () => {
-    for (let i = 0; i < Math.abs(monthSteps); i++) await click(`[aria-label=${monthSteps > 0 ? '上个月' : '下个月'}]`)
+    if (SKIN !== 'antd') {
+      for (let i = 0; i < Math.abs(monthSteps); i++) await click(`[aria-label=${monthSteps > 0 ? '上个月' : '下个月'}]`)
+      return
+    }
+    const selectCalendarPart = async (selector, steps) => {
+      if (!steps) return
+      const point = JSON.parse(await run(`(() => {
+        const element = document.querySelector(${JSON.stringify(selector)})
+        element.scrollIntoView({ block: 'center' })
+        const rect = element.getBoundingClientRect()
+        return JSON.stringify({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 })
+      })()`))
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+      await pause(150)
+      const key = steps < 0 ? 'ArrowUp' : 'ArrowDown'
+      const codes = { ArrowUp: 38, ArrowDown: 40, Enter: 13 }
+      const press = async name => {
+        const base = { key: name, code: name, windowsVirtualKeyCode: codes[name], nativeVirtualKeyCode: codes[name] }
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base })
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+      }
+      for (let i = 0; i < Math.abs(steps); i++) {
+        await press(key)
+      }
+      await press('Enter')
+      await pause(300)
+    }
+    await selectCalendarPart('.ant-picker-calendar-year-select .ant-select-selector', 2026 - todayYear)
+    await selectCalendarPart('.ant-picker-calendar-month-select .ant-select-selector', 10 - todayMonthNumber)
   }
   const shot = async name => {
     const result = await send('Page.captureScreenshot', { format: 'png' })
@@ -94,9 +124,12 @@ try {
     const source=await(await fetch('/src/pages/OrdersPage.tsx')).text()
     const storeUrl=source.match(/from "([^"]*store.useApp[^"]*)"/)[1]
     const {AppProvider,useApp}=await import(storeUrl)
+    const {UiKitProvider}=await import('/src/ui/kit/index.tsx')
     const {StatsPage}=await import('/src/pages/StatsPage.tsx')
     const {TradesPage}=await import('/src/pages/TradesPage.tsx')
     const {buildTradingStatistics}=await import('/src/domain/statistics.ts')
+    const ui=await import('/src/ui/kit/index.tsx')
+    if (${JSON.stringify(SKIN)}==='antd') ui.setUiKitSkin('antd')
     document.getElementById('root').style.display='none'
     const mount=document.createElement('div');mount.id='statistics-root';document.body.appendChild(mount)
     function Probe(){
@@ -106,9 +139,9 @@ try {
       window.statistics=()=>buildTradingStatistics(app.ledger,app.records,app.bookingReceipts)
       return app.ready?(query?React.createElement(TradesPage,{urlQuery:query}):React.createElement(StatsPage,{goTrades:next=>{window.lastTradesQuery=next;setQuery(next)}})):null
     }
-    createRoot(mount).render(React.createElement(AppProvider,null,React.createElement(Probe)))
+    createRoot(mount).render(React.createElement(UiKitProvider,null,React.createElement(AppProvider,null,React.createElement(Probe))))
   })()`)
-  await until(`window.testApp?.ready&&!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
+  await until(`window.testApp?.ready&&document.documentElement.dataset.uiSkin==='${SKIN}'&&!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:50,priceLimitType:'main_10',enabled:true,order:-1})`)
   await act(`window.high=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-08-01',price:'10',qty:'500',targetPrice:'12'});
     window.root=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-08-25',price:'7',qty:'500',rebuyPrice:'5'});
@@ -177,6 +210,8 @@ try {
   check('总账和回本链仍保留原高位亏损，不重复加统计价差', await run(`testApp.ledger.totals.profitCents===-145000&&testApp.ledger.repairChains.some(chain=>chain.lossCents===-150000&&chain.profitCents===0)&&testApp.ledger.checks.every(check=>check.ok)`))
   // V9.77：底仓做T买回多少就计多少做T价差，并入卖出日实现盈利；日历格另标回补次数
   await act(`await testApp.resetAll();window.baseRoot=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-20',price:'10',qty:'1000'})`)
+  await act(`window.plain=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-18',price:'6',qty:'100',targetPrice:'6.5'});
+    await testApp.recordLotSales([{lotId:'lot:'+plain,qty:100}],100,650,'2026-10-21')`)
   await act(`await testApp.recordRebuy(testApp.ledger.orders.find(o=>o.sourceRow===baseRoot),400,500,0)`)
   await act(`await testApp.setSellGridMode(baseRoot,'baseT')`)
   statistics = await run('statistics()')
@@ -197,6 +232,32 @@ try {
   await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   await click('[data-testid=stats-calendar] [data-date="2026-10-20"]')
   check('全部回补后日历格展示两笔做T盈利合计（V9.80）', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='+5000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+5000'`))
+  const calendarLayout = await run(`(() => {
+    const rows = [...document.querySelectorAll('[data-testid="stats-calendar"] .cal-day-stat')].map(stat => {
+      const bar = stat.closest('[class*="animal-event-"]') ?? stat.closest('.ant-picker-calendar-date-content')
+      const rect = element => element.getBoundingClientRect()
+      const parts = [...stat.children].map(element => ({
+        className: element.className,
+        top: rect(element).top,
+        bottom: rect(element).bottom,
+        height: rect(element).height,
+      }))
+      return {
+        order: [...stat.children].map(element => element.className),
+        parts,
+        fullyVisible: Boolean(bar) && parts.every(part =>
+          part.height > 0 && part.top >= rect(bar).top && part.bottom <= rect(bar).bottom),
+      }
+    })
+    return JSON.stringify(rows)
+  })()`)
+  const calendarRows = JSON.parse(calendarLayout)
+  check('日历格统一累计金额在上、笔数在下且各行完整可见', calendarRows.length >= 2 &&
+    calendarRows.some(row => row.order.length === 2) && calendarRows.some(row => row.order.length === 3) && calendarRows.every(row =>
+    row.order[0] === 'amt' && row.order[1] === 'q' &&
+    row.parts.every((part, index) => index === 0 || part.top >= row.parts[index - 1].bottom) &&
+    row.fullyVisible
+  ), calendarLayout)
   check('日历明细显示逐笔底仓做T记录与做T买回均价', await run(`document.querySelectorAll('[data-stat-kind=baseT]').length===2&&document.querySelector('[data-stat-kind=baseT]').textContent.includes('底仓做T')&&document.querySelector('[data-stat-kind=baseT]').textContent.includes('做T买回均价 5.00')&&!document.querySelector('[data-stat-kind=baseT]').textContent.includes('卖出金额')`))
   await click('[data-stat-kind=baseT]')
   await until(`!!document.querySelector('#statistics-root [data-row="'+baseRoot+'"]')`)
@@ -216,26 +277,29 @@ try {
   check('点击回本链浮亏行跳到对应明细', await run(`lastTradesQuery.stock==='T'&&lastTradesQuery.price===700&&lastTradesQuery.showDone===true`))
   await act('showStatistics()')
   await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
-  // 超过六个成交月时，旧月份仍可展开，并沿用原本的区间筛选。
+  // 按上海当前年份生成超半年记录，跨年后仍核对默认展开规则。
   await act(`
-    for (let i = 1; i <= 7; i++) {
-      const month = '2025-0' + i
+    for (const year of [${todayYear}, ${todayYear - 1}]) for (let i = 1; i <= 7; i++) {
+      const month = year + '-0' + i
       const row = await testApp.addManualRecord({kind:'buy',stockName:'T',date:month+'-01',price:'6',qty:'100',targetPrice:'6.5'})
       await testApp.recordLotSales([{lotId:'lot:'+row,qty:100}],100,650,month+'-07')
     }
   `)
-  check('月度只展开最近六个成交月，最新月在前', await run(`(() => {
-    const months = [...document.querySelectorAll('[data-stat-month]')].filter(row => row.checkVisibility())
-    return months.length === 6 && months[0].dataset.statMonth === '2026-10'
-      && !document.querySelector('[data-stat-month="2025-01"]').checkVisibility()
+  check('按年倒序，只展开当年的全部月份，年内最新月在前', await run(`(() => {
+    const groups = [...document.querySelectorAll('[data-month-year]')]
+    const months = [...document.querySelectorAll('[data-stat-month]')].filter(row => row.checkVisibility()).map(row => row.dataset.statMonth)
+    const expected = statistics().monthly.filter(m => m.month.startsWith('${todayYear}-')).map(m => m.month).reverse()
+    return expected.length >= 7 && JSON.stringify(months) === JSON.stringify(expected)
+      && groups.every((g,i) => g.open === (g.dataset.monthYear === '${todayYear}') && (!i || groups[i-1].dataset.monthYear > g.dataset.monthYear))
+      && !document.querySelector('[data-month-year] details')
   })()`))
-  await click('[data-testid=stats-monthly] summary')
-  check('更早月份可展开核对对应收益', await run(`(() => {
-    const row = document.querySelector('[data-stat-month="2025-01"]')
-    return row.checkVisibility() && row.innerText.includes('+¥50.00')
+  await click(`[data-month-year="${todayYear - 1}"] summary`)
+  check('展开往年可核对全部月份，当年保持展开', await run(`(() => {
+    const row = document.querySelector('[data-stat-month="${todayYear - 1}-01"]')
+    return document.querySelector('[data-month-year="${todayYear}"]').open && row.checkVisibility() && row.innerText.includes('+¥50.00')
   })()`))
-  await click('[data-stat-month="2025-01"]')
-  check('点击早期月份进入当月明细', await run(`lastTradesQuery.from==='2025-01-01' && lastTradesQuery.to==='2025-01-31' && lastTradesQuery.showDone===true`))
+  await click(`[data-stat-month="${todayYear - 1}-01"]`)
+  check('点击早期月份进入当月明细', await run(`lastTradesQuery.from==='${todayYear - 1}-01-01' && lastTradesQuery.to==='${todayYear - 1}-01-31' && lastTradesQuery.showDone===true`))
   check('页面无运行时错误和React警告', problems.length === 0, problems)
   console.log(`\nSTATISTICS E2E PASS (${passed})`)
 } finally {

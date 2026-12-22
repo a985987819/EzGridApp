@@ -1,4 +1,4 @@
-/** 最低持仓价与买入推荐：真实导入、区间、双组、导出、沙盒、切股。 */
+/** 最低持仓价与买入推荐：真实导入、区间、双组、导出、切股。 */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -81,6 +81,7 @@ try {
 
   await send('Runtime.enable')
   await send('Page.enable')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await send('Network.enable')
   await send('Network.setBlockedURLs', { urls: ['*://*.eastmoney.com/*', '*://web.ifzq.gtimg.cn/*'] })
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
@@ -103,16 +104,34 @@ try {
   await run(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='写入本地').click()`)
   await pause(1500)
   await nav('orders')
-  await until(`!!document.querySelector('[data-testid=buy-reference]')`)
-  const reference = () => run(`document.querySelector('[data-testid=buy-reference-price]').textContent`)
+  await until(`!!document.querySelector('[aria-label=昨收价]')`)
+  const setClose = async price => {
+    await run(`document.querySelector('[aria-label=昨收价]').focus()`)
+    await input('[aria-label=昨收价]', price)
+    await run(`document.querySelector('[aria-label=昨收价]').blur()`)
+    await until(`!!document.querySelector('[data-tag=limit-up]')`)
+  }
   const prices = () => run(`Array.from(document.querySelectorAll('[data-testid=must-buy-card] [data-price],[data-testid=bonus-card] [data-price]')).filter(e=>!e.closest('[data-testid=must-out],[data-testid=bonus-out]')).map(e=>Number(e.dataset.price))`)
-  check('最低未完成买单为7.71，已卖光的7.00及其它股票不影响参考',await reference()==='7.71')
-  check('下一档参考为7.14',await run(`document.querySelector('[data-testid=next-buy-reference]').textContent==='7.14'`))
+  check('已移除买入参考卡和手工调整，保留自动刷新', await run(`
+    !document.querySelector('[data-testid=buy-reference]') && !document.body.innerText.includes('手工调整')
+    && !!document.querySelector('[data-action=auto-close]')`))
   check('未确认区间不出今日推荐', (await prices()).length===0)
-  await input('[aria-label=昨收价]','8')
-  await click('[data-action=confirm-close]')
-  check('日内7.20至8.80与严格低于7.71取交集7.20至7.70',await run(`document.querySelector('[data-testid=buy-window-range]').textContent==='7.20 ~ 7.70'`))
+  await setClose('8')
+  check('输入昨收后应用日内区间7.20至8.80', await run(`
+    document.querySelector('[data-tag=limit-down]').textContent.includes('7.20')
+    && document.querySelector('[data-tag=limit-up]').textContent.includes('8.80')`))
   check('两组今日推荐只包含欠股7.60与下一轮7.50',JSON.stringify(await prices())==='[760,750]',await prices())
+  check('买单展开时股数所在行不被右侧按钮挤窄', await run(`(async () => {
+    const details = document.querySelector('[data-testid=must-buy-card] .order-details')
+    const width = details.clientWidth
+    details.querySelector('summary').click()
+    const sizes = []
+    do {
+      sizes.push(details.querySelector('div').clientWidth)
+      await new Promise(requestAnimationFrame)
+    } while (details.hasAttribute('data-opening'))
+    return details.open && width > 0 && sizes.every(size => size === width)
+  })()`))
   check('推荐与区间外均不展示7.71或以上买价',await run(`Array.from(document.querySelectorAll('[data-testid=must-buy-card] [data-price],[data-testid=bonus-card] [data-price]')).every(e=>Number(e.dataset.price)<771)`))
   check('低于跌停的7.00保留在区间外且不混入今日推荐',await run(`document.querySelector('[data-testid=bonus-out] [data-price="700"]')!==null`))
   await run(`Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.buyCopied=value}},configurable:true})`)
@@ -129,7 +148,16 @@ try {
   check('改单提高到8.00立即退出推荐',JSON.stringify(await prices())==='[760]',await prices())
   check('未纳入推荐的改单仍有调整入口且没有成交按钮',await run(`!!document.querySelector('[data-action=excluded-buy-plan]')&&!document.querySelector('[data-testid=excluded-buy-plans] [data-action=suggestion-buy]')`))
   await click('[data-testid=excluded-buy-plans] > summary')
+  check('未纳入推荐的买单紧跟锦上添花，标注方向、现价、数量和限制', await run(`(()=>{
+    const box=document.querySelector('[data-testid=excluded-buy-plans]')
+    return document.querySelector('[data-testid=bonus-card]').nextElementSibling.contains(box)
+      && box.innerText.includes('买入 柳工 8.00 × 100 股') && box.innerText.includes('7.71')
+  })()`))
   await click('[data-action=excluded-buy-plan]')
+  check('调整弹窗说明买单来源、原价、当前计划和今日范围',await run(`(()=>{
+    const text=document.querySelector('[data-testid=plan-context]').textContent
+    return ['锦上添花','买入 8.00 × 100 股','原价 7.50','7.20～7.70'].every(s=>text.includes(s))
+  })()`))
   await input('[data-field=planPrice]','7.50')
   await run(`[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='保存').click()`)
   await pause(500)
@@ -137,25 +165,34 @@ try {
   await click('[aria-label=选择股票]')
   await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('三一重工')).click()`)
   await pause(350)
-  check('切股参考改为6.50且不会沿用柳工的日内区间',await reference()==='6.50'&&(await prices()).length===0)
-  await input('[aria-label=昨收价]','6')
-  await click('[data-action=confirm-close]')
+  check('切股后不会沿用柳工的日内区间',(await prices()).length===0)
+  await setClose('6')
   check('三一重工仅推荐6.00',JSON.stringify(await prices())==='[600]',await prices())
   await click('[aria-label=选择股票]')
   await run(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('柳工')).click()`)
   await pause(350)
-  await input('[aria-label=昨收价]','9')
-  await click('[data-action=confirm-close]')
-  check('日内下限8.10高于参考时提示无符合范围且不凑高价',await run(`document.querySelector('[data-testid=buy-window-range]').textContent==='无符合范围'`)&&(await prices()).length===0)
-  await input('[aria-label=昨收价]','8')
-  await click('[data-action=confirm-close]')
+  await setClose('9')
+  check('日内下限8.10高于最低成本时不凑高价',(await prices()).length===0)
+  await setClose('8')
   await pause(5100)
   await shot('orders-390')
   await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});await pause(250)
-  check('320px窄屏参考面板及列表无横向溢出',await noOverflow())
+  check('320px窄屏昨收及列表无横向溢出',await noOverflow())
   await shot('orders-320')
+  await setClose('1234.56')
+  check('320px四位数股价也能显示完整，涨跌停价和刷新图标保持同排',await run(`(() => {
+    const row = document.querySelector('.orders-quote')
+    const input = row.querySelector('input')
+    const centers = [...row.querySelectorAll('input, span, button')].map(el => {
+      const rect = el.getBoundingClientRect()
+      return rect.top + rect.height / 2
+    })
+    return input.scrollWidth <= input.clientWidth && row.scrollWidth <= row.clientWidth
+      && centers.length === 4 && Math.max(...centers) - Math.min(...centers) < 2
+  })()`))
+  await setClose('8')
   await send('Emulation.setDeviceMetricsOverride',{width:1440,height:960,deviceScaleFactor:1,mobile:false});await pause(250)
-  check('桌面参考面板及列表无横向溢出',await noOverflow())
+  check('桌面昨收及列表无横向溢出',await noOverflow())
   await shot('orders-desktop')
   check('无运行时异常或React警告',problems.length===0,problems)
   console.log(`BUY RECOMMENDATIONS E2E PASS (${passed})`)

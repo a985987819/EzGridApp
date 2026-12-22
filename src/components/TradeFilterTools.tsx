@@ -50,21 +50,18 @@ export function TradeFilterTools({
     if (!error) onApplyRange({ priceLo, priceHi, from: nextFrom, to: nextTo })
   }
 
-  return <div className="trade-filter-tools">
-    <details className="trade-range-filter" data-testid="trade-range-filter">
-      <summary>价格与日期筛选</summary>
-      <form onSubmit={applyRange}>
-        <div className="trade-range-fields">
-          <label><span>最低价（元）</span><Input value={low} onChange={event => setLow(event.target.value)} inputMode="decimal" placeholder="不限" data-testid="filter-price-low" aria-label="最低价格" /></label>
-          <label><span>最高价（元）</span><Input value={high} onChange={event => setHigh(event.target.value)} inputMode="decimal" placeholder="不限" data-testid="filter-price-high" aria-label="最高价格" /></label>
-          <label><span>开始日期</span><DateField value={from} onChange={setFrom} data-field="filter-from" aria-label="筛选开始日期" placeholder="不限" /></label>
-          <label><span>结束日期</span><DateField value={to} onChange={setTo} data-field="filter-to" aria-label="筛选结束日期" placeholder="不限" /></label>
-        </div>
-        <p className="tiny muted">价格匹配买入价、卖出价、目标价或回补价；卖出日期缺失时取买入日期。与股票、状态条件同时生效。</p>
-        {rangeError && <p className="tiny trade-filter-error" role="alert">{rangeError}</p>}
-        <div className="row"><Button size="small" htmlType="submit" data-action="apply-range-filter">应用区间</Button>
-          <Button size="small" type="text" onClick={() => { setLow(''); setHigh(''); setFrom(''); setTo(''); setRangeError(null); onClearRange() }} data-action="clear-range-filter">清除区间</Button></div>
-      </form>
-    </details>
-  </div>
+  return (
+    <form className="trade-range-filter" aria-label="价格与日期筛选" data-testid="trade-range-filter" onSubmit={applyRange}>
+      <div className="trade-range-fields">
+        <label><span>最低价（元）</span><Input value={low} onChange={event => setLow(event.target.value)} inputMode="decimal" placeholder="不限" data-testid="filter-price-low" aria-label="最低价格" /></label>
+        <label><span>最高价（元）</span><Input value={high} onChange={event => setHigh(event.target.value)} inputMode="decimal" placeholder="不限" data-testid="filter-price-high" aria-label="最高价格" /></label>
+        <label><span>开始日期</span><DateField value={from} onChange={setFrom} data-field="filter-from" aria-label="筛选开始日期" placeholder="不限" /></label>
+        <label><span>结束日期</span><DateField value={to} onChange={setTo} data-field="filter-to" aria-label="筛选结束日期" placeholder="不限" /></label>
+      </div>
+      <p className="tiny muted">价格匹配买入价、卖出价、目标价或回补价；卖出日期缺失时取买入日期。与股票、状态条件同时生效。</p>
+      {rangeError && <p className="tiny trade-filter-error" role="alert">{rangeError}</p>}
+      <div className="row"><Button size="small" htmlType="submit" data-action="apply-range-filter">应用区间</Button>
+        <Button size="small" type="text" onClick={() => { setLow(''); setHigh(''); setFrom(''); setTo(''); setRangeError(null); onClearRange() }} data-action="clear-range-filter">清除区间</Button></div>
+    </form>
+  )
 }

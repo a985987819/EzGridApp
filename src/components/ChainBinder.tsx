@@ -8,22 +8,22 @@
 import { useMemo, useState } from 'react'
 import { Button, Tag, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
-import { recordNoLabel } from '../domain/recordNo'
 import { realizedProfitOf } from '../domain/chain'
 import { money, price, qty, signedMoney } from '../ui/format'
 
 export function ChainBinder({
   row,
+  rowLabel,
   onAddToChain,
 }: {
   row: number
+  rowLabel: (row: number) => string
   /** 「＋ 新增一笔归入本链」：由明细页打开新增表单，落库后自动归入这条链 */
   onAddToChain?: (anchorRow: number) => void
 }) {
   const {
     ledger,
     records,
-    recordNo,
     chainLinks,
     setChainMembers,
     removeFromChain,
@@ -64,7 +64,7 @@ export function ChainBinder({
       <div className="divider-top" data-testid="chain-member">
         <div className="row nowrap" style={{ gap: 6 }}>
           <span className="tiny muted grow">
-            本笔归入 <b>{recordNoLabel(memberOf.anchorRow, recordNo)}</b> 的回本链
+            本笔归入 <b>{rowLabel(memberOf.anchorRow)}</b> 的回本链
             {memberOf.done ? '（已不亏钱）' : ` · 那条链还差 ${money(memberOf.gapCents)}`}
           </span>
           <Button size="small" data-action="chain-leave" onClick={() => void removeFromChain(row)}>
@@ -149,11 +149,11 @@ export function ChainBinder({
                 type="checkbox"
                 checked={selected.includes(c.sourceRow)}
                 onChange={() => toggle(c.sourceRow)}
-                aria-label={`归入 ${recordNoLabel(c.sourceRow, recordNo)}`}
+                aria-label={`归入 ${c.buyDate ?? '日期未填'} 买入的 ${qty(c.qty)} 股`}
               />
               <div className="left">
                 <div className="t1">
-                  {recordNoLabel(c.sourceRow, recordNo)}
+                  {c.buyDate ?? '日期未填'}
                   <span className="muted" style={{ fontWeight: 400 }}>
                     {' '}
                     · {price(c.buyPriceCents)} 买 × {qty(c.qty)} 股
@@ -165,7 +165,7 @@ export function ChainBinder({
                   )}
                 </div>
                 <div className="t2">
-                  {c.buyDate ?? '—'} · 已卖 {qty(c.soldQty)} 股{c.remainingQty > 0 ? ' · 未卖出部分只算持仓' : ''}
+                  已卖 {qty(c.soldQty)} 股{c.remainingQty > 0 ? ' · 未卖出部分只算持仓' : ''}
                 </div>
               </div>
               <span className="num">{signedMoney(realizedProfitOf(ledger.sells, c.sourceRow))}</span>

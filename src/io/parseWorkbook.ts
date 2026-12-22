@@ -269,8 +269,7 @@ export async function parseCsvText(text: string): Promise<ParseResult> {
 }
 
 /** CSV 文件：UTF-8 带 BOM 为主（Excel 导出默认），出现替换符回退 GBK，FF FE 开头按 UTF-16LE */
-export async function parseCsvFile(file: File): Promise<ParseResult> {
-  const buf = await file.arrayBuffer()
+export function parseCsvBuffer(buf: ArrayBuffer): Promise<ParseResult> {
   const bytes = new Uint8Array(buf)
   let text: string
   if (bytes[0] === 0xff && bytes[1] === 0xfe) {
@@ -286,11 +285,6 @@ export async function parseCsvFile(file: File): Promise<ParseResult> {
     }
   }
   return parseCsvText(text)
-}
-
-export async function parseWorkbookFile(file: File): Promise<ParseResult> {
-  const buf = await file.arrayBuffer()
-  return parseWorkbook(new Uint8Array(buf))
 }
 
 /**

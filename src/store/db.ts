@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { BookingReceipt } from '../domain/booking'
-import type { DailySnapshot } from '../domain/dailySnapshot'
+import type { StoredDailySnapshot } from '../domain/dailySnapshot'
 import type {
   AuditLog,
   ChainToBaseTConversion,
@@ -45,7 +45,7 @@ class GridTradingDB extends Dexie {
   merges!: Table<LotMergeLink, string>
   chainLinks!: Table<RepairChainLink, string>
   bookingReceipts!: Table<BookingReceipt, string>
-  dailySnapshots!: Table<DailySnapshot, string>
+  dailySnapshots!: Table<StoredDailySnapshot, string>
   chainConversions!: Table<ChainToBaseTConversion, string>
 
   constructor() {
@@ -97,6 +97,8 @@ class GridTradingDB extends Dexie {
     // V9.108：每日快照（只存本地，不进 JSON/Excel 备份 schema），主键是上海日期
     this.version(12).stores({ dailySnapshots: 'date' })
     this.version(13).stores({ chainConversions: 'id, &chainId' })
+    // v14 只增加本地快照增量格式。旧全量行保留原样，按日期懒读取。
+    this.version(14).stores({ dailySnapshots: 'date' })
   }
 }
 

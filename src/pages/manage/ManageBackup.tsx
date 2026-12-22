@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { Button, Card, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
 import { saveBytesWithNotice, saveDeliveryLabel, saveTextWithNotice } from '../../ui/saveFileNotice'
 import { backupBeforeRestore } from '../../ui/backupBeforeRestore'
-import { openFilePicker } from '../../ui/pickFile'
+import { FilePicker } from '../../ui/FilePicker'
 import { readFileAsArrayBuffer, readFileAsText } from '../../ui/readFile'
 import { IconDownload, IconUpload } from '../../ui/icons'
 
@@ -23,13 +23,13 @@ export function ManageBackup() {
     basename,
     lastBackupAt,
     dailySnapshots,
+    dailySnapshotError,
+    readDailySnapshot,
     reloadDailySnapshots,
   } = useApp()
   const [excelPreview, setExcelPreview] = useState<LedgerWorkbookPreview | null>(null)
   const [excelBusy, setExcelBusy] = useState(false)
   const [jsonBusy, setJsonBusy] = useState(false)
-  const excelRef = useRef<HTMLInputElement>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
 
   return (
     <div className="stack">
@@ -48,28 +48,19 @@ export function ManageBackup() {
               finally { setExcelBusy(false) }
             })()
           }}><IconDownload /> 导出完整台账 Excel</Button>
-          <label htmlFor="ledger-file-input" style={{ display: 'block', position: 'relative', cursor: 'pointer' }} onClick={(e) => {
-            if (e.target === excelRef.current || excelBusy) return
-            e.preventDefault()
-            openFilePicker(excelRef.current)
-          }}>
-            <input ref={excelRef} id="ledger-file-input" type="file" disabled={excelBusy} accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.01, zIndex: 1, cursor: 'pointer' }} onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.currentTarget.value = ''
-              if (!file) return
+          <FilePicker id="ledger-file-input" label="从完整 Excel 恢复" format="xlsx" disabled={excelBusy}
+            onFile={async file => {
               setExcelPreview(null)
               setExcelBusy(true)
-              void (async () => {
-                try {
-                  const result = await parseLedgerWorkbook(await readFileAsArrayBuffer(file))
-                  if (!result) throw new Error('这不是完整台账，请到导入页使用普通 Excel/CSV 导入')
-                  setExcelPreview(result)
-                } catch (err) { notificationOpen({ message: '完整台账校验失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' }) }
-                finally { setExcelBusy(false) }
-              })()
-            }} />
-            <div style={{ pointerEvents: 'none' }}><Button block disabled={excelBusy}><IconUpload /> {excelBusy ? '处理中…' : '从完整 Excel 恢复（先预览）'}</Button></div>
-          </label>
+              try {
+                const result = await parseLedgerWorkbook(await readFileAsArrayBuffer(file))
+                if (!result) throw new Error('这不是完整台账，请到导入页使用普通 Excel/CSV 导入')
+                setExcelPreview(result)
+              } catch (err) { notificationOpen({ message: '完整台账校验失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' }) }
+              finally { setExcelBusy(false) }
+            }}>
+            <div style={{pointerEvents:'none'}}><Button block tabIndex={-1} disabled={excelBusy}><IconUpload /> {excelBusy ? '处理中…' : '从完整 Excel 恢复（先预览）'}</Button></div>
+          </FilePicker>
         </div>
       </Card>
       {excelPreview && <LedgerRestorePreview preview={excelPreview} onClose={() => setExcelPreview(null)} />}
@@ -100,71 +91,25 @@ export function ManageBackup() {
           >
             <IconDownload /> 导出全量 JSON
           </Button>
-          {/*
-           * V9.59：恢复备份原来用「display:none 的 input + 按钮 onClick 里 fileRef.click()」——
-           * 程序化 click 在 iOS PWA 独立模式里一直不可靠，点「从 JSON 恢复」毫无反应。
-           * 换成导入区验证过的「透明 input 铺满触发区」（V9.52.1）+ 独立模式兜底
-           * （opacity 0.01、showPicker/click 兜底，见 ui/pickFile.ts）；accept 补 MIME，
-           * 只写扩展名会在部分 WebView 里把文件过滤成灰的（V9.52 的坑）。
-           */}
-          <label
-            htmlFor="restore-file-input"
-            style={{ display: 'block', cursor: 'pointer', position: 'relative' }}
-            onClick={(e) => {
-              if (e.target === fileRef.current || jsonBusy) return
-              e.preventDefault()
-              openFilePicker(fileRef.current)
-            }}
-          >
-            <input
-              ref={fileRef}
-              id="restore-file-input"
-              disabled={jsonBusy}
-              type="file"
-              accept=".json,application/json,text/plain,application/octet-stream"
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                opacity: 0.01,
-                cursor: 'pointer',
-                zIndex: 1,
-              }}
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.currentTarget.value = ''
-                if (!f || jsonBusy) return
-                setJsonBusy(true)
-                void (async () => {
-                  try {
-                    let text: string
-                    try { text = await readFileAsText(f) } catch (err) {
-                      notificationOpen({ message: '读取备份文件失败', description: err instanceof Error ? err.message : String(err), type: 'error' })
-                      return
-                    }
-                    const backup = await backupBeforeRestore({ exportBackup, markBackupDelivered })
-                    if (!backup) return
-                    await restoreBackup(text)
-                    notificationOpen({
-                      message: '备份已恢复',
-                      description: backup === 'confirmed-without-backup' ? '已按确认覆盖，未保存恢复前快照。' : `恢复前快照${saveDeliveryLabel(backup)}。`,
-                      type: 'success',
-                    })
-                  } catch (err) {
-                    notificationOpen({ message: '恢复失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' })
-                  } finally { setJsonBusy(false) }
-                })()
-              }}
-            />
-            {/* 按钮纯视觉，事件全交给铺满的 input；button 是 labelable 元素，
-                必须靠 htmlFor 把 labeled control 钉死在 file input 上 */}
-            <div style={{ pointerEvents: 'none' }}>
-              <Button block>
-                <IconUpload /> 从 JSON 恢复
-              </Button>
-            </div>
-          </label>
+          <FilePicker id="restore-file-input" label="从 JSON 恢复" format="json" disabled={jsonBusy}
+            onFile={async file => {
+              setJsonBusy(true)
+              try {
+                const text = await readFileAsText(file)
+                const backup = await backupBeforeRestore({ exportBackup, markBackupDelivered })
+                if (!backup) return
+                await restoreBackup(text)
+                notificationOpen({
+                  message: '备份已恢复',
+                  description: backup === 'confirmed-without-backup' ? '已按确认覆盖，未保存恢复前快照。' : `恢复前快照${saveDeliveryLabel(backup)}。`,
+                  type: 'success',
+                })
+              } catch (err) {
+                notificationOpen({ message: '恢复失败（当前数据未动）', description: err instanceof Error ? err.message : String(err), type: 'error' })
+              } finally { setJsonBusy(false) }
+            }}>
+            <div style={{pointerEvents:'none'}}><Button block tabIndex={-1} disabled={jsonBusy}><IconUpload /> 从 JSON 恢复</Button></div>
+          </FilePicker>
           <Button
             block
             danger
@@ -200,9 +145,9 @@ export function ManageBackup() {
           </Tag>
         </div>
         <p className="hint-block" style={{ margin: '4px 0 8px' }}>
-          每天第一次打开应用时，会随自动获取昨收同步保存一份本地快照（最多保留最近 30 份）。
-          记录条数没变就不保存；新增、修改或删除后，会把当天的快照更新并标出变动。
+          最近 30 份保存在本机。内容没变就跳过，同一天的改动合并保存。定期保存完整快照，其余日期优先只存变化。恢复时自动还原整份台账。
         </p>
+        {dailySnapshotError && <p role="alert">快照暂停更新，{dailySnapshotError}。请先导出完整备份。</p>}
         {dailySnapshots.length === 0 ? (
           <p className="hint-block">还没有每日快照。</p>
         ) : (
@@ -211,7 +156,7 @@ export function ManageBackup() {
               <div className="daily-snapshot-row" data-testid="daily-snapshot-row" data-date={s.date} key={s.date}>
                 <div className="daily-snapshot-info">
                   <b>{s.date}</b>
-                  <span className="hint-block">{s.recordCount} 条记录</span>
+                  <span className="hint-block">{s.recordCount} 条记录 · {s.incremental ? '增量' : '完整'} · {(s.bytes / 1024).toFixed(1)} KB</span>
                   <span className="daily-snapshot-change">{describeDailySnapshotChange(s.change)}</span>
                 </div>
                 <Button
@@ -220,7 +165,10 @@ export function ManageBackup() {
                     if (!window.confirm(`恢复 ${s.date} 的每日快照？会整库覆盖当前数据，建议先导出备份。`)) return
                     void (async () => {
                       try {
-                        await restoreBackup(JSON.stringify(s.data))
+                        const snapshot = await readDailySnapshot(s.date)
+                        const backup = await backupBeforeRestore({ exportBackup, markBackupDelivered })
+                        if (!backup) return
+                        await restoreBackup(JSON.stringify(snapshot))
                         await reloadDailySnapshots()
                         notificationOpen({ message: '已恢复到每日快照', description: `${s.date} · ${s.recordCount} 条记录`, type: 'success' })
                       } catch (err) {

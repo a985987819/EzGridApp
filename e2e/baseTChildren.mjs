@@ -264,7 +264,8 @@ try {
   })()`))
   check('父详情子单列表显示3笔且全部已完成', await evaluate(`(() => {
     const rows = [...document.querySelectorAll('[data-base-t-child]')]
-    return rows.length === 3 && rows.every(r => r.textContent.includes('已完成'))
+    return rows.length === 3 && rows.every(r => r.textContent.includes('已完成') && !/第 [0-9]+ 笔/.test(r.textContent)) &&
+      rows.some(r => r.querySelector('.t1')?.textContent.includes('2026-10-25'))
   })()`))
 
   check('关闭完成父行详情', await click('.trades-edit-drawer [aria-label="关闭"]'))

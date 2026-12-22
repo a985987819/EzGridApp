@@ -631,10 +631,10 @@ try {
   const headCount = async () =>
     Number((await evaluate(`document.querySelector('.page-title p')?.textContent ?? ''`)).split('/')[0]) || 0
   const defaultCount = await headCount()
-  check('默认隐藏 27 笔完成记录，保留 35 笔', defaultCount === 35 && await evaluate(`
-    document.querySelector('[data-action="hide-done"][aria-pressed="true"]')?.textContent.includes('27') &&
+  check('默认隐藏 29 笔完成记录，保留 33 笔', defaultCount === 33 && await evaluate(`
+    document.querySelector('[data-action="hide-done"][aria-pressed="true"]')?.textContent.includes('29') &&
     !document.querySelector('.trade-item[data-done], .trade-item [data-testid="trade-done"], [data-row="2"], [data-row="40"]') &&
-    !!document.querySelector('.trade-item[data-row="26"]')`), String(defaultCount))
+    !document.querySelector('.trade-item[data-row="26"]') && !!document.querySelector('.trade-item[data-row="29"]')`), String(defaultCount))
   // V9.11：明细页不再放日期范围组件（年月筛选只从统计页跳转），区间筛选走 URL 深链验证
   await send('Page.navigate', { url: `${BASE}/#/trades?from=2026-08-01` })
   await settle(2500)
@@ -669,7 +669,7 @@ try {
 
   // 买入日期排序（新→旧）
   const firstBuyDates = async () =>
-    JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('.trade-item .dates')].slice(0,3).map(e => e.textContent.trim()))`))
+    JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('.trade-item')].slice(0,3).map(e => e.innerText))`))
   check('排序切到「买入日期 新→旧」', await sortPick('买入日期'))
   const buyDesc = await firstBuyDates()
   console.log('  买入日期降序前 3:', buyDesc)
@@ -685,15 +685,19 @@ try {
   console.log('  R63 日期行:', cardText || '(无日期行)')
   check('R63 买卖日期都缺时不渲染日期行', cardText === '', cardText)
   const toggleStatus = async (label) => {
+    if (label !== '隐藏已完成') {
+      await evaluate(`document.querySelector('[data-action="toggle-trade-filters"][aria-expanded="false"]')?.click()`)
+      await until(`document.querySelector('[aria-label="按状态筛选"]')?.checkVisibility()`)
+    }
     const ok = await clickByText('.status-chips .filter-chip', label)
     await sleep(400)
     return ok
   }
   check('点「隐藏已完成」显示全部记录', await toggleStatus('隐藏已完成'))
   check('显示全部时 URL 记住 showDone=1', (await evaluate('location.hash')).includes('showDone=1'))
-  check('全部 62 笔中只有 27 笔完成行变淡且各有一个 ✅', await evaluate(`(() => {
+  check('全部 62 笔中只有 29 笔完成行变淡且各有一个 ✅', await evaluate(`(() => {
     const items = [...document.querySelectorAll('.trade-item')]
-    return items.length === 62 && items.filter(el => el.dataset.done === '1').length === 27 &&
+    return items.length === 62 && items.filter(el => el.dataset.done === '1').length === 29 &&
       items.every(el => {
         const done = el.dataset.done === '1'
         return (Number(getComputedStyle(el).opacity) < 0.99) === done &&
@@ -701,7 +705,9 @@ try {
           el.textContent.split('✅').length === (done ? 2 : 1)
       }) && !!document.querySelector('[data-row="40"] [aria-label="已完成"]')
   })()`))
-  const r2Text = await evaluate(`document.querySelector('[data-row="2"] .dates')?.textContent.trim() ?? ''`)
+  const r2Text = await evaluate(`document.querySelector('[data-row="2"]')?.innerText.trim() ?? ''`)
+  check('明细标题用日期替代笔号', await evaluate(`[...document.querySelectorAll('.trade-item .head')].every(el=>el.querySelector('.trade-date') && !el.innerText.includes('第 '))`))
+  check('成交流水保留成交日期，不显示录入笔号', await evaluate(`[...document.querySelectorAll('.cashflow-row')].some(el=>/20[0-9]{2}-[0-9]{2}-[0-9]{2}/.test(el.textContent)) && !/第 [0-9]+ 笔/.test(document.querySelector('[data-testid="cashflow-view"]').textContent)`))
   check('R2 两个日期都有值', /买入 \d{4}-\d{2}-\d{2}/.test(r2Text) && /卖出 \d{4}-\d{2}-\d{2}/.test(r2Text), r2Text)
   check(
     'R2 已完成行无状态边框',
@@ -765,6 +771,8 @@ try {
   check('重新隐藏已完成会同时取消已卖完筛选', await toggleStatus('隐藏已完成') && (await headCount()) === defaultCount && (await evaluate('location.hash')) === '#/trades')
   check('再点恢复显示', await toggleStatus('隐藏已完成'))
   check('恢复后回到 62 行', (await headCount()) === 62, String(await headCount()))
+  await evaluate(`document.querySelector('[data-action="toggle-trade-filters"][aria-expanded="true"]')?.click()`)
+  await sleep(150)
   check('明细顶部吸顶', (await stickyOf('trades')) === 'sticky')
   const tradePills = await evaluate(`JSON.stringify([...document.querySelectorAll('.stock-tabs > *')].map(e => e.textContent.trim()))`)
   check('明细也有股票药丸（含「全部」）', JSON.parse(tradePills)[0] === '全部' && JSON.parse(tradePills).length === 5, tradePills)
@@ -1287,7 +1295,7 @@ try {
   const actualSourceRows = await evaluate(`[...document.querySelectorAll('.trade-item[data-row]')].map(e => Number(e.dataset.row)).sort((a,b)=>a-b)`)
   check('nanoId 列表精确定位全部实际来源', JSON.stringify(actualSourceRows) === JSON.stringify([...clickedSourceRows].sort((a,b)=>a-b)), JSON.stringify(actualSourceRows))
   const idChip = await evaluate(`[...document.querySelectorAll('[data-testid="active-chips"] .filter-chip')].map(e => e.textContent.trim()).join('|')`)
-  check('来源条件及逐笔序号显示', (clickedSourceRows.length === 1 ? /第 \d+ 笔/.test(idChip) : idChip.includes(`来源 ${clickedSourceRows.length} 笔`)) && await evaluate(`document.querySelectorAll('[data-remove-source]').length === ${clickedSourceRows.length}`), idChip)
+  check('来源条件及日期显示', (clickedSourceRows.length === 1 ? /\d{4}-\d{2}-\d{2}|日期未填/.test(idChip) : idChip.includes(`来源 ${clickedSourceRows.length} 笔`)) && await evaluate(`document.querySelectorAll('[data-remove-source]').length === ${clickedSourceRows.length}`), idChip)
 
   // 收尾清掉筛选，让后面的章节拿到干净的明细页（V9.2 起导航会恢复上次筛选）
   check('清空筛选收尾', await clickByText('[data-testid="active-chips"] .filter-chip', '清空筛选'))
@@ -1299,7 +1307,8 @@ try {
   text = await bodyText()
   // V9.13：涨跌幅档位与确认引导整行删除（自明信息不占界面），只看涨跌停价
   check('没有涨跌幅选择器', !text.includes('创业板 20%'))
-  check('不恢复独立涨跌幅档位行，展示买入参考范围', !text.includes('涨跌幅档位') && text.includes('最低成本') && text.includes('今日买入范围'))
+  check('挂单移除参考卡，保留自动获取图标', !text.includes('涨跌幅档位') && !text.includes('最低成本') && !text.includes('今日买入范围')
+    && await evaluate(`!!document.querySelector('[data-action="auto-close"] svg')`))
 
   // 选柳工（待卖价多落在区间内）
   await evaluate(`window.scrollTo(0, 0)`)
@@ -1310,14 +1319,7 @@ try {
   await sleep(500)
   check('读入昨收 8.10', await setInput('input[aria-label="昨收价"]', '8.10'))
   await sleep(300)
-  check(
-    '点「确认」',
-    await evaluate(`(() => {
-      const b = document.querySelector('[data-action="confirm-close"]')
-      if (!b) return false
-      b.click(); return true
-    })()`),
-  )
+  await evaluate(`document.querySelector('[aria-label="昨收价"]').dispatchEvent(new FocusEvent('focusout',{bubbles:true}))`)
   await sleep(700)
   text = await bodyText()
   const limitUp = await evaluate(`document.querySelector('[data-tag="limit-up"]')?.textContent.trim() ?? ''`)
@@ -1414,22 +1416,14 @@ try {
   await nav('orders')
   await sleep(700)
 
-  console.log('\n[8.1] 涨跌停手工覆盖')
-  check('点「手工调整」', await clickByText('button', '手工调整'))
-  await sleep(400)
-  await setInput('input[aria-label="手工跌停价"]', '7.00')
-  await setInput('input[aria-label="手工涨停价"]', '9.50')
-  await sleep(200)
-  check('点「应用」', await clickByText('button', '应用'))
-  await sleep(700)
-  text = await bodyText()
-  const manualUp = await evaluate(`document.querySelector('[data-tag="limit-up"]')?.textContent.trim() ?? ''`)
-  check('手工区间生效（涨停 9.50）', manualUp.includes('9.50'), manualUp)
-  check('出现「手工区间」标记', text.includes('手工区间'))
-  check('点「恢复」', await clickByText('button', '恢复'))
-  await sleep(600)
-  const backUp = await evaluate(`document.querySelector('[data-tag="limit-up"]')?.textContent.trim() ?? ''`)
-  check('恢复后回到 8.91', backUp.includes('8.91'), backUp)
+  console.log('\n[8.1] 昨收与涨跌停同行')
+  check('昨收、涨停、跌停、刷新图标同排，不再提供手工调整或确认按钮', await evaluate(`(() => {
+    const row = document.querySelector('.orders-quote')
+    const items = [...row.querySelectorAll('input, [data-tag], [data-action="auto-close"]')]
+    const centers = items.map(e => {const r = e.getBoundingClientRect(); return r.top + r.height / 2})
+    return items.length === 4 && Math.max(...centers) - Math.min(...centers) < 2
+      && !document.querySelector('[data-action="confirm-close"]') && !document.body.innerText.includes('手工调整')
+  })()`))
 
   console.log('\n[8.1.1] 跳明细往返：昨收与区间保留（V9.28 起昨收存 localStorage 跨会话）')
   await nav('trades')
@@ -1695,7 +1689,7 @@ try {
   console.log('\n[8.2] 挂单改单（计划价量）')
   check('点第一个「改单」', await clickByText('[data-action="sell-plan"]', '改单'))
   await sleep(500)
-  check('计划弹窗出现', (await bodyText()).includes('计划价只用于显示和导出'))
+  check('计划弹窗显示卖出方向和当前股数', await evaluate(`document.querySelector('[data-testid="plan-context"]')?.innerText.includes('卖出')`))
   const planDefaults = await evaluate(`({
     price: document.querySelector('input[data-field="planPrice"]').placeholder,
     qty: document.querySelector('input[data-field="planQty"]').placeholder,
@@ -1898,7 +1892,8 @@ try {
   console.log('\n[10] 新增一笔：卖出（先卖后买）')
   await nav('trades')
   // V9.64：明细按【交易记录】表头导出 Excel（模板下载按钮在管理页 [3] 已查）
-  check('明细页有「导出 Excel」', await evaluate(`Boolean(document.querySelector('[data-action="export-excel"]'))`))
+  check('展开明细导出', await clickByText('button[data-action="toggle-trade-export"]', '导出'))
+  check('明细页有「导出 Excel」', await evaluate(`document.querySelector('[data-action="export-excel"]')?.checkVisibility()`))
   check('点「新增一笔」', await clickByText('button', '新增一笔'))
   await sleep(600)
   check('弹窗立即可见（无打字机）', (await bodyText()).includes('买入份额') || (await bodyText()).includes('卖出数量'))
@@ -2163,7 +2158,8 @@ try {
   console.log('\n[11] 删掉这笔手动卖出，恢复原状')
   await nav('trades')
   await sleep(700)
-  // V9.46：亏着清仓的锚点虽然「卖完了」，但还欠着回本，默认隐藏已成交时也要留在列表里
+  // 明细卖完即隐藏，展开已完成仍能核对回本进度和归属。
+  if (await evaluate(`!!document.querySelector('[data-action="hide-done"][aria-pressed="true"]')`)) await toggleStatus('隐藏已完成')
   text = await bodyText()
   check('明细里仍能看到「回本链 · 还差」那一行', text.includes('回本链 · 还差'))
   const listChainShot = await send('Page.captureScreenshot', { format: 'png' })

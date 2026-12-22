@@ -6,6 +6,8 @@
  * SUPPORTED_ASSET_PLANNER_DOCUMENT_VERSIONS。读取端只在这里判断。
  */
 export const ASSET_PLANNER_DOCUMENT_VERSION = 2
+/** 只用于本机三项缓存，文件和云文档版本独立。 */
+export const ASSET_LOCAL_VERSION = 1
 
 /** applyDocument / importDocument 可接受的文档版本 */
 export const SUPPORTED_ASSET_PLANNER_DOCUMENT_VERSIONS: readonly number[] = [1, 2] as const

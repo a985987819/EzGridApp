@@ -97,7 +97,24 @@ try {
   await click(compact)
   console.log('PASS 挂单下拉跟随完整设置、吸顶摘要和视口缩放')
 
-  const reference = '[data-testid="buy-reference-details"]'
+  const reference = '.pending-sell.clickable .order-details'
+  const widths = await evaluate(`(async () => {
+    const details = ${selector(reference)}
+    const member = details.querySelector('div')
+    const full = details.clientWidth
+    const sizes = []
+    for (const open of [true, false]) {
+      details.querySelector('summary').click()
+      do {
+        if (details.open) sizes.push(member.clientWidth)
+        await new Promise(requestAnimationFrame)
+      } while (details.hasAttribute('data-opening'))
+      if (details.open !== open) throw Error('挂单展开状态异常')
+    }
+    return { full, sizes }
+  })()`)
+  assert(widths.sizes.length && widths.sizes.every(width => width === widths.full), JSON.stringify(widths))
+  console.log('PASS 320px 展开和收起挂单时，股数所在行始终占满整行')
   await click(`${reference} > summary`)
   await until(`${selector(reference)}.open && !${selector(reference)}.hasAttribute('data-opening')`)
   const jump = async () => {

@@ -156,7 +156,8 @@ export function SnapshotManageModal({
                             <button
                               onClick={() => {
                                 if (window.confirm('确定要以此为基准编辑吗？当前数据将被覆盖。')) {
-                                  restoreSnapshot(snapshot.id);
+                                  try { restoreSnapshot(snapshot.id); }
+                                  catch (e) { alert(e instanceof Error ? e.message : '恢复失败，请检查剩余空间'); return; }
                                   onClose();
                                   setCompareSelected([]);
                                 }
@@ -169,7 +170,8 @@ export function SnapshotManageModal({
                             <button
                               onClick={() => {
                                 if (window.confirm('确定要删除这条历史记录吗？')) {
-                                  removeSnapshot(snapshot.id);
+                                  try { removeSnapshot(snapshot.id); }
+                                  catch (e) { alert(e instanceof Error ? e.message : '删除失败，请检查剩余空间'); return; }
                                   setCompareSelected((prevIds) => prevIds.filter((id) => id !== snapshot.id));
                                 }
                               }}

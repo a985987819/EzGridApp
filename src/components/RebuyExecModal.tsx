@@ -17,7 +17,7 @@ import { serialToIso } from '../domain/defaults'
 import { isoToSerial } from '../domain/edit'
 import { enterSubmit } from '../ui/enterSave'
 import { DateField } from '../ui/DateField'
-import { qty } from '../ui/format'
+import { localIso, qty } from '../ui/format'
 
 export interface RebuyExecEditing {
   /** RebuyExecution.id */
@@ -31,12 +31,6 @@ export interface RebuyExecEditing {
   at: number
 }
 
-function localIso(at: number): string {
-  const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 export function RebuyExecModal({
   editing,
   onClose,
@@ -47,15 +41,14 @@ export function RebuyExecModal({
   /** 从台账/明细行的「删除」直接进来时，省掉一次点击，直接停在确认删除态 */
   startDelete?: boolean
 }) {
-  const { editRebuy, removeRebuy, recordNo } = useApp()
+  const { editRebuy, removeRebuy } = useApp()
   const [qText, setQText] = useState(String(editing.qty))
   const [pText, setPText] = useState(centsToYuan(editing.priceCents))
   const [date, setDate] = useState(localIso(editing.at))
   const [saving, setSaving] = useState(false)
   const [confirming, setConfirming] = useState(startDelete)
 
-  const no = recordNo.of(editing.sourceRow)
-  const titleTail = no === null ? `第 ${editing.sourceRow} 行` : `第 ${no} 笔`
+  const titleTail = localIso(editing.at) || '日期未填'
 
   async function save() {
     if (saving) return

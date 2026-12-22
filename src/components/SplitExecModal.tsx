@@ -17,9 +17,9 @@ import { qty, todayIso } from '../ui/format'
 import type { BuySplit } from '../domain/types'
 
 export function SplitExecModal({ split, onClose }: { split: BuySplit; onClose: () => void }) {
-  const { ledger, recordRebuy, recordNo } = useApp()
+  const { ledger, recordRebuy } = useApp()
   const order = ledger.orders.find((o) => o.id === split.orderId)
-  const sellNo = recordNo.of(split.sourceRow)
+  const soldAt = ledger.sells.find(s => s.id === order?.sellExecId)?.soldAt
   // V9.79：价/量留空，直接点确认就取 placeholder（这一档的默认价量），只在手改时才用实际值。
   const [qText, setQText] = useState('')
   const [pText, setPText] = useState('')
@@ -64,7 +64,7 @@ export function SplitExecModal({ split, onClose }: { split: BuySplit; onClose: (
     <Modal
       open
       className="booking-modal"
-      title={`${split.stockName} · ${sellNo === null ? `第 ${split.sourceRow} 行` : `第 ${sellNo} 笔`}买入档记成交`}
+      title={`${split.stockName} · ${soldAt ?? '日期未填'} · 买入档记成交`}
       typewriter={false}
       onClose={() => !saving && onClose()}
       footer={

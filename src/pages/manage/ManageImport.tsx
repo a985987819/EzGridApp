@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button, Card, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
-import { buildTemplateWorkbook, parseWorkbookFile, parseCsvFile } from '../../io/parseWorkbook'
+import { buildTemplateWorkbook, parseWorkbook, parseCsvBuffer } from '../../io/parseWorkbook'
 import { parseLedgerWorkbook, type LedgerWorkbookPreview } from '../../io/ledgerWorkbook'
 import { LedgerRestorePreview } from '../../components/LedgerRestorePreview'
 import { buildLedger } from '../../domain/ledger'
 import { compareBaseline } from '../../domain/baseline'
 import { buildNanoIdIndex } from '../../ui/nanoid'
-import { openFilePicker } from '../../ui/pickFile'
+import { FilePicker } from '../../ui/FilePicker'
+import { readFileAsArrayBuffer } from '../../ui/readFile'
 import { CheckList } from '../../components/CheckGrid'
 import { toCsv } from '../../ui/csv'
 import { saveBytesWithNotice, saveTextWithNotice } from '../../ui/saveFileNotice'
@@ -54,8 +55,6 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
   } = useApp()
   const [busy, setBusy] = useState(false)
   const [ledgerPreview, setLedgerPreview] = useState<LedgerWorkbookPreview | null>(null)
-  /** V9.59：独立模式兜底唤起要用（见 pickFile.ts 与 label 的 onClick） */
-  const importInputRef = useRef<HTMLInputElement>(null)
   const [lastFile, setLastFile] = useState('导入文件.xlsx')
   const [choices, setChoices] = useState<ImportChoices>({})
   const facts = useMemo(() => tradeFacts(records, executions, bookingReceipts), [records, executions, bookingReceipts])
@@ -94,11 +93,12 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
     setPreview(null)
     try {
       const isCsv = /\.csv$/i.test(file.name)
+      const buffer = await readFileAsArrayBuffer(file)
       if (!isCsv) {
-        const complete = await parseLedgerWorkbook(await file.arrayBuffer())
+        const complete = await parseLedgerWorkbook(buffer)
         if (complete) { setLedgerPreview(complete); return }
       }
-      const p = isCsv ? await parseCsvFile(file) : await parseWorkbookFile(file)
+      const p = isCsv ? await parseCsvBuffer(buffer) : await parseWorkbook(buffer)
       setPreview(p)
       setLastFile(file.name)
       const issues = [...(p.validationIssues ?? []), ...validateImportRecords(p.records)]
@@ -141,76 +141,15 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
   return (
     <div className="stack">
       <Card>
-        {/*
-         * V9.52 移动端修复：原来用组件库的 Upload（隐藏 input + 程序 click + 只认扩展名的 accept），
-         * iOS / 微信 WebView 里点开选择器后文件全被过滤成灰的，等于「无法选择文件」。
-         * V9.52.1：label htmlFor + display:none 的 input 在部分手机 WebView 里点击无反应，
-         * 改成透明 input 直接铺满整个区域（absolute inset:0），手指点的就是原生 input，
-         * 不依赖 label 转发，也不依赖任何 JS click()。桌面端拖拽保留（事件冒泡到 label）。
-         * V9.59：iOS PWA 独立模式里全透明（opacity:0）input 的原生激活偶尔不吃 tap，
-         * 浏览器标签页正常——透明度改 0.01，label onClick 再加 showPicker()/click() 兜底
-         * （tap 命中 input 时 target 就是它，直接返回，不会双重唤起；见 ui/pickFile.ts）。
-         */}
-        <label
-          htmlFor="import-file-input"
-          className="import-drop"
-          data-testid="import-picker"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault()
-            if (busy) return
-            const f = e.dataTransfer?.files?.[0]
-            if (f) void handleFile(f)
-          }}
-          onClick={(e) => {
-            /**
-             * V9.59：iOS PWA 独立模式兜底。tap 正常落在铺满的 input 上时，click 会以
-             * input 为 target 冒泡到这里——原生路径已经唤起选择器，直接返回；
-             * 独立模式偶尔把 tap 的命中测试跳过透明 input、落到 label 上时，趁手势
-             * 还在用 showPicker()/click() 兜底唤起（见 ui/pickFile.ts）。
-             */
-            if (e.target === importInputRef.current) return
-            if (busy) return
-            e.preventDefault()
-            openFilePicker(importInputRef.current)
-          }}
-          style={{ display: 'block', cursor: 'pointer', position: 'relative' }}
-        >
-          <input
-            ref={importInputRef}
-            id="import-file-input"
-            name="import-file"
-            type="file"
-            accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/octet-stream"
-            disabled={busy}
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              // V9.59：透明度不能是 0——iOS PWA 独立模式里全透明 input 的原生激活偶尔不吃 tap
-              //（浏览器标签页正常），0.01 肉眼不可见但算「可见」，独立模式就能唤起选择器
-              opacity: 0.01,
-              cursor: 'pointer',
-              // 压在内容层上面接 tap；busy 时让整个区域不可点
-              pointerEvents: busy ? 'none' : 'auto',
-              zIndex: 1,
-            }}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              // 同一个文件连选两次也要触发 change
-              e.currentTarget.value = ''
-              if (f) void handleFile(f)
-            }}
-          />
-          {/* 内容层不抢事件，tap/drop 都落在铺满的 input 上 */}
+        <FilePicker id="import-file-input" testId="import-picker" className="import-drop" format="ledger"
+          label="选择 Excel 或 CSV" onFile={handleFile} disabled={busy} drop>
           <div className="empty-box" style={{ padding: '10px 0', pointerEvents: 'none' }}>
             <strong>
               <IconUpload /> 选一个 Excel / CSV
             </strong>
             点这里选择文件，或者把文件拖进来
           </div>
-        </label>
+        </FilePicker>
         <p className="tiny muted" style={{ margin: '6px 0 0' }}>
           支持 .xlsx / .xls / .csv；普通 xlsx 读取第 1 个工作表，CSV 整表读入；完整台账 Excel 自动进入整库恢复预览。
           还没有台账文件？点下面按钮下载标准模板，填好再选进来。

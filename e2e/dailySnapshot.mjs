@@ -73,6 +73,36 @@ try {
   await evaluate(`new Promise((res, rej) => { const rq = indexedDB.open('grid-trading'); rq.onerror = () => rej(rq.error); rq.onsuccess = () => { const db = rq.result; const tx = db.transaction('records', 'readwrite'); tx.objectStore('records').put(${JSON.stringify(patched)}); tx.oncomplete = () => { db.close(); res(true) }; tx.onerror = () => rej(tx.error) } })`)
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`)
   check('修改同一条改为「修改 1 条」', await until(`(document.querySelector('[data-testid="daily-snapshot-row"]')?.innerText ?? '').includes('修改 1 条')`, 8000))
+  // 在独立浏览器的 IndexedDB 中模拟 35 次跨日保存，覆盖多次基线替换与并发写入。
+  const history = await evaluate(`(async () => {
+    const { db } = await import('/src/store/db.ts')
+    const { syncDailySnapshot, readDailySnapshot, listDailySnapshots } = await import('/src/store/dailySnapshot.ts')
+    const start = new Date((await listDailySnapshots())[0].date + 'T04:00:00Z').getTime()
+    const day = i => new Date(start + i * 86400000)
+    const noChange = await syncDailySnapshot(day(1))
+    const prices = new Map()
+    let concurrent = false
+    for (let i=1; i<=35; i++) {
+      const price = 1001+i
+      await db.records.update(990001, { buyPriceCents: price })
+      if (i===1) {
+        const results = await Promise.all([syncDailySnapshot(day(i)), syncDailySnapshot(day(i))])
+        concurrent = results.map(r => r.kind).sort().join() === 'created,unchanged'
+      } else await syncDailySnapshot(day(i))
+      prices.set(day(i).toISOString().slice(0,10), price)
+    }
+    const list = await listDailySnapshots()
+    const values = await Promise.all(list.map(async row =>
+      (await readDailySnapshot(row.date)).records[0].buyPriceCents === prices.get(row.date)))
+    return {
+      concurrent, skipped: noChange.kind === 'unchanged', count: list.length,
+      incremental: list.filter(r => r.incremental).length, correct: values.every(Boolean),
+      oldest: !list.at(-1).incremental && list.at(-1).date === day(6).toISOString().slice(0,10),
+    }
+  })()`)
+  check('跨日无改动不写入，并发保存同一天只新增一份', history.skipped && history.concurrent)
+  check('跨日保存 35 次只保留最近 30 份，并保留可独立读取的最早基线', history.count === 30 && history.oldest)
+  check('逐日还原全部记录，增量与完整快照中的成交价均正确', history.correct && history.incremental > 20)
   check('没有页面异常', problems.length === 0, problems.join(' | '))
 } catch (err) {
   ok = false

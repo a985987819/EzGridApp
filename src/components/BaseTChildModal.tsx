@@ -56,11 +56,11 @@ export function BaseTChildModal({
   editing?: BaseTChildEditing
   onClose: () => void
 }) {
-  const { ledger, recordRebuy, editRebuy, recordNo, removeBuyTarget } = useApp()
+  const { ledger, recordRebuy, editRebuy, removeBuyTarget } = useApp()
   const sourceRow = editing?.sourceRow ?? seed.sourceRow
   const stockName = editing?.stockName ?? seed.stockName
   const order = ledger.orders.find((o) => o.sourceRow === sourceRow)
-  const no = recordNo.of(sourceRow)
+  const soldAt = ledger.sells.find(s => s.id === order?.sellExecId)?.soldAt
   const isEdit = editing !== undefined
   // 新建：用户填了才带入，没填留空，placeholder 既是提示也是确认时的默认值（V9.79）。
   // 改子单：直接预填现值，改哪个填哪个。
@@ -135,7 +135,7 @@ export function BaseTChildModal({
     <Modal
       open
       className="booking-modal"
-      title={`${stockName} · ${no === null ? `第 ${sourceRow} 行` : `第 ${no} 笔`}底仓做T回补子单${isEdit ? '（修改）' : ''}`}
+      title={`${stockName} · ${editing?.dateIso ?? soldAt ?? '日期未填'} · 底仓做T回补子单${isEdit ? '（修改）' : ''}`}
       typewriter={false}
       onClose={() => !saving && onClose()}
       footer={

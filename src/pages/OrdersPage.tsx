@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { Check, CircleX, LoaderCircle, RefreshCw } from 'lucide-react'
 import { allocatePlan, bookingContributions } from '../domain/booking'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { Button, Card, Input, Modal, Tag, notificationOpen } from '../ui/kit'
@@ -82,13 +83,6 @@ function OrderHeading({ title, color, rows }: {
   )
 }
 
-/** 从按股票记录的表里摘掉一只（返回新表，不改原表） */
-function dropStock<T>(rec: Record<string, T>, stock: string): Record<string, T> {
-  const next: Record<string, T> = {}
-  for (const k of Object.keys(rec)) if (k !== stock) next[k] = rec[k]
-  return next
-}
-
 /** 批次显示名：真实批次用「第 N 笔」；虚拟回补批次单独标注（V9.43） */
 function lotLabel(lotId: string, index: RecordNoIndex): string {
   if (lotId.startsWith('lot:exec:')) return '回补批次'
@@ -161,10 +155,7 @@ export function OrdersPage({
   function switchStockBy(delta: number) {
     const next = stockNames[stockIndex + delta]
     if (!next || next === effectiveStock) return
-    transitionView(() => {
-      patchOrdersSession({ stockName: next })
-      setEditingLimit(false)
-    })
+    transitionView(() => patchOrdersSession({ stockName: next }))
   }
   function onOrdersPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (e.pointerType === 'mouse' && e.button !== 0) return
@@ -202,35 +193,17 @@ export function OrdersPage({
     else if (dx >= 64) switchStockBy(1)
   }
   const cfg = stocks.find((s) => s.name === effectiveStock)
-  // 昨收按股票记在会话里（V9.10）：切股再切回来，输入和确认结果都还在
   const lastClose = ordersSession.closes[effectiveStock] ?? ''
   const confirmedCents = ordersSession.confirmedCents[effectiveStock]
-  const confirmed = confirmedCents != null ? { stock: effectiveStock, closeCents: confirmedCents } : null
-  const ov = ordersSession.overrides[effectiveStock]
-  const limitOverride = ov ? { stock: effectiveStock, up: ov.up, down: ov.down } : null
-
-  const autoClose = {
-    ...(previousClose.byStock[effectiveStock] ?? { loading: false, hint: '' }),
-    cancel: () => previousClose.cancel(effectiveStock),
-    refresh: () => previousClose.refresh(effectiveStock),
-  }
-
-  const computedRange =
-    confirmedCents != null
-      ? limitRange(confirmedCents, cfg?.priceLimitType ?? 'unknown', cfg?.customLimitPct ?? null)
-      : null
-
-  // §10：涨跌停允许手工覆盖，只影响挂单页的区间判断，不改股票配置
-  const [editingLimit, setEditingLimit] = useState(false)
-  const [upText, setUpText] = useState('')
-  const [downText, setDownText] = useState('')
-
+  const quoteState = previousClose.byStock[effectiveStock] ?? 'idle'
+  const quoteLabel = { loading: '正在获取昨收', success: '已获取昨收，点击重新获取', error: '获取昨收失败，点击重试', idle: '自动获取昨收' }[quoteState]
+  const QuoteIcon = { loading: LoaderCircle, success: Check, error: CircleX, idle: RefreshCw }[quoteState]
+  const computedRange = limitRange(confirmedCents, cfg?.priceLimitType ?? 'unknown', cfg?.customLimitPct)
+  const savedLimit = ordersSession.overrides[effectiveStock]
+  const range = savedLimit
+    ? { upCents: savedLimit.up, downCents: savedLimit.down, pct: computedRange?.pct ?? 0 }
+    : computedRange
   const stickyRef = useScrollHeader('is-compact')
-
-  const range =
-    limitOverride && limitOverride.stock === effectiveStock
-      ? { upCents: limitOverride.up, downCents: limitOverride.down, pct: computedRange?.pct ?? 0 }
-      : computedRange
 
   const view = ledger
   const sourceIndex = useMemo(() => buildTradeSourceIndex(nano, view.lots, executions), [nano, view.lots, executions])
@@ -307,6 +280,11 @@ export function OrdersPage({
   const { today: mustToday, outside: mustOut, excluded: mustExcluded } = selectBuyWindow(mustBuy, buyWindow)
   const { today: bonusToday, outside: bonusOut, excluded: bonusExcluded } = selectBuyWindow(bonus, buyWindow)
   const excludedBuyPlans = [...mustExcluded, ...bonusExcluded].filter(r => r.edited)
+  const buyGroup = (r: BuySuggestion) => mustBuy.includes(r) ? '应该买入' : '锦上添花'
+  const excludedReason = buyWindow.referenceCents === null ? '' : `计划买价须低于最低持仓成本 ${price(buyWindow.referenceCents)} 元`
+  const buyRangeText = buyWindow.todayRange
+    ? `今日可选买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
+    : range ? '今日涨跌停区间内没有符合条件的买价' : '获取或填写昨收后可查看今日范围'
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -414,7 +392,7 @@ export function OrdersPage({
     const rows = kind === 'must' ? mustBuy : bonus
     const excluded = kind === 'must' ? mustExcluded : bonusExcluded
     const outside = kind === 'must' ? mustOut : bonusOut
-    if (!range) return '确认昨收后显示买入建议'
+    if (!range) return '获取或填写昨收后显示买入建议'
     if (rows.length === 0) return kind === 'must' ? '暂无待回补的欠股' : '暂无可再买的档位'
     if (!outside.length) return '待买价均不低于最低持仓成本'
     if (!excluded.length) return '待买价均在今日区间外'
@@ -462,7 +440,18 @@ export function OrdersPage({
     const plan = plans.find(p => p.kind === 'buy' && p.refId === r.key)
     // 撞价合并后使用整行现价现量，成员价量仍按原身份分配保存。
     const merged = (r.members?.length ?? 0) > 1
-    openPlan('buy', r.key, `买 ${r.stockName}`, r.priceCents, r.qty, merged ? null : plan?.priceCents, merged ? null : plan?.qty, r.members, r.planRefs)
+    openPlan({
+      kind: 'buy', refId: r.key, title: `买入 · ${r.stockName}`, group: buyGroup(r),
+      suggestPrice: r.priceCents, suggestQty: r.qty, members: r.members, planRefs: r.planRefs,
+      excluded: excludedBuyPlans.includes(r),
+      sources: r.sources.map(s => {
+        const split = s.kind === 'order' && buySplits.find(b => b.orderId === s.id && b.key === s.splitKey)
+        const next = s.kind === 'next' && nextRound.find(n => n.key === s.id)
+        const origin = split ? split.originalPriceCents ?? split.priceCents : next ? next.priceCents : null
+        const label = s.kind === 'next' ? '下一轮' : s.sellFirst ? '先卖后买' : '再买'
+        return `${recordNoLabel(s.row, recordNo)} · ${label}${origin != null ? ` · 原价 ${price(origin)}` : ''} · ${qty(s.qty)} 股`
+      }),
+    }, merged ? null : plan?.priceCents, merged ? null : plan?.qty)
   }
   const buySuggestionLine = (r: BuySuggestion) => {
     const link = tradeSourceLink(r.stockName, r.sources.filter(source => source.qty > 0).map(source => source.row), sourceIndex)
@@ -609,17 +598,11 @@ export function OrdersPage({
             size="small"
             data-action="sell-plan"
             onClick={stopWith(() =>
-              openPlan(
-                'sell',
-                r.key,
-                `卖 ${r.targets[0].stockName}`,
-                r.priceCents,
-                r.qty,
-                r.planPriceCents,
-                r.planQty ?? (r.merged ? r.qty : null),
-                undefined,
-                r.planRefs,
-              ),
+              openPlan({
+                kind: 'sell', refId: r.key, title: `卖出 · ${r.targets[0].stockName}`, group: '应该卖出',
+                suggestPrice: r.priceCents, suggestQty: r.qty, planRefs: r.planRefs,
+                sources: r.targets.map(t => `${lotLabel(t.lotId, recordNo)} · 原目标 ${price(t.priceCents)} · ${qty(t.qty)} 股`),
+              }, r.planPriceCents, r.planQty ?? (r.merged ? r.qty : null)),
             )}
           >
             改单
@@ -644,7 +627,10 @@ export function OrdersPage({
   }
 
   // 记成交
-  const [planRef, setPlanRef] = useState<{
+  type PlanDraft = {
+    group: string
+    sources: string[]
+    excluded?: boolean
     kind: 'buy' | 'sell'
     refId: string
     title: string
@@ -654,7 +640,8 @@ export function OrdersPage({
     members?: { key: string; qty: number }[]
     /** V9.55：卖单行读过的计划身份（含改价后追下去的那串），清除时要一起删 */
     planRefs?: string[]
-  } | null>(null)
+  }
+  const [planRef, setPlanRef] = useState<PlanDraft | null>(null)
   const [planPrice, setPlanPrice] = useState('')
   const [planQty, setPlanQty] = useState('')
 
@@ -669,18 +656,8 @@ export function OrdersPage({
   const [savingExec, setSavingExec] = useState(false)
   const execCheck = useBookingCheck('order-rebuy', { side: 'buy', stockName: execOrder?.stockName ?? '', date: todayIso(), priceCents: toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))), qty: Number(inputOrDefault(execQty, String(execDefaults.qty))) }, [execOrder?.id, execSplitKey, execQty, execPrice, execReward])
 
-  function openPlan(
-    kind: 'buy' | 'sell',
-    refId: string,
-    title: string,
-    suggestPrice: number,
-    suggestQty: number,
-    planPriceCents?: number | null,
-    planQtyValue?: number | null,
-    members?: { key: string; qty: number }[],
-    planRefs?: string[],
-  ) {
-    setPlanRef({ kind, refId, title, suggestPrice, suggestQty, members, planRefs })
+  function openPlan(draft: PlanDraft, planPriceCents?: number | null, planQtyValue?: number | null) {
+    setPlanRef(draft)
     // V9.79：没有已存计划就留空，placeholder 即建议价量，直接确认 = 按建议价量改单。
     setPlanPrice(planPriceCents != null && planPriceCents > 0 ? (planPriceCents / 100).toFixed(2) : '')
     setPlanQty(planQtyValue ? String(planQtyValue) : '')
@@ -770,30 +747,28 @@ export function OrdersPage({
   }
 
   function confirmClose() {
+    if (confirmedCents != null || !lastClose.trim()) return
     const cents = toCents(lastClose)
     if (cents === null || cents <= 0) {
-      notificationOpen({ message: '先填昨收价', description: '比如 8.10', type: 'warning' })
+      notificationOpen({ message: '请填写有效的昨收价', description: '比如 8.10', type: 'warning' })
       return
     }
     if (!cfg || cfg.priceLimitType === 'unknown') {
       notificationOpen({
         message: '这只票没设涨跌幅',
-        description: '去「管理 · 股票」设好再来算区间',
+        description: '请在「我的 → 股票设置」中设置涨跌幅',
         type: 'warning',
       })
       return
     }
-    // 昨收按股票记在会话（V9.10）：切股 / 切页 / 刷新都保留，关标签页才清
-    autoClose.cancel()
     patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, lastClose, cents))
-    setEditingLimit(false)
   }
 
   function copyList() {
     const lines: string[] = [`${effectiveStock} 挂单清单`]
-    if (range && confirmed && confirmed.stock === effectiveStock) {
+    if (range && confirmedCents != null) {
       lines.push(
-        `昨收 ${(confirmed.closeCents / 100).toFixed(2)} · 区间 ${(range.downCents / 100).toFixed(2)}~${(range.upCents / 100).toFixed(2)}`,
+        `昨收 ${(confirmedCents / 100).toFixed(2)} · 区间 ${(range.downCents / 100).toFixed(2)}~${(range.upCents / 100).toFixed(2)}`,
       )
     }
     /** 复制清单顺序跟随页面（应该卖出 → 应该买入 → 锦上添花），卖档全部列出；区间外只报买入数量 */
@@ -892,12 +867,7 @@ export function OrdersPage({
           <Select
             options={stockNames.map((s) => ({ key: s, label: s }))}
             value={effectiveStock}
-            onChange={(v) => {
-              transitionView(() => {
-                patchOrdersSession({ stockName: v })
-                setEditingLimit(false)
-              })
-            }}
+            onChange={(v) => transitionView(() => patchOrdersSession({ stockName: v }))}
             aria-label="收起状态下换股票"
             className="orders-compact-select"
             triggerClassName="orders-compact"
@@ -905,7 +875,7 @@ export function OrdersPage({
             triggerContent={(
               <>
                 <span className="oc-stock">{effectiveStock || '未选股'}</span>
-                <span className="oc-piece">昨收 <b>{confirmed ? price(confirmed.closeCents) : lastClose.trim() || '—'}</b></span>
+                <span className="oc-piece">昨收 <b>{confirmedCents != null ? price(confirmedCents) : lastClose.trim() || '—'}</b></span>
                 {range ? (
                   <>
                     <span className="oc-piece oc-up">涨停 <b>{price(range.upCents)}</b></span>
@@ -931,143 +901,57 @@ export function OrdersPage({
         </div>
       </div>
 
-      {/* 1. 选股 + 昨收 + 确认 */}
       <Card>
         <div className="stack tight">
           <Select
             options={stockNames.map((s) => ({ key: s, label: s }))}
             value={effectiveStock}
-            onChange={(v) => {
-              // 数据都按股票记，切股只动 stockName；回来时昨收 / 确认 / 手工区间都还在
-              transitionView(() => {
-                patchOrdersSession({ stockName: v })
-                setEditingLimit(false)
-              })
-            }}
+            onChange={(v) => transitionView(() => patchOrdersSession({ stockName: v }))}
             aria-label="选择股票"
           />
-          <div className="row nowrap">
-            <Input
-              className="grow"
-              value={lastClose}
-              onChange={(e) => {
-                const text = e.target.value
-                autoClose.cancel()
-                patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, text))
-                setEditingLimit(false)
-              }}
-              placeholder="昨收价，如 8.10"
-              allowClear
-              onClear={() => {
-                autoClose.cancel()
-                patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, ''))
-                setEditingLimit(false)
-              }}
-              aria-label="昨收价"
-            />
-            <Button type="primary" data-emphasis="true" data-action="confirm-close" onClick={confirmClose}>确认</Button>
-          </div>
-          <div className="row orders-quote">
-            <Button
-              size="small"
-              type="text"
+          <div className="orders-quote num">
+            <label>昨收
+              <input
+                aria-label="昨收价"
+                inputMode="decimal"
+                enterKeyHint="done"
+                placeholder="—"
+                value={lastClose}
+                onChange={(e) => {
+                  const text = e.target.value
+                  previousClose.cancel(effectiveStock)
+                  patchOrdersSession(session => manualCloseSessionPatch(session, effectiveStock, text))
+                }}
+                onBlur={confirmClose}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur() }}
+              />
+            </label>
+            {range && <>
+              <span data-tag="limit-up">涨停 <b className="up">{price(range.upCents)}</b></span>
+              <span data-tag="limit-down">跌停 <b className="down">{price(range.downCents)}</b></span>
+            </>}
+            <button
+              type="button"
+              className="quote-refresh"
               data-action="auto-close"
-              disabled={autoClose.loading}
-              onClick={() => void autoClose.refresh()}
+              data-state={quoteState}
+              aria-label={quoteLabel}
+              title={quoteLabel}
+              aria-busy={quoteState === 'loading'}
+              disabled={quoteState === 'loading' || !effectiveStock}
+              onClick={() => previousClose.refresh(effectiveStock)}
             >
-              {autoClose.loading ? '获取中…' : '自动获取昨收'}
-            </Button>
-            {!autoClose.loading && autoClose.hint && (
-              <span className="tiny muted" data-testid="auto-close-hint">{autoClose.hint}</span>
-            )}
+              <QuoteIcon aria-hidden />
+            </button>
           </div>
-
-          {/* V9.13：涨跌幅档位是配置细节、确认引导是自明的——都不再占界面；有区间才显示这一行 */}
-          {range && (
-            <div className="row orders-limits">
-              <span data-tag="limit-up">
-                <Tag size="small" variant="soft" color="app-red">涨停 {price(range.upCents)}</Tag>
-              </span>
-              <span data-tag="limit-down">
-                <Tag size="small" variant="soft" color="app-green">跌停 {price(range.downCents)}</Tag>
-              </span>
-              {limitOverride && limitOverride.stock === effectiveStock ? (
-                <>
-                  <Tag size="small" variant="soft" color="purple" data-tag="limit-manual">手工区间</Tag>
-                  <Button
-                    size="small"
-                    type="text"
-                    onClick={() => {
-                      patchOrdersSession({ overrides: dropStock(ordersSession.overrides, effectiveStock) })
-                      setEditingLimit(false)
-                      notificationOpen({ message: '已回到按涨跌幅算的区间', type: 'info' })
-                    }}
-                  >
-                    恢复
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  size="small"
-                  type="text"
-                  onClick={() => {
-                    setUpText(price(range.upCents))
-                    setDownText(price(range.downCents))
-                    setEditingLimit(true)
-                  }}
-                >
-                  手工调整
-                </Button>
-              )}
-            </div>
-          )}
-
-          {editingLimit && range && (
-            <div className="stack tight divider-top">
-              <div className="row nowrap" style={{ gap: 6 }}>
-                <Input
-                  className="grow"
-                  value={downText}
-                  onChange={(e) => setDownText(e.target.value)}
-                  placeholder="跌停价"
-                  aria-label="手工跌停价"
-                />
-                <span className="tiny muted">~</span>
-                <Input
-                  className="grow"
-                  value={upText}
-                  onChange={(e) => setUpText(e.target.value)}
-                  placeholder="涨停价"
-                  aria-label="手工涨停价"
-                />
-              </div>
-              <div className="row nowrap" style={{ gap: 6 }}>
-                <Button
-                  size="small"
-                  type="primary" data-emphasis="true"
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    const up = toCents(upText)
-                    const down = toCents(downText)
-                    if (up === null || down === null || up <= 0 || down <= 0) {
-                      notificationOpen({ message: '两个价都要填正数', type: 'warning' })
-                      return
-                    }
-                    if (down >= up) {
-                      notificationOpen({ message: '跌停价要低于涨停价', type: 'warning' })
-                      return
-                    }
-                    patchOrdersSession({
-                      overrides: { ...ordersSession.overrides, [effectiveStock]: { up, down } },
-                    })
-                    setEditingLimit(false)
-                    notificationOpen({ message: '已按手工区间挂单', description: '只影响本页判断，不改股票配置', type: 'success' })
-                  }}
-                >
-                  应用
-                </Button>
-                <Button size="small" onClick={() => setEditingLimit(false)}>取消</Button>
-              </div>
+          {savedLimit && (
+            <div className="row tiny muted">
+              沿用此前保存的涨跌停区间
+              <Button size="small" type="text" onClick={() => patchOrdersSession(session => {
+                const overrides = { ...session.overrides }
+                delete overrides[effectiveStock]
+                return { overrides }
+              })}>恢复自动计算</Button>
             </div>
           )}
         </div>
@@ -1076,35 +960,6 @@ export function OrdersPage({
       </div>
       </div>
       </div>
-
-      <Card className="buy-reference" data-testid="buy-reference">
-        <details data-testid="buy-reference-details" data-order-disclosure="buy-reference">
-          <summary>
-            <span className="buy-reference-values">
-              <span><span className="k">最低成本</span><b className="num" data-testid="buy-reference-price">{price(buyWindow.referenceCents)}</b></span>
-              <span><span className="k">下一档</span><b className="num" data-testid="next-buy-reference">{price(buyWindow.nextGridCents)}</b></span>
-              <span><span className="k">今日买入范围</span><b className="num" data-testid="buy-window-range">{buyWindow.todayRange ? `${price(buyWindow.todayRange.downCents)} ~ ${price(buyWindow.todayRange.upCents)}` : range ? '无符合范围' : '先确认昨收'}</b></span>
-            </span>
-          </summary>
-          <p className="tiny muted">
-            {buyWindow.referenceCents !== null
-              ? '只列今日涨跌停区间内、低于当前最低持仓成本的买档。最低成本含回补批次，已卖光的批次不计。'
-              : '暂无持仓，仅按今日涨跌停区间筛选。'}
-            {buyWindow.nextGridCents !== null && `下一档按间隔 ${price(cfg?.intervalCents)} 估算，仅供参考。`}
-          </p>
-        </details>
-        {excludedBuyPlans.length > 0 && (
-          <details className="divider-top" data-testid="excluded-buy-plans" data-order-disclosure="excluded-buy-plans">
-            <summary className="tiny muted">{excludedBuyPlans.length} 条改单未纳入推荐 · 调整计划</summary>
-            <p className="tiny muted">可调低或清除原改单；这里只管理计划，不提供成交入口。</p>
-            <div className="row">
-              {excludedBuyPlans.map(r => <Button key={r.key} type="text" size="small" data-action="excluded-buy-plan" onClick={() => editBuyPlan(r)}>
-                调整 {[...new Set(r.sources.map(s => recordNoLabel(s.row, recordNo)))].join(' + ')} 的改单
-              </Button>)}
-            </div>
-          </details>
-        )}
-      </Card>
 
       <Card data-testid="should-sell-card">
         <OrderHeading title="应该卖出" color="app-orange" rows={sellShown} />
@@ -1218,6 +1073,24 @@ export function OrdersPage({
           </details>
         )}
       </Card>
+
+      {excludedBuyPlans.length > 0 && (
+        <Card>
+          <details data-testid="excluded-buy-plans" data-order-disclosure="excluded-buy-plans">
+            <summary className="tiny"><strong>买入 · {excludedBuyPlans.length} 条改单未纳入推荐</strong> · 调整计划</summary>
+            <p className="tiny muted">{excludedReason}。{buyRangeText}。</p>
+            {excludedBuyPlans.map(r => (
+              <div key={r.key} className="line">
+                <div className="left">
+                  <strong className="t1 num">买入 {r.stockName} {price(r.priceCents)} × {qty(r.qty)} 股</strong>
+                  <div className="t2">{buyGroup(r)} · {r.sources.length} 笔来源</div>
+                </div>
+                <Button size="small" data-action="excluded-buy-plan" onClick={() => editBuyPlan(r)}>调整买单</Button>
+              </div>
+            ))}
+          </details>
+        </Card>
+      )}
 
       {/* 5. 台账：逐笔回补的状态、撤销与挂钩入口——审计工具，默认收起（V9.58） */}
       <Card>
@@ -1371,7 +1244,7 @@ export function OrdersPage({
 
       <Modal
         open={planRef !== null}
-        title="改这一笔挂单"
+        title={planRef ? `调整${planRef.title}` : '调整挂单'}
         typewriter={false}
         onClose={() => setPlanRef(null)}
         footer={
@@ -1383,18 +1256,12 @@ export function OrdersPage({
       >
         {planRef && (
           <div className="stack tight" onKeyDown={enterSubmit(() => void savePlan())}>
-            <p className="hint-block" style={{ margin: 0 }}>
-              {planRef.title} · 建议 {price(planRef.suggestPrice)}。改单只硬改这一条推荐：
-              <b>计划价只用于显示和导出</b>，不回写明细、不改待买/待卖来源，也不动真实盈亏与守恒式；
-              今日挂单按计划价校验区间。改完点「记成交 / 记卖出」会默认用改后的价和量，
-              数量还能再往下改——那就是部分成交。
-              {planRef.members && planRef.members.length > 1 && (
-                <>
-                  这一条是<b>改单撞价合并</b>出来的 {planRef.members.length} 条：改价/改量会
-                  <b>一起作用到每一条来源</b>（数量按各自份额分，合计等于填的量），来源不动。
-                </>
-              )}
-            </p>
+            <div className="hint-block" data-testid="plan-context" style={{ margin: 0 }}>
+              <strong>{planRef.group} · {planRef.kind === 'buy' ? '买入' : '卖出'} {price(planRef.suggestPrice)} × {qty(planRef.suggestQty)} 股</strong>
+              {planRef.excluded && <div>未纳入推荐，{excludedReason}。{buyRangeText}。</div>}
+              {planRef.sources.map((source, index) => <div className="tiny" key={index}>{source}</div>)}
+              {planRef.members && planRef.members.length > 1 && <div>合并改单将按各来源份额分配数量。</div>}
+            </div>
             <div className="form-grid">
               <label>
                 <span>计划价</span>
@@ -1405,7 +1272,7 @@ export function OrdersPage({
                 <Input value={planQty} placeholder={String(planRef.suggestQty)} onChange={(e) => setPlanQty(e.target.value)} data-field="planQty" />
               </label>
             </div>
-            <p className="tiny muted" style={{ margin: 0 }}>留空采用框内默认值。</p>
+            <p className="tiny muted" style={{ margin: 0 }}>留空沿用框内价量。保存只更新挂单计划，不登记成交。</p>
             <Button
               size="small"
               onClick={() => {

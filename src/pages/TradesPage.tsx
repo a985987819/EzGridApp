@@ -17,7 +17,7 @@ import type { BuySplit, ChainToBaseTConversion, RawRecord, RepairChain, SellExec
 import { conversionSourceRows, isRestoredBaseTTarget } from '../domain/chainToBaseT'
 import { buildSellLevelProfit, dominantSellPriceCents } from '../domain/sellLevelProfit'
 import { buildTradeDataGroups } from '../domain/tradeDataGroups'
-import { isoDate, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
+import { isoDate, localIso, money, price, qty, signedMoney, todayIso, tone } from '../ui/format'
 import { replaceRoute, navigate, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { normalizeRecordIds } from '../ui/recordIds'
@@ -32,7 +32,7 @@ import { scrollToPageTop, useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
 import { enterSubmit } from '../ui/enterSave'
 import { DateField } from '../ui/DateField'
-import { TradeItem, buyDateOf, sellDateOf } from '../components/TradeItem'
+import { TradeItem, buyDateOf, sellDateOf, tradeDate, tradeLabel } from '../components/TradeItem'
 import { HedgeBinder, HedgeSheet } from '../components/HedgeBinder'
 import { LotMergeBinder } from '../components/LotMergeBinder'
 import { RepairChainCard } from '../components/RepairChainCard'
@@ -46,7 +46,9 @@ import { BaseTChildModal, type BaseTChildEditing, type BaseTChildSeed } from '..
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
-import { resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
+import { TRADE_KIND_LABEL, resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
+
+const TRADE_KINDS = Object.keys(TRADE_KIND_LABEL) as TradeKind[]
 
 /** 状态筛选可多选（V9 可叠加）：命中的行要满足每一个勾选的状态 */
 const STATUS_KEYS = ['holding', 'soldout', 'sellFirst', 'pending', 'exposure', 'buyDateMissing', 'sellDateMissing', 'needsPrice'] as const
@@ -92,11 +94,6 @@ const SORT_CHIPS: { key: string; label: string; desc: SortBy; asc: SortBy }[] = 
   { key: 'sellDate', label: '卖出日期', desc: 'sellDateDesc', asc: 'sellDateAsc' },
   { key: 'profit', label: '盈利', desc: 'profitDesc', asc: 'profitAsc' },
 ]
-
-/** 日期区间筛选用：卖出日期优先，其次买入日期 */
-function tradeDate(r: Row): string | null {
-  return sellDateOf(r) ?? buyDateOf(r)
-}
 
 /** 升序比较：空值永远排最后 */
 function cmpDate(a: string | null, b: string | null, dir: 1 | -1): number {
@@ -221,6 +218,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [sortBy, setSortBy] = useState<SortBy>(() =>
     SORT_KEYS.includes(urlQuery.sort ?? '') ? (urlQuery.sort as SortBy) : 'rowDesc',
   )
+  const [tools, setTools] = useState<'filters' | 'export' | null>(null)
   const [showDeleted, setShowDeleted] = useState(urlQuery.del === true)
   const [hideDone, setHideDone] = useState(() => shouldHideDone(urlQuery))
   /** V9.88 批次二：按类型快速分组（纯展示入口，不改其它筛选语义；仅会话内，不入 URL） */
@@ -375,16 +373,19 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     return m
   }, [ledger.repairChains])
   const rows = useMemo<Row[]>(() => {
-    const lotMap = new Map(ledger.lots.map((l) => [l.sourceRow, l]))
+    const lotMap = new Map(ledger.lots.map((l) => [l.id, l]))
     const sellMap = sellsByRecord(ledger)
     return records.map((rec) => {
       const id = rec.sourceRow
-      const row = { rec, lot: lotMap.get(id) ?? null, sell: sellMap.get(id) ?? null }
-      const chain = repairByAnchor.get(id) ?? repairByMember.get(id)?.[0]
-      const done = isDone(row, { chainDone: chain?.done, convertedQty: convertedRows.sales.get(id)?.qty })
+      const row = { rec, lot: lotMap.get(`lot:${id}`) ?? null, sell: sellMap.get(id) ?? null }
+      const done = isDone(row, {
+        sourceLot: rec.soldLotId ? lotMap.get(rec.soldLotId) : undefined,
+        convertedQty: convertedRows.sales.get(id)?.qty,
+      })
       return { ...row, done }
     })
-  }, [records, ledger, repairByAnchor, repairByMember, convertedRows])
+  }, [records, ledger, convertedRows])
+  const rowById = useMemo(() => new Map(rows.map(row => [row.rec.sourceRow, row])), [rows])
   const restoredTargetPrices = useMemo(() => {
     const prices = new Map<string, number[]>()
     for (const target of ledger.targets) if (isRestoredBaseTTarget(target.id)) prices.set(target.lotId, [])
@@ -496,6 +497,8 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
     const chips: { key: string; label: string; clear: () => void }[] = []
     if (stockFilter !== 'all')
       chips.push({ key: 'stock', label: `股票 ${stockFilter}`, clear: () => setStockFilter('all') })
+    if (kindFilter !== 'all')
+      chips.push({ key: 'kind', label: `类型 ${TRADE_KIND_LABEL[kindFilter]}`, clear: () => setKindFilter('all') })
     for (const k of statuses)
       chips.push({ key: `st-${k}`, label: STATUS_LABEL[k], clear: () => setStatuses((s) => s.filter((x) => x !== k)) })
     if (priceFilter !== null)
@@ -520,19 +523,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       })
     if (idFilter !== null) {
       const rec = nano.byId.get(selectedIds[0])
-      const n = rec ? recordNo.of(rec.sourceRow) : null
+      const source = rec && rowById.get(rec.sourceRow)
       chips.push({
         key: 'id',
-        label: selectedIds.length > 1 ? `来源 ${selectedIds.length} 笔` : n !== null ? `第 ${n} 笔` : '未找到的来源',
+        label: selectedIds.length > 1 ? `来源 ${selectedIds.length} 笔` : source ? tradeDate(source) ?? '日期未填' : '未找到的来源',
         clear: () => setIdFilter(null),
       })
     }
     return chips
-  }, [stockFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, selectedIds, nano, recordNo])
+  }, [stockFilter, kindFilter, statuses, priceFilter, priceLo, priceHi, fromDate, toDate, idFilter, selectedIds, nano, rowById])
 
   /** 一键复位：股票 / 状态 / 日期 / 价格（含区间）/ nanoId 全清（排序与已删除开关不动），恢复默认隐藏已完成 */
   function resetFilters() {
     setStockFilter('all')
+    setKindFilter('all')
     setStatuses([])
     setPriceFilter(null)
     setPriceLo(null)
@@ -782,8 +786,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   }
 
   async function onDelete(row: number) {
-    const n = recordNo.of(row)
-    if (!window.confirm(`把${n !== null ? `第 ${n} 笔` : `第 ${row} 行`}标记为删除？软删除，可恢复。`)) return
+    if (!window.confirm(`删除「${rowById.get(row)?.rec.stockName ?? ''} ${rowLabel(row)}」？删除后可恢复。`)) return
     setOpenRow(null)
     // V9.37：先让这一行滑出、高度收掉，再真删——否则列表会「啪」地跳一下
     setLeaving((s) => new Set(s).add(row))
@@ -799,7 +802,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       return n
     })
     notificationOpen({
-      message: `${recordNoLabelOf(row)}已删除`,
+      message: `已删除 ${rowLabel(row)}`,
       description: '勾「显示已删除」可以恢复',
       type: 'info',
     })
@@ -808,13 +811,13 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   async function onRestore(row: number) {
     try {
       await restore(row)
-      notificationOpen({ message: `${recordNoLabelOf(row)}已恢复`, type: 'success' })
+      notificationOpen({ message: `已恢复 ${rowLabel(row)}`, type: 'success' })
     }catch(e){notificationOpen({message:'无法恢复',description:e instanceof Error?e.message:String(e),type:'error'})}
   }
 
-  function recordNoLabelOf(row: number): string {
-    const n = recordNo.of(row)
-    return n !== null ? `第 ${n} 笔` : `第 ${row} 行`
+  function rowLabel(row: number): string {
+    const source = rowById.get(row)
+    return source ? tradeLabel(source) : '未找到的来源'
   }
 
   /** 链上「＋ 新增一笔归入本链」：按锚点股票打开新增表单，记住锚点等落库后自动归属 */
@@ -844,14 +847,14 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       window.setTimeout(() => setFlashRow((cur) => (cur === row ? null : cur)), 1800)
       if (anchor !== null) {
         notificationOpen({
-          message: `已新增并归入 ${recordNoLabelOf(anchor)} 的回本链`,
+          message: `已新增并归入「${rowLabel(anchor)}」的回本链`,
           description: '它的已实现盈亏之后会自动累加到那条链',
           type: 'success',
         })
         return
       }
       notificationOpen({
-        message: `已新增第 ${recordNo.total + 1} 笔`,
+        message: `已新增 ${resolvedForm.stockName} · ${resolvedForm.date || '日期未填'}`,
         description: `成交编号 ${options.commandId} · 可在明细 → 成交流水核对`,
         type: 'success',
       })
@@ -924,7 +927,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       color: 'app-blue' | 'app-red' | 'app-orange'
       fact: string
       date: string
-      identity: string
+      stockName: string
       status: string
       sourceRow: number | null
     }
@@ -941,7 +944,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         color: 'app-red',
         fact: `${price(s.priceCents)} × ${qty(s.qty)} 股`,
         date: s.soldAt ?? '',
-        identity: `第 ${recordNo.of(s.sourceRow)} 笔`,
+        stockName: s.stockName,
         status,
         sourceRow: s.sourceRow,
       })
@@ -958,7 +961,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         color: 'app-blue',
         fact: `${price(r.buyPriceCents)} × ${qty(bq)} 股`,
         date: bdate ?? '',
-        identity: `第 ${recordNo.of(r.sourceRow)} 笔`,
+        stockName: r.stockName,
         status,
         sourceRow: r.sourceRow,
       })
@@ -972,15 +975,15 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         kindLabel: '回补',
         color: 'app-orange',
         fact: `${price(e.priceCents)} × ${qty(e.qty)} 股`,
-        date: new Date(e.at).toISOString().slice(0, 10),
-        identity: '回补成交',
+        date: localIso(e.at),
+        stockName: e.stockName,
         status: '已记账待核对',
         sourceRow: row,
       })
     }
     facts.sort((a, b) => (b.date || '').localeCompare(a.date || ''))
     return facts
-  }, [ledger.sells, records, executions, recordNo])
+  }, [ledger.sells, records, executions])
 
   // 点「查看」只做导航：清掉所有会隐藏该行的筛选后打开详情抽屉（不改任何数据）。
   function openCashFlowRow(sourceRow: number) {
@@ -1011,200 +1014,176 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           </button>
         </div>
         <div data-scroll-expanded>
-        <div className="page-title">
-          <h2>明细</h2>
-          <p>{filtered.length} / {rows.length} 笔</p>
-        </div>
-
-        {/* 完整筛选保留自然高度，随滚动离开视口；摘要只做淡入淡出。 */}
-        <div className="trades-collapse">
-          <div className="trades-collapse-inner">
-            <div className="trades-filters">
-        <div className="stock-tabs" style={{ marginBottom: 8 }}>
-          <Tag
-            size="medium"
-            variant={stockFilter === 'all' ? 'solid' : 'soft'}
-            color={stockFilter === 'all' ? 'app-teal' : 'default'}
-            onClick={() => transitionView(() => setStockFilter('all'))}
-          >
-            全部
-          </Tag>
-          {stockNames.map((n) => (
-            <Tag
-              key={n}
-              size="medium"
-              variant={stockFilter === n ? 'solid' : 'soft'}
-              color={stockFilter === n ? 'app-teal' : 'default'}
-              onClick={() => transitionView(() => setStockFilter(n))}
+          <div className="page-title trades-title">
+            <h2>明细</h2>
+            <p>{filtered.length} / {rows.length} 笔</p>
+            <div className="spacer" />
+            <Button size="small" data-action="toggle-trade-export" aria-expanded={tools === 'export'}
+              aria-controls="trade-export" onClick={() => setTools(tools === 'export' ? null : 'export')}>
+              导出
+            </Button>
+            <Button
+              size="small"
+              type="primary" data-emphasis="true"
+              onClick={() => {
+                setForm(blankForm(stockFilter === 'all' ? stockNames[0] ?? '' : stockFilter))
+                setAdding(true)
+              }}
             >
-              {n}
-            </Tag>
-          ))}
-        </div>
-
-        {/* V9.88 批次二：按类型快速分组（纯展示入口，复用 resolveTradeKind 的类型口径，不改筛选语义） */}
-        <div className="filter-chips kind-chips scroll" role="group" aria-label="按类型筛选" data-testid="kind-filter">
-          <button
-            type="button"
-            className={`filter-chip toggle${kindFilter === 'all' ? ' on' : ''}`}
-            aria-pressed={kindFilter === 'all'}
-            onClick={() => setKindFilter('all')}
-          >
-            全部类型
-          </button>
-          {([
-            ['normal', '常规'],
-            ['sellFirst', '先卖后买'],
-            ['chain', '回本链'],
-            ['baseT', '底仓做T'],
-            ['simpleT', '单纯做T'],
-          ] as const).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              className={`filter-chip toggle${kindFilter === k ? ' on' : ''}`}
-              aria-pressed={kindFilter === k}
-              data-kind={k}
-              onClick={() => setKindFilter(k)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* 状态可多选（V9 可叠加）：命中的行要满足每个勾选的状态；单行横滑省吸顶高度 */}
-        <div className="filter-chips status-chips scroll" role="group" aria-label="按状态筛选">
-          <button
-            type="button"
-            className={`filter-chip toggle${hideDone ? ' on' : ''}`}
-            aria-pressed={hideDone}
-            data-action="hide-done"
-            onClick={() => transitionView(() => {
-              if (!hideDone && statuses.includes('soldout')) setStatuses((s) => s.filter((k) => k !== 'soldout'))
-              setHideDone((v) => !v)
-            })}
-          >
-            {hideDone && doneHidden > 0 ? `隐藏已完成 · ${doneHidden}` : '隐藏已完成'}
-          </button>
-          {STATUS_KEYS.map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={`filter-chip toggle${statuses.includes(k) ? ' on' : ''}`}
-              aria-pressed={statuses.includes(k)}
-              onClick={() => transitionView(() => {
-                // 「已卖完」和「隐藏已完成」天然互斥：勾已卖完时自动放开隐藏，避免空列表
-                if (k === 'soldout' && !statuses.includes(k)) setHideDone(false)
-                setStatuses((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]))
-              })}
-            >
-              {STATUS_LABEL[k]}
-            </button>
-          ))}
-        </div>
-
-        <TradeFilterTools
-          range={{ priceLo: priceLo ?? priceFilter, priceHi: priceHi ?? priceFilter, from: fromDate, to: toDate }}
-          onApplyRange={value => transitionView(() => { setPriceFilter(null); setPriceLo(value.priceLo); setPriceHi(value.priceHi); setFromDate(value.from); setToDate(value.to) })}
-          onClearRange={() => transitionView(() => { setPriceFilter(null); setPriceLo(null); setPriceHi(null); setFromDate(''); setToDate('') })} />
-
-        {selectedIds.length > 0 && <div className="trade-source-selection" data-testid="trade-source-selection">
-          <div className="row"><strong className="tiny">限定 {selectedIds.length} 笔来源</strong><div className="spacer" />
-            <Button size="small" type="text" data-action="clear-source-selection" onClick={() => transitionView(() => setIdFilter(null))}>取消来源限定</Button></div>
-          <p className="tiny muted">点 × 移除单笔；股票、状态、价格和日期仍可继续叠加筛选。</p>
-          <div className="filter-chips trade-source-chips">{selectedIds.map(id => {
-            const rec = nano.byId.get(id)
-            return <button type="button" key={id} className="filter-chip" data-remove-source={id}
-              onClick={() => transitionView(() => setIdFilter(selectedIds.filter(value => value !== id).join(',') || null))}
-              aria-label={`移除${rec ? `第 ${recordNo.of(rec.sourceRow)} 笔` : `未找到的来源 ${id}`}`}>
-              {rec ? `第 ${recordNo.of(rec.sourceRow)} 笔` : `未找到 ${id.slice(0, 16)}${id.length > 16 ? '…' : ''}`}<span className="x" aria-hidden>×</span>
-            </button>
-          })}</div>
-        </div>}
-
-        {/* 已生效条件 chips + 一键复位（每颗 chip 可单独点掉） */}
-        {activeChips.length > 0 && (
-          <div className="filter-chips" data-testid="active-chips">
-            {activeChips.map((c) => (
-              <button key={c.key} type="button" className="filter-chip" onClick={() => transitionView(c.clear)}>
-                {c.label}
-                <span className="x" aria-hidden>
-                  ×
-                </span>
-              </button>
-            ))}
-            <button type="button" className="filter-chip reset" onClick={() => transitionView(resetFilters)} data-action="reset-filters">
-              清空筛选
-            </button>
+              新增一笔
+            </Button>
           </div>
-        )}
+          <div id="trade-export" hidden={tools !== 'export'}>
+            <div className="row trade-export-actions">
+              <Button size="small" type="primary" data-action="export-full-ledger" onClick={() => void exportFullExcel()}>完整台账 Excel（可恢复）</Button>
+              <Button size="small" data-action="export-excel" onClick={() => void exportExcel()}>
+                明细 Excel（查看）
+              </Button>
+              <Button size="small" onClick={exportCsv}>明细 CSV（查看）</Button>
             </div>
           </div>
-        </div>
+          <div className="trades-collapse trades-filters">
+            <div className="stock-tabs">
+              <Tag
+                size="medium"
+                variant={stockFilter === 'all' ? 'solid' : 'soft'}
+                color={stockFilter === 'all' ? 'app-teal' : 'default'}
+                onClick={() => transitionView(() => setStockFilter('all'))}
+              >
+                全部
+              </Tag>
+              {stockNames.map((n) => (
+                <Tag
+                  key={n}
+                  size="medium"
+                  variant={stockFilter === n ? 'solid' : 'soft'}
+                  color={stockFilter === n ? 'app-teal' : 'default'}
+                  onClick={() => transitionView(() => setStockFilter(n))}
+                >
+                  {n}
+                </Tag>
+              ))}
+            </div>
+            <div className="filter-chips status-chips trade-quick">
+              <button
+                type="button"
+                className={`filter-chip toggle${hideDone ? ' on' : ''}`}
+                aria-pressed={hideDone}
+                data-action="hide-done"
+                onClick={() => transitionView(() => {
+                  if (!hideDone && statuses.includes('soldout')) setStatuses((s) => s.filter((k) => k !== 'soldout'))
+                  setHideDone((v) => !v)
+                })}
+              >
+                {hideDone && doneHidden > 0 ? `隐藏已完成 · ${doneHidden}` : '隐藏已完成'}
+              </button>
+              <button type="button" className={`filter-chip toggle${tools === 'filters' ? ' on' : ''}`}
+                data-action="toggle-trade-filters" aria-expanded={tools === 'filters'} aria-controls="trade-filters"
+                onClick={() => setTools(tools === 'filters' ? null : 'filters')}>
+                筛选 <span aria-hidden>{tools === 'filters' ? '▴' : '▾'}</span>
+              </button>
+              <label className="row">
+                <Switch size="small" checked={showDeleted} onChange={setShowDeleted} aria-label="显示已删除" />
+                显示已删除
+              </label>
+            </div>
+            <div id="trade-filters" hidden={tools !== 'filters'}>
+              <div className="filter-chips kind-chips" role="group" aria-label="按类型筛选" data-testid="kind-filter">
+                <button type="button" className={`filter-chip toggle${kindFilter === 'all' ? ' on' : ''}`}
+                  aria-pressed={kindFilter === 'all'} onClick={() => setKindFilter('all')}>
+                  全部类型
+                </button>
+                {TRADE_KINDS.map(k => (
+                  <button type="button" key={k} className={`filter-chip toggle${kindFilter === k ? ' on' : ''}`}
+                    aria-pressed={kindFilter === k} data-kind={k} onClick={() => setKindFilter(k)}>
+                    {TRADE_KIND_LABEL[k]}
+                  </button>
+                ))}
+              </div>
+              <div className="filter-chips status-chips" role="group" aria-label="按状态筛选">
+                {STATUS_KEYS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`filter-chip toggle${statuses.includes(k) ? ' on' : ''}`}
+                    aria-pressed={statuses.includes(k)}
+                    onClick={() => transitionView(() => {
+                      // 「已卖完」和「隐藏已完成」天然互斥：勾已卖完时自动放开隐藏，避免空列表
+                      if (k === 'soldout' && !statuses.includes(k)) setHideDone(false)
+                      setStatuses((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]))
+                    })}
+                  >
+                    {STATUS_LABEL[k]}
+                  </button>
+                ))}
+              </div>
+              <TradeFilterTools
+                range={{ priceLo: priceLo ?? priceFilter, priceHi: priceHi ?? priceFilter, from: fromDate, to: toDate }}
+                onApplyRange={value => transitionView(() => { setPriceFilter(null); setPriceLo(value.priceLo); setPriceHi(value.priceHi); setFromDate(value.from); setToDate(value.to) })}
+                onClearRange={() => transitionView(() => { setPriceFilter(null); setPriceLo(null); setPriceHi(null); setFromDate(''); setToDate('') })} />
+              <details className="kind-legend" data-testid="kind-legend">
+                <summary>颜色图例 · 一行怎么看</summary>
+                <div className="kind-legend-row">
+                  {TRADE_KINDS.map(kind => <KindChip key={kind} kind={kind} />)}
+                </div>
+                <p className="tiny muted">左侧色条表示类型。「第 N 次卖出」表示该批次在当前价位的卖出次数。已完成的行变淡并显示 ✅。</p>
+              </details>
+            </div>
+            {selectedIds.length > 0 && <div className="trade-source-selection" data-testid="trade-source-selection">
+              <div className="row"><strong className="tiny">限定 {selectedIds.length} 笔来源</strong><div className="spacer" />
+                <Button size="small" type="text" data-action="clear-source-selection" onClick={() => transitionView(() => setIdFilter(null))}>取消来源限定</Button></div>
+              <div className="filter-chips trade-source-chips">{selectedIds.map(id => {
+                const rec = nano.byId.get(id)
+                const label = rec ? rowLabel(rec.sourceRow) : '未找到的来源'
+                return <button type="button" key={id} className="filter-chip" data-remove-source={id}
+                  onClick={() => transitionView(() => setIdFilter(selectedIds.filter(value => value !== id).join(',') || null))}
+                  aria-label={`移除${label}`}>
+                  {label}<span className="x" aria-hidden>×</span>
+                </button>
+              })}</div>
+            </div>}
+
+            {/* 已生效条件 chips + 一键复位（每颗 chip 可单独点掉） */}
+            {activeChips.length > 0 && (
+              <div className="filter-chips" data-testid="active-chips">
+                {activeChips.map((c) => (
+                  <button key={c.key} type="button" className="filter-chip" onClick={() => transitionView(c.clear)}>
+                    {c.label}
+                    <span className="x" aria-hidden>
+                      ×
+                    </span>
+                  </button>
+                ))}
+                <button type="button" className="filter-chip reset" onClick={() => transitionView(resetFilters)} data-action="reset-filters">
+                  清空筛选
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      <Card>
-        <div className="row">
-          <label className="row" style={{ gap: 6, fontSize: 12 }}>
-            <Switch size="small" checked={showDeleted} onChange={setShowDeleted} aria-label="显示已删除" />
-            显示已删除
-          </label>
-          <div className="spacer" />
-          <Button size="small" type="primary" data-action="export-full-ledger" onClick={() => void exportFullExcel()}>完整台账 Excel（可恢复）</Button>
-          <Button size="small" data-action="export-excel" onClick={() => void exportExcel()}>
-            明细 Excel（查看）
-          </Button>
-          <Button size="small" onClick={exportCsv}>明细 CSV（查看）</Button>
-        </div>
-        {/* 排序平铺（V9.4）：像表头一样直接可见；同项单击反序，再点回默认「录入顺序 新→旧」 */}
-        <div className="filter-chips sort-chips" role="group" aria-label="排序">
-          {SORT_CHIPS.map((c) => {
-            const active = sortBy === c.desc || sortBy === c.asc
-            return (
-              <button
-                key={c.key}
-                type="button"
-                className={`filter-chip toggle${active ? ' on' : ''}`}
-                aria-pressed={active}
-                onClick={() => transitionView(() => {
-                  if (sortBy === c.desc) setSortBy(c.asc)
-                  else if (sortBy === c.asc) setSortBy('rowDesc')
-                  else setSortBy(c.desc)
-                })}
-              >
-                {c.label}
-                {active && <span aria-hidden>{sortBy === c.asc ? '↑' : '↓'}</span>}
-              </button>
-            )
-          })}
-        </div>
-        <Button
-          block
-          type="primary" data-emphasis="true"
-          style={{ marginTop: 8 }}
-          onClick={() => {
-            setForm(blankForm(stockFilter === 'all' ? stockNames[0] ?? '' : stockFilter))
-            setAdding(true)
-          }}
-        >
-          新增一笔
-        </Button>
-      </Card>
-
-      <details className="kind-legend" data-testid="kind-legend">
-        <summary>颜色图例 · 一行怎么看</summary>
-        <div className="kind-legend-row">
-          <KindChip kind="normal" label="常规" />
-          <KindChip kind="sellFirst" label="先卖后买" />
-          <KindChip kind="chain" label="回本链" />
-          <KindChip kind="baseT" label="底仓做T" />
-          <KindChip kind="simpleT" label="单纯做T" />
-        </div>
-        <p className="tiny muted">
-          左侧色条=类型；「第 N 次卖出」=该批到当前价位将第 N 次卖出；✅ 和整行变淡表示已完成。
-        </p>
-      </details>
+      <div className="filter-chips scroll sort-chips" role="group" aria-label="排序">
+        {SORT_CHIPS.map((c) => {
+          const active = sortBy === c.desc || sortBy === c.asc
+          return (
+            <button
+              key={c.key}
+              type="button"
+              className={`filter-chip toggle${active ? ' on' : ''}`}
+              aria-pressed={active}
+              onClick={() => transitionView(() => {
+                if (sortBy === c.desc) setSortBy(c.asc)
+                else if (sortBy === c.asc) setSortBy('rowDesc')
+                else setSortBy(c.desc)
+              })}
+            >
+              {c.label}
+              {active && <span aria-hidden>{sortBy === c.asc ? '↑' : '↓'}</span>}
+            </button>
+          )
+        })}
+      </div>
 
       {visible.length === 0 ? (
         <Card>
@@ -1325,7 +1304,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
             <TradeItem
               key={r.rec.sourceRow}
               row={r}
-              no={recordNo.of(r.rec.sourceRow)}
               onClick={() => open(r)}
               // 自动归链后仍保留改挂入口；其它成员显示回本链标签。
               extraTag={conversionSale ? <Tag size="small" variant="soft" color="app-teal">由回本链转入</Tag> : hedgeTag ?? chainTag}
@@ -1373,7 +1351,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 <Tag size="small" variant="soft" color={f.color}>{f.kindLabel}</Tag>
                 <span className="num">{f.fact}</span>
                 <span className="tiny muted">{f.date || '缺日期'}</span>
-                <span className="tiny muted">{f.identity}</span>
+                <span className="tiny muted">{f.stockName}</span>
                 <span className="tiny" data-flow-status={f.status}>{f.status}</span>
                 {f.sourceRow != null && (
                   <Button size="small" type="text" data-action="cashflow-open" onClick={() => openCashFlowRow(f.sourceRow!)}>
@@ -1399,7 +1377,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         className="trades-edit-drawer"
         title={
           current
-            ? `${current.rec.stockName} · ${recordNoLabelOf(current.rec.sourceRow)}`
+            ? `${current.rec.stockName} · ${tradeDate(current) ?? '日期未填'}`
             : ''
         }
         onClose={() => setOpenRow(null)}
@@ -1504,7 +1482,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 {currentConversions?.map(conversion => (
                   <div className="hint-block" key={conversion.id} data-testid="chain-converted">
                     <strong>底仓做T · 已完成</strong>
-                    <ChainConversionDetail conversion={conversion} rowLabel={recordNoLabelOf} />
+                    <ChainConversionDetail conversion={conversion} />
                   </div>
                 ))}
                 {currentPureT && (
@@ -1588,8 +1566,8 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 {current.sell?.hedgedFromSellRow !== undefined && (
                   <p className="tiny muted" style={{ margin: '0 0 4px' }}>
                     {current.sell.hedgeClosed
-                      ? `已了结：本批次有 ${qty(current.sell.qty)} 股按${recordNoLabelOf(current.sell.hedgedFromSellRow)}裸卖的卖出价兑现了，份额不再回到待卖——亏损挂在「回本链」上等低位回血。`
-                      : `挂钩暂记：这是${recordNoLabelOf(current.sell.hedgedFromSellRow)}裸卖暂挂到本批次的份额；买回后这批份额按卖出价永久了结，不再复活。`}
+                      ? `本批次已按「${rowLabel(current.sell.hedgedFromSellRow)}」的卖出价了结 ${qty(current.sell.qty)} 股。亏损保留在回本链中。`
+                      : `「${rowLabel(current.sell.hedgedFromSellRow)}」暂挂到本批次。买回后，这部分按卖出价了结，不再回到待卖。`}
                   </p>
                 )}
 
@@ -1817,20 +1795,17 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                         if (children.length === 0) {
                           return <p className="tiny muted" style={{ margin: 0 }}>还没有回补子单。填入价量、选好日期点「拆分」即生成一笔。</p>
                         }
-                        return children.map((e, i) => {
-                          const d = new Date(e.at)
-                          const date = Number.isFinite(e.at)
-                            ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                            : '—'
+                        return children.map(e => {
+                          const date = localIso(e.at)
                           const profit = (current.sell!.priceCents ?? 0) - e.priceCents
                           return (
                             <div key={e.id} className="line" data-base-t-child={e.id}>
                               <div className="left">
                                 <div className="t1 num">
-                                  第 {i + 1} 笔 · {price(e.priceCents)} × {qty(e.qty)}
+                                  {date || '日期未填'} · {price(e.priceCents)} × {qty(e.qty)}
                                 </div>
                                 <div className="t2">
-                                  {date} · 已回补 · 做T价差 {money(profit * e.qty)}
+                                  已回补 · 做T价差 {money(profit * e.qty)}
                                 </div>
                               </div>
                               {/* V9.79：子单填错了要能改（尤其日期），不必撤销重记 */}
@@ -1939,7 +1914,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                         const preview = ledger.chainConversionPreviews.get(c.id)
                         return (
                           <div key={c.id} className="stack tight">
-                            <RepairChainCard chain={c} ledger={ledger} rowLabel={recordNoLabelOf} />
+                            <RepairChainCard chain={c} ledger={ledger} rowLabel={rowLabel} />
                             {preview && ('conversion' in preview ? (
                               <Button data-action="chain-conversion-preview" onClick={() => { setConversionError(''); setConversionPreview(preview.conversion) }}>转为底仓做T</Button>
                             ) : <p className="tiny muted" data-testid="chain-conversion-unavailable">转为底仓做T · {preview.reason}</p>)}
@@ -1949,6 +1924,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                     {!currentConversions && <ChainBinder
                       key={`chain-binder-${current.rec.sourceRow}`}
                       row={current.rec.sourceRow}
+                      rowLabel={rowLabel}
                       onAddToChain={startAddIntoChain}
                     />}
                   </div>
@@ -1958,7 +1934,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                   <strong>关联成交</strong>
                   {ledger.sells.filter((v)=>v.lotId===current.lot?.id || v.sourceRow===current.rec.sourceRow).map((v)=><div key={v.id} className="line tiny"><span>{v.soldAt??'未填日期'} · 卖 {price(v.priceCents)} × {qty(v.qty)}{v.hedgedFromSellRow!==undefined?' · 挂钩分配':''}</span><span>{signedMoney(v.profitCents)}</span></div>)}
                   {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny" data-exec-id={e.id}><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span>{!currentConversions && <><Button size="small" type="text" data-action="rebuy-exec-edit" onClick={()=>{setExecEditDelete(false);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>编辑</Button><Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={()=>{setExecEditDelete(true);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>删除</Button></>}</div>)}
-                  {current.rec.soldLotId && <p className="tiny muted">来源批次：{current.rec.soldLotId.startsWith('lot:exec:')?'回补批次':recordNoLabelOf(Number(current.rec.soldLotId.replace('lot:','')))}</p>}
+                  {current.rec.soldLotId && <p className="tiny muted">来源批次 · {current.rec.soldLotId.startsWith('lot:exec:')?'回补批次':rowLabel(Number(current.rec.soldLotId.replace('lot:','')))}</p>}
                 </div>
                 <div className="divider-top">
                   <div className="sec-head sm">
@@ -2031,7 +2007,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
             <Button disabled={converting} onClick={() => setConversionPreview(null)}>取消</Button>
           </div>}>
           <div className="stack tight">
-            <ChainConversionDetail conversion={conversionPreview} rowLabel={recordNoLabelOf} />
+            <ChainConversionDetail conversion={conversionPreview} />
             <p className="tiny muted">确认后整条链归为底仓做T，按上面的目标恢复待卖。历史账务照原成交保留，来源会锁定。此操作不可逆。</p>
             {conversionError && <p role="alert" className="tiny">{conversionError}</p>}
           </div>

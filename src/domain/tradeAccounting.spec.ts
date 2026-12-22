@@ -115,7 +115,7 @@ describe('拆单成交与完成状态审计回归', () => {
       expect(isDone({ rec, lot: l.lots[0], sell })).toBe(qty === 500)
     }
   })
-  it('拆笔买齐只完成卖出行，仍亏损的回本链锚点保持可见', () => {
+  it('卖完和拆笔买齐分别完成明细，链上亏损独立保留', () => {
     const high = record(2, { buyPriceCents: 1000, buyQtyRaw: 1000 })
     const l = buildLedger([high, naked], [stock], {
       executions: [execution({ qty: 400 }), execution({ id: 'e2', qty: 600 })],
@@ -123,10 +123,9 @@ describe('拆单成交与完成状态审计回归', () => {
     const chainDone = l.repairChains[0].done
     expect(chainDone).toBe(false)
     const sell = l.sells.find(s => s.sourceRow === naked.sourceRow)!
-    expect(isDone({ rec: naked, lot: null, sell }, { chainDone })).toBe(true)
+    expect(isDone({ rec: naked, lot: null, sell })).toBe(true)
     const anchor = { rec: high, lot: l.lots[0], sell: l.sells.find(s => s.sourceRow === high.sourceRow)! }
-    expect(isDone(anchor, { chainDone })).toBe(false)
-    expect(isDone(anchor, { chainDone: true })).toBe(true)
+    expect(isDone(anchor)).toBe(true)
   })
   it('奖励股不抵基础股，底仓做T按实际买回份额判断完成', () => {
     for (const rewardQty of [0, 100]) {
@@ -141,12 +140,26 @@ describe('拆单成交与完成状态审计回归', () => {
     const l = buildLedger([rec], [stock])
     expect(isDone({ rec: { ...rec, deletedAt: 1 }, lot: l.lots[0], sell: l.sells[0] })).toBe(false)
   })
-  it('本行仍待回补时不完成，子卖出的回补状态由子明细保留', () => {
+  it('本轮数量相等即完成，下一轮待买计划仍然保留', () => {
     const r = record(2, { soldQty: 500, earlyBuyPriceCents: 500 })
     const l = buildLedger([r], [stock])
-    expect(isDone({ rec: r, lot: l.lots[0], sell: l.sells[0] })).toBe(false)
+    expect(l.sells[0].rebuyStatus).toBe('pending')
+    expect(isDone({ rec: r, lot: l.lots[0], sell: l.sells[0] })).toBe(true)
     const child = sale({ soldQty: 500, earlyBuyPriceCents: 500 })
     const s = buildLedger([record(2), child], [stock])
-    expect(isDone({ rec: child, lot: null, sell: s.sells.find((v) => v.sourceRow === 10)! })).toBe(false)
+    expect(isDone({ rec: child, lot: null, sell: s.sells.find((v) => v.sourceRow === 10)! }, { sourceLot: s.lots[0] })).toBe(true)
+  })
+  it.each([200, 500, 600])('同一批买入500股，累计卖出%d股，父子行都按数量相等判断', sold => {
+    const parent = record(2)
+    const child = sale()
+    const l = buildLedger([parent, child, sale({ sourceRow: 11, soldQty: sold - 200 })], [stock])
+    const lot = l.lots[0]
+    expect(isDone({ rec: parent, lot, sell: null })).toBe(sold === 500)
+    expect(isDone({ rec: child, lot: null, sell: l.sells[0] }, { sourceLot: lot })).toBe(sold === 500)
+  })
+  it('缺买入日期但同一笔明确写有等量买卖，明细也标记完成', () => {
+    const rec = record(2, { buyDateSerial: null, soldQty: 500 })
+    const l = buildLedger([rec], [stock])
+    expect(isDone({ rec, lot: l.lots[0], sell: l.sells[0] })).toBe(true)
   })
 })

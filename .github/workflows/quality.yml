@@ -53,6 +53,9 @@ jobs:
           - importValidation
           - dataConsistency
           - errorRecovery
+          - exportSave
+          - assetPlanner
+          - dailySnapshot
     name: e2e / ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@v4

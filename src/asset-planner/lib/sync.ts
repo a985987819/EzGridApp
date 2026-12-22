@@ -118,7 +118,7 @@ export async function pullNow(): Promise<boolean> {
         if (lastPushedAt === null) {
           // 首次连接：全新设备优先采纳云端，否则本地播种
           if (isPristine(local) && !isPristine(remote.data)) {
-            applyDocument(remote.data);
+            if (!applyDocument(remote.data)) throw new Error('云端资产版本或内容异常，未覆盖本地数据');
             lastPushedAt = remote.updatedAt;
             lastPushedFingerprint = documentFingerprint(remote.data);
             saveSyncState(lastPushedAt, lastPushedFingerprint);
@@ -143,7 +143,7 @@ export async function pullNow(): Promise<boolean> {
 
         if (remote.updatedAt > lastPushedAt) {
           // 云端更新 → 应用
-          applyDocument(remote.data);
+          if (!applyDocument(remote.data)) throw new Error('云端资产版本或内容异常，未覆盖本地数据');
           lastPushedAt = remote.updatedAt;
           lastPushedFingerprint = documentFingerprint(remote.data);
           saveSyncState(lastPushedAt, lastPushedFingerprint);

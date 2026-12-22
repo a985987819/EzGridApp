@@ -4,6 +4,7 @@
 // ============================================================
 
 import { useSettingsStore } from '@/stores/settingsStore';
+import { readFileAsArrayBuffer } from '../../ui/readFile';
 import type { WatchlistItem } from '@/types';
 
 interface ImportColumn {
@@ -45,7 +46,7 @@ export async function importWatchlistFromFile(file: File): Promise<ImportResult>
   // readSheet 直接返回首个 sheet 的行数据（默认导出在 9.x 返回 Sheet[]，需取 .data）
   const { readSheet } = await import('read-excel-file/browser');
 
-  const rows = (await readSheet(file)) as unknown as unknown[][];
+  const rows = (await readSheet(await readFileAsArrayBuffer(file))) as unknown as unknown[][];
   if (!rows.length) return { added: 0, skipped: 0, missingCategory: 0 };
 
   let columns = detectColumns((rows[0] || []).map((c) => String(c)));

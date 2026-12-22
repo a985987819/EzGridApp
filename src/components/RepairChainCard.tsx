@@ -21,7 +21,7 @@ export function RepairChainCard({
   chain: RepairChain
   ledger: Pick<Ledger, 'lots' | 'sells' | 'targets' | 'orders'>
   dense?: boolean
-  /** 行身份（V9.43）：明细/概览传「第 N 笔」，不再露出 Excel 行号 */
+  /** 明细用交易日期和价量，概览用录入序号。 */
   rowLabel: (row: number) => string
 }) {
   const pct = Math.round(chain.covered * 100)

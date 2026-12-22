@@ -137,6 +137,13 @@ try {
   check('成功清空一次性清除所有业务表并保留股票配置', await a.act(`return {empty:(await Promise.all(['records','batches','auditLogs','rebuyExecutions','plans','extraTargets','buyTargets','hedges','merges','chainLinks','chainConversions','bookingReceipts'].map(name=>consistencyDb[name].count()))).every(count=>count===0),stocks:await consistencyDb.stocks.count()}`)
     .then(value => value.empty && value.stocks > 0))
   check('清空后另一标签自动同步为空台账', await b.until('consistencyApp.records.length===0', 5000))
+  const saveToday = `const {syncDailySnapshot,readDailySnapshot}=await import('/src/store/dailySnapshot.ts')
+    const {snapshot}=await syncDailySnapshot()
+    const restored=await readDailySnapshot(snapshot.date)
+    return {date:snapshot.date, checksum:snapshot.checksum, records:restored.records.length, count:await consistencyDb.dailySnapshots.count()}`
+  const [left, right] = await Promise.all([a.act(saveToday), b.act(saveToday)])
+  check('两个标签同时保存后只留一份今日快照，两边可读取相同内容',
+    left.count===1 && left.records===0 && !!left.checksum && JSON.stringify(left)===JSON.stringify(right), { left, right })
   check('浏览器无运行时异常', problems.length === 0, problems)
   console.log(`DATA CONSISTENCY E2E PASS (${passed} checks)`)
 } finally {

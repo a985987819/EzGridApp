@@ -224,12 +224,19 @@ try {
   // --- snapshot: save today via dashboard ---
   await clickButton('保存今日记录')
   await pause(300)
-  ok(await evaluate(`JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.includes('asset-planner') && k.includes('snapshot'))||'null')||'[]').length >= 1`), '保存今日记录产生快照')
+  ok(await evaluate(`JSON.parse(localStorage.getItem('asset-planner-snapshots:default')).data.length >= 1`), '保存今日记录产生快照')
+  ok(await evaluate(`(async () => {
+    const {usePortfolioStore}=await import('/src/asset-planner/stores/portfolioStore.ts')
+    const key='asset-planner-snapshots:default'
+    const before=localStorage.getItem(key)
+    usePortfolioStore.getState().createDailySnapshot()
+    return before===localStorage.getItem(key)
+  })()`), '相同内容重复保存今日记录，不重写快照')
   const snapKeys = await evaluate(`Object.keys(localStorage).filter(k=>k.includes('asset-planner'))`)
   console.log('localStorage keys:', snapKeys.join(', '))
 
   // fake an earlier snapshot to enable trend comparison: clone snapshot with older date
-  await evaluate(`(() => { const k = Object.keys(localStorage).find(k=>k.includes('asset-planner') && k.includes('snapshot')); const arr = JSON.parse(localStorage.getItem(k)); const clone = JSON.parse(JSON.stringify(arr[0])); clone.id = 'snap-older-1'; clone.label = '资产记录 2026/12/01'; clone.createdAt = '2026-12-01T00:00:00.000Z'; clone.snapshotData.basePortfolio.assets.forEach(a => a.amount = 100000); arr.push(clone); localStorage.setItem(k, JSON.stringify(arr)); return true })()`)
+  await evaluate(`(async () => { const k='asset-planner-snapshots:default'; const {readHistory}=await import('/src/asset-planner/lib/assetStorage.ts'); const arr = readHistory(); const clone = JSON.parse(JSON.stringify(arr[0])); clone.id = 'snap-older-1'; clone.label = '资产记录 2026/12/01'; clone.createdAt = '2026-12-01T00:00:00.000Z'; clone.snapshotData.basePortfolio.assets.forEach(a => a.amount = 100000); arr.push(clone); localStorage.setItem(k, JSON.stringify(arr)); return true })()`)
   await evaluate(`location.reload(); true`)
   await until(`document.querySelector('#asset-planner-root')`)
   await pause(500)
@@ -278,7 +285,7 @@ try {
   await until(`document.body.innerText.includes('历史记录')`)
   await evaluate(`(() => { window.confirm = () => true; const btn=[...document.querySelectorAll('button[title="以此为基准编辑"]')].find(b=>b.parentElement.parentElement.innerText.includes('2026/12/01')); if(!btn) throw new Error('no old row btn'); btn.click(); return true })()`)
   await pause(400)
-  ok(await evaluate(`JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.includes('asset-planner')&&k.includes('portfolios')))||'[]').length>0`), '恢复后本地底仓仍存在')
+  ok(await evaluate(`(async()=>{const {readPortfolios}=await import('/src/asset-planner/lib/assetStorage.ts');return readPortfolios().length>0})()`), '恢复后本地底仓仍存在')
   await clickTab('底仓')
   ok(!(await evaluate(`document.body.innerText`)).includes('底仓管理\n\n') || await evaluate(`document.querySelectorAll('[id^="base-asset-"]:not(#base-asset-list)').length >= 1`), '恢复快照后底仓页不空')
   ok((await evaluate(`document.body.innerText`)).includes('¥20.00万'), '恢复旧快照后金额变 20.00万')
@@ -301,10 +308,17 @@ try {
   ok(dl && dl.name.endsWith('.json'), '导出 JSON 生成下载: ' + JSON.stringify(dl && dl.name))
   const jsonText = await evaluate(`window.__blobs.at(-1) || ''`)
   ok(jsonText.includes('"portfolios"') && jsonText.includes('"settings"'), '导出的 JSON 含 portfolios/settings')
-  const imported = await evaluate(`(() => { const input=document.querySelector('input[type=file][accept=".json"]'); const dt=new DataTransfer(); dt.items.add(new File([${JSON.stringify(jsonText)}], 'backup.json', {type:'application/json'})); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true })()`)
+  const imported = await evaluate(`(() => { const input=document.querySelector('#asset-json-input'); const dt=new DataTransfer(); dt.items.add(new File([${JSON.stringify(jsonText)}], 'backup.json', {type:'application/json'})); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true })()`)
   await pause(500)
-  const alerts = await evaluate(`window.__alerts`)
-  ok(alerts.includes('数据导入成功'), '导入 JSON 成功提示: ' + JSON.stringify(alerts))
+  ok(await evaluate(`document.querySelector('[data-testid="asset-import-status"]')?.textContent.includes('数据导入成功')`), '导入 JSON 成功提示')
+  ok(await evaluate(`(async () => {
+    const { readHistory } = await import('/src/asset-planner/lib/assetStorage.ts')
+    const stored = JSON.parse(localStorage.getItem('asset-planner-snapshots:default'))
+    const original = JSON.parse(window.__blobs.at(-1)).snapshots
+    return stored.data[1].frame.delta && original.every(s => s.snapshotData && !s.frame) &&
+      JSON.stringify(readHistory()) === JSON.stringify(original) &&
+      document.querySelector('[data-testid=asset-history-size]').textContent.includes('1 份增量')
+  })()`), '旧版历史导出保留完整内容，导入后仅存变化且逐条还原')
   // 清空所有数据 → 总览空态 → 再导入恢复
   await evaluate(`window.confirm = () => true`)
   await clickButtonContains('清空所有数据')
@@ -312,7 +326,7 @@ try {
   await clickTab('总览')
   ok(await evaluate(`Boolean(document.querySelector('#dashboard-empty'))`), '清空所有数据后总览回到空态')
   await clickTab('设置')
-  await evaluate(`(() => { const input=document.querySelector('input[type=file][accept=".json"]'); const dt=new DataTransfer(); dt.items.add(new File([${JSON.stringify(jsonText)}], 'backup.json', {type:'application/json'})); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true })()`)
+  await evaluate(`(() => { const input=document.querySelector('#asset-json-input'); const dt=new DataTransfer(); dt.items.add(new File([${JSON.stringify(jsonText)}], 'backup.json', {type:'application/json'})); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true })()`)
   await pause(500)
   await clickTab('总览')
   ok(!(await evaluate(`Boolean(document.querySelector('#dashboard-empty'))`)), '清空后重新导入恢复成功')

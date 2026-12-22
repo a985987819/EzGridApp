@@ -1,9 +1,8 @@
 import type { ChainToBaseTConversion } from '../domain/types'
 import { price, qty, signedMoney } from '../ui/format'
 
-export function ChainConversionDetail({ conversion, rowLabel }: {
+export function ChainConversionDetail({ conversion }: {
   conversion: Omit<ChainToBaseTConversion, 'at'>
-  rowLabel: (row: number) => string
 }) {
   const completedOn = conversion.buySlices.reduce((last, buy) => buy.date > last ? buy.date : last, '')
   return (
@@ -17,7 +16,7 @@ export function ChainConversionDetail({ conversion, rowLabel }: {
           const buy = conversion.buySlices[pair.buyIdx]
           return (
             <li key={index} className="tiny" data-testid="chain-conversion-pair">
-              <div>{sale.date} 卖 {price(sale.priceCents)}（{rowLabel(sale.sourceRow)}） → {buy.date} 买 {price(buy.priceCents)}（{rowLabel(buy.sourceRow)}）</div>
+              <div>{sale.date} 卖 {price(sale.priceCents)} → {buy.date} 买 {price(buy.priceCents)}</div>
               <div>{qty(pair.qty)} 股 · 价差 {signedMoney(pair.profitCents)} · 恢复待卖价 {price(sale.targetPriceCents)}{sale.targetDerived ? '（按原底仓成本和间隔推导）' : ''}</div>
             </li>
           )

@@ -25,6 +25,13 @@ function sourceFiles(dir: string): string[] {
 const rel = (file: string) => relative(SRC, file).split(sep).join('/')
 
 describe('PWA 导出稳定性守卫', () => {
+  it('原生文件控件和读取兜底集中维护，禁止新增隐藏的导入控件', () => {
+    const inputs = sourceFiles(SRC).filter(file => /type=['"]file['"]/.test(readFileSync(file, 'utf8'))).map(rel)
+    expect(inputs).toEqual(['ui/FilePicker.tsx'])
+    const direct = sourceFiles(SRC).filter(file => /new FileReader\(|\bfile\.(?:text|arrayBuffer)\(/.test(readFileSync(file, 'utf8'))).map(rel)
+    expect(direct).toEqual(['ui/readFile.ts'])
+  })
+
   it('只有 src/ui/saveFile.ts 可以创建 blob URL / a.download 锚点', () => {
     const hits: string[] = []
     for (const file of sourceFiles(SRC)) {

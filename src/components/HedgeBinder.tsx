@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { Button, Input, Modal, Tag, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { isHedgeable } from '../domain/hedge'
-import { recordNoLabel } from '../domain/recordNo'
 import { price, qty, signedMoney, tone } from '../ui/format'
 
 export function HedgeBinder({
@@ -14,7 +13,6 @@ export function HedgeBinder({
   onSaved?: () => void
 }) {
   const app = useApp()
-  const recordNo = app.recordNo
   const ledger = app.ledger
   const records = app.records
   const hedges = ledger.effectiveHedges
@@ -131,7 +129,7 @@ export function HedgeBinder({
     for (const it of items) {
       const c = candidates.find((x) => x.lot.sourceRow === it.row)
       if (!c || it.qty > c.available) {
-        notificationOpen({ message: `${recordNoLabel(it.row, recordNo)}最多挂 ${c?.available ?? 0} 股`, type: 'warning' })
+        notificationOpen({ message: `${c?.lot.buyDate ?? '日期未填'} 买入的批次最多挂 ${c?.available ?? 0} 股`, type: 'warning' })
         return
       }
     }
@@ -203,7 +201,7 @@ export function HedgeBinder({
               </div>
               <div className="t2">
                 {sellPrice !== null && lot.buyPriceCents <= sellPrice && <span className="up">低位（挂上去记盈利）· </span>}
-                {recordNoLabel(lot.sourceRow, recordNo)} · 买入 {lot.buyDate ?? '—'} · 目标 {price(lot.targetPriceCents)} · 可挂 {qty(available)}
+                买入 {lot.buyDate ?? '日期未填'} · 目标 {price(lot.targetPriceCents)} · 可挂 {qty(available)}
               </div>
             </div>
             <Input
@@ -213,7 +211,7 @@ export function HedgeBinder({
               placeholder={`≤${qty(available)}`}
               onChange={(e) => setDraft({ ...draft, [lot.sourceRow]: e.target.value })}
               data-field={`hedge-${lot.sourceRow}`}
-              aria-label={`挂到${recordNoLabel(lot.sourceRow, recordNo)}的股数`}
+              aria-label={`挂到 ${lot.buyDate ?? '日期未填'} 买入价 ${price(lot.buyPriceCents)} 的股数`}
             />
           </div>
         ))}

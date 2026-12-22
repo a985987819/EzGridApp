@@ -5,11 +5,11 @@
 // ============================================================
 
 import type { Portfolio, Snapshot } from '@/types';
-import { useSettingsStore } from '@/stores/settingsStore';
-import { usePortfolioStore } from '@/stores/portfolioStore';
 
-export function mergeDuplicateCategories(): number {
-  const settings = useSettingsStore.getState();
+import type { CloudDocument } from './dataDocument';
+
+export function mergeCategories(doc: CloudDocument): CloudDocument {
+  const { settings } = doc;
 
   const builtinByName = new Map<string, string>();
   for (const c of settings.categories) {
@@ -22,19 +22,19 @@ export function mergeDuplicateCategories(): number {
     const builtinId = builtinByName.get(c.name.trim());
     if (builtinId && builtinId !== c.id) remap.set(c.id, builtinId);
   }
-  if (remap.size === 0) return 0;
+  if (remap.size === 0) return doc;
 
   // 自选条目重映射 + 删除被归并的自建品类
-  useSettingsStore.setState({
+  const merged = {
+    ...settings,
     categories: settings.categories.filter((c) => !remap.has(c.id)),
     watchlist: settings.watchlist.map((w) =>
       remap.has(w.categoryId) ? { ...w, categoryId: remap.get(w.categoryId)! } : w
     ),
-  });
-  useSettingsStore.getState().persistLocal();
+  };
 
   // 所有方案里的资产重映射
-  const pf = usePortfolioStore.getState();
+
   const mapAssets = (list: Portfolio[]) =>
     list.map((p) => ({
       ...p,
@@ -42,10 +42,10 @@ export function mergeDuplicateCategories(): number {
         remap.has(a.category) ? { ...a, category: remap.get(a.category)! } : a
       ),
     }));
-  usePortfolioStore.setState({
-    basePortfolios: mapAssets(pf.basePortfolios),
-    dcaPortfolios: mapAssets(pf.dcaPortfolios),
-    snapshots: pf.snapshots.map((snap: Snapshot) => ({
+  return {
+    ...doc, settings: merged,
+    portfolios: mapAssets(doc.portfolios),
+    snapshots: doc.snapshots.map((snap: Snapshot) => ({
       ...snap,
       snapshotData: {
         ...snap.snapshotData,
@@ -57,8 +57,6 @@ export function mergeDuplicateCategories(): number {
           : snap.snapshotData?.dcaPortfolio,
       },
     })),
-  });
-  usePortfolioStore.getState().persistLocal();
+  };
 
-  return remap.size;
 }

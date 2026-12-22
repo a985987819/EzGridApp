@@ -8,7 +8,6 @@
 import { useMemo, useState } from 'react'
 import { Button, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
-import { recordNoLabel } from '../domain/recordNo'
 import type { Lot } from '../domain/types'
 import { price, qty } from '../ui/format'
 
@@ -22,7 +21,7 @@ function earliestOf(lots: Lot[]): string | null {
 }
 
 export function LotMergeBinder({ row }: { row: number }) {
-  const { ledger, merges, records, recordNo, setLotMerge, clearLotMerge } = useApp()
+  const { ledger, merges, records, setLotMerge, clearLotMerge } = useApp()
   const lot = ledger.lots.find((l) => l.id === `lot:${row}`) ?? null
   const rec = records.find((r) => r.sourceRow === row) ?? null
   const group = lot ? merges.find((m) => m.rows.includes(row)) ?? null : null
@@ -84,15 +83,15 @@ export function LotMergeBinder({ row }: { row: number }) {
               type="checkbox"
               checked={selected.includes(c.sourceRow)}
               onChange={() => toggle(c.sourceRow)}
-              aria-label={`合并 ${recordNoLabel(c.sourceRow, recordNo)}`}
+              aria-label={`合并 ${c.buyDate ?? '日期未填'} 买入的 ${qty(c.qty)} 股`}
             />
             <div className="left">
               <div className="t1">
-                {recordNoLabel(c.sourceRow, recordNo)}
+                {c.buyDate ?? '日期未填'}
                 {c.sourceRow === row && <span className="muted" style={{ fontWeight: 400 }}> · 当前</span>}
               </div>
               <div className="t2">
-                买入 {price(c.buyPriceCents)} · {c.buyDate ?? '—'} · 剩余 {qty(c.remainingQty)} 股
+                买入 {price(c.buyPriceCents)} × {qty(c.qty)} 股 · 剩余 {qty(c.remainingQty)} 股
               </div>
             </div>
           </label>

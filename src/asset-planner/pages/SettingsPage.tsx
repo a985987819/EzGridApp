@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Download,
   Upload,
@@ -18,6 +18,9 @@ import { useSettingsStore } from '@/stores/settingsStore';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { pullNow, pushNow, activateSync, deactivateSync } from '@/lib/sync';
 import { hasIdentity, getSyncUserId, setSyncIdentity, clearSyncIdentity } from '@/lib/syncIdentity';
+import { readFileAsText } from '../../ui/readFile';
+import { FilePicker } from '../../ui/FilePicker';
+import { historyUsage } from '../lib/assetStorage';
 import { buildDocument, importDocument } from '@/lib/dataDocument';
 import { migrateLegacyData } from '@/lib/dataMigration';
 import { useCategories } from '@/hooks/useCategories';
@@ -38,7 +41,9 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
 
   const { categories } = useCategories();
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [importStatus, setImportStatus] = useState<{ message: string; error?: boolean }>();
+  const usage = useMemo(() => historyUsage(), [snapshots]);
   const [exported, setExported] = useState(false);
   const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
@@ -71,22 +76,23 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
     );
   };
 
-  const handleImport = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (loadEvent) => {
-      const json = loadEvent.target?.result as string;
-      const success = importDocument(json);
-      alert(success ? '数据导入成功' : '导入失败：文件格式不正确');
-    };
-    reader.readAsText(file);
-    event.target.value = '';
+  const handleFileChange = async (file: File) => {
+    const user = getSyncUserId();
+    setBusy(true);
+    setImportStatus(undefined);
+    try {
+      const json = await readFileAsText(file);
+      if (user !== getSyncUserId()) throw new Error('身份已切换，请重新选择备份');
+      let summary = '';
+      const imported = importDocument(json, doc => {
+        summary = `${doc.portfolios.length} 个方案、${doc.settings.watchlist.length} 条自选、${doc.snapshots.length} 条历史记录`;
+        return window.confirm(`恢复「${file.name}」中的${summary}？将替换本机当前身份的资产规划数据。网格台账不受影响。`);
+      });
+      if (!imported) return;
+      setImportStatus({ message: '数据导入成功，已保存 ' + summary });
+    } catch (e) {
+      setImportStatus({ error: true, message: '导入失败，' + (e instanceof Error ? e.message : '请检查文件后重试') });
+    } finally { setBusy(false); }
   };
 
   const handleCategoryDelete = (categoryId: string) => {
@@ -121,10 +127,13 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
       deactivateSync();
       await setSyncIdentity(value);
       // 旧全局数据安全迁入当前身份命名空间（云端有数据则云端优先）
-      await migrateLegacyData();
-      // 重载当前命名空间数据
-      useSettingsStore.getState().reloadFromStorage();
-      usePortfolioStore.getState().reloadFromStorage();
+      try {
+        await migrateLegacyData();
+      } finally {
+        // 迁移失败也不能让旧身份的内存数据写入新身份。
+        useSettingsStore.getState().reloadFromStorage();
+        usePortfolioStore.getState().reloadFromStorage();
+      }
       setPin('');
       setEditingIdentity(false);
       // 激活新身份：恢复该 uid 的同步基线 + 首次 pull 解决云端
@@ -297,7 +306,11 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
             <span className="text-xs text-gray-400">{snapshots.length} 条记录</span>
           </button>
 
-          <button onClick={handleExport} className="btn-secondary w-full justify-between">
+          {snapshots.length > 0 && <p className="text-xs text-gray-500" data-testid="asset-history-size">
+            本机历史约 {(usage.bytes / 1024).toFixed(1)} KB，含 {usage.count} 份增量。导出的 JSON 包含完整历史。
+          </p>}
+
+          <button data-action="export-assets-json" onClick={handleExport} className="btn-secondary w-full justify-between">
             <span className="flex items-center gap-2">
               {exported ? <Check size={16} className="text-green-500" /> : <Download size={16} />}
               {exported ? '已交付' : '导出 JSON'}
@@ -305,14 +318,16 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
             <span className="text-xs text-gray-400">备份到本地</span>
           </button>
 
-          <button onClick={handleImport} className="btn-secondary w-full justify-between">
+          <FilePicker id="asset-json-input" label="导入资产规划 JSON" format="json" disabled={busy}
+            onFile={handleFileChange} className="btn-secondary w-full justify-between">
             <span className="flex items-center gap-2">
               <Upload size={16} />
-              导入 JSON
+              {busy ? '正在读取…' : '导入 JSON'}
             </span>
             <span className="text-xs text-gray-400">恢复备份</span>
-          </button>
-          <input ref={fileInputRef} type="file" accept=".json" className="hidden" onChange={handleFileChange} />
+          </FilePicker>
+          {importStatus && <p data-testid="asset-import-status" role={importStatus.error ? 'alert' : 'status'}
+            className={importStatus.error ? 'text-xs text-red-600' : 'text-xs text-green-700'}>{importStatus.message}</p>}
 
           <button
             onClick={() => {

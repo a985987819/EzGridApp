@@ -7,7 +7,7 @@ import { buildNanoIdIndex } from '../../ui/nanoid'
 import type { TradesQuery } from '../../ui/nav'
 
 export function ManageActivity({ goTrades }: { goTrades: (q: TradesQuery) => void }) {
-  const { records, executions, bookingReceipts, reviewBooking, voidBooking, recordNo } = useApp()
+  const { records, executions, bookingReceipts, reviewBooking, voidBooking } = useApp()
   const [query, setQuery] = useState('')
   const [pendingOnly, setPendingOnly] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -25,7 +25,15 @@ export function ManageActivity({ goTrades }: { goTrades: (q: TradesQuery) => voi
         <div className="t2">{f.date ?? '日期待补'} · {money(f.priceCents === null ? null : f.priceCents * f.qty)} · {f.source}</div>
         <div className="tiny muted" style={{ overflowWrap: 'anywhere' }}>编号 {f.id}{f.externalRef && ` · 凭据 ${f.externalRef}`}</div>
         <div className="tag-row"><Tag size="small">{f.voided ? '已撤销' : f.reviewed ? '已与凭据核对' : '已记账待核对'}</Tag>
-          {f.rows.map(row => <Button key={row} size="small" onClick={() => goTrades({ id: nano.rowToId.get(row), stock: f.stockName, del: true, showDone: true })}>查看第 {recordNo.of(row)} 笔分配</Button>)}
+          {f.rows.map(row => {
+            const id = nano.rowToId.get(row)
+            const source = id && nano.byId.get(id)
+            if (!source) return null
+            const amount = f.side === 'sell' ? source.soldQty : source.buyQtyRaw
+            return <Button key={row} size="small" onClick={() => goTrades({ id, stock: f.stockName, del: true, showDone: true })}>
+              查看分配{amount ? ` · ${qty(amount)} 股` : ''}
+            </Button>
+          })}
           {f.executionIds.map(id => <span className="tiny" key={id}>回补分配 {executions.find(e => e.id === id)?.qty ?? '—'} 股</span>)}
         </div>
       </div>

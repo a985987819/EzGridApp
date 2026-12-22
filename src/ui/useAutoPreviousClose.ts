@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { notificationOpen } from './kit'
 import { deriveSecid, marketCloseWindow } from '../domain/prevClose'
 import { autoCloseSessionPatch, hasManualCloseForWindow, quoteInputKey, sanitizeAutoCloseSession } from '../domain/quoteSession'
 import { activeStocks } from '../domain/stocks'
@@ -8,14 +7,14 @@ import type { OrdersSession } from '../store/useApp'
 import { fetchPreviousClose, MissingStockCodeError } from './stockQuote'
 
 type PatchSession = (patch: Partial<OrdersSession> | ((session: OrdersSession) => Partial<OrdersSession>)) => void
-export interface PreviousCloseStatus { loading: boolean; hint: string }
+export type PreviousCloseStatus = 'idle' | 'loading' | 'success' | 'error'
 export interface PreviousCloseCoordinator {
   byStock: Record<string, PreviousCloseStatus>
   refresh: (stockName: string) => void
   cancel: (stockName: string) => void
 }
 type CloseWindow = ReturnType<typeof marketCloseWindow>
-interface Job { stock: StockConfig; key: string; force: boolean; notify: boolean }
+interface Job { stock: StockConfig; key: string; force: boolean }
 interface Attempt extends Job { controller: AbortController; superseded: boolean }
 interface Retry { at: number; count: number }
 const RETRY_DELAYS = [5_000, 15_000, 30_000, 60_000, 60_000, 60_000]
@@ -35,8 +34,7 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
   const cycleRef = useRef<(revisit?: boolean) => void>(() => {})
   const setStatus = useCallback((name: string, status: PreviousCloseStatus) => {
     if (!runtime.current.mounted) return
-    setByStock(previous => previous[name]?.loading === status.loading && previous[name]?.hint === status.hint
-      ? previous : { ...previous, [name]: status })
+    setByStock(previous => previous[name] === status ? previous : { ...previous, [name]: status })
   }, [])
 
   const pump = useCallback(() => {
@@ -54,19 +52,19 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
       const configuredSecids = configured ? { [name]: configured } : {}
       const clean = sanitizeAutoCloseSession(latest.current.session, window, configuredSecids)
       if (!job.force && hasManualCloseForWindow(clean, name, window)) {
-        setStatus(name, { loading: false, hint: '手工昨收，下阶段自动更新' })
+        setStatus(name, 'idle')
         continue
       }
       const startedWith = quoteInputKey(clean, name)
       const attempt: Attempt = { ...job, controller: new AbortController(), superseded: false }
       state.active.set(name, attempt)
-      setStatus(name, { loading: true, hint: '正在获取真实收盘价…' })
+      setStatus(name, 'loading')
       void (async () => {
-        const retry = (hint: string) => {
+        const retry = (status: 'success' | 'error') => {
           const count = (state.retry.get(name)?.count ?? 0) + 1
           const delay = RETRY_DELAYS[count - 1]
           state.retry.set(name, { count, at: delay === undefined ? Infinity : Date.now() + delay })
-          setStatus(name, { loading: false, hint: hint + (delay === undefined ? '，恢复前台或点击获取可重试。' : '，稍后自动重试。') })
+          setStatus(name, status)
         }
         try {
           const quote = await fetchPreviousClose(currentStock, new Date(), { force: job.force, signal: attempt.controller.signal })
@@ -76,35 +74,33 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
           const stillConfigured = latest.current.stocks.find(stock => stock.name === name && stock.enabled !== false)
           if (!stillConfigured || identity(stillConfigured, nowWindow) !== job.key) return
           if (!quote || quote.fetchedOn !== nowWindow.day || quote.phase !== nowWindow.phase || quote.closeCents <= 1) {
-            retry('未取到有效收盘价，可核对股票代码后重试或手工填写')
+            retry('error')
             return
           }
           const normalized = sanitizeAutoCloseSession(latest.current.session, nowWindow, configuredSecids)
           if (!autoCloseSessionPatch(normalized, name, quote, startedWith, job.force)) {
             state.retry.delete(name)
-            setStatus(name, { loading: false, hint: '获取期间昨收已被手工修改，保留当前输入。' })
+            setStatus(name, 'idle')
             return
           }
           latest.current.patch(current => autoCloseSessionPatch(sanitizeAutoCloseSession(current, nowWindow, configuredSecids), name, quote, startedWith, job.force) ?? {})
-          const source = quote.source === 'tencent' ? '腾讯' : '东方财富'
-          const description = `${quote.date} 收 ${(quote.closeCents / 100).toFixed(2)} · ${source}`
-          if (quote.provisional) retry(`已采用最近已完成收盘（${description}），若有当日收盘将确认后更新`)
+          // 已拿到最近有效收盘，盘后继续核对当天收盘是否发布。
+          if (quote.provisional) retry('success')
           else {
             state.done.set(name, job.key)
             state.retry.delete(name)
-            setStatus(name, { loading: false, hint: `${quote.date} 收盘 · ${source}` })
+            setStatus(name, 'success')
           }
-          if (job.notify && !quote.provisional) notificationOpen({ message: '已更新昨收', description, type: 'success' })
         } catch (error) {
           if (!state.mounted || attempt.superseded || attempt.controller.signal.aborted || state.active.get(name) !== attempt) return
           // 缺代码是配置问题，重试没有意义；补齐代码后 key 变化会自动重新排队。
           if (error instanceof MissingStockCodeError) {
             state.retry.delete(name)
             state.done.set(name, job.key)
-            setStatus(name, { loading: false, hint: '未找到 6 位股票代码：请在「管理 → 股票」补充代码，或手工填写昨收。' })
+            setStatus(name, 'error')
             return
           }
-          retry('自动获取失败，可手工填写或重试' + (error instanceof Error ? `（${error.message}）` : ''))
+          retry('error')
         } finally {
           if (state.active.get(name) === attempt) state.active.delete(name)
           pumpRef.current()
@@ -121,7 +117,7 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
     state.retry.delete(name)
     const active = state.active.get(name)
     if (active) { active.superseded = true; active.controller.abort() }
-    setStatus(name, { loading: false, hint: '' })
+    setStatus(name, 'idle')
   }, [setStatus])
 
   const refresh = useCallback((name: string) => {
@@ -133,9 +129,10 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
     if (active) active.superseded = true
     state.retry.delete(name)
     state.done.delete(name)
-    state.queued = new Map([[name, { stock, key: identity(stock, marketCloseWindow(new Date())), force: true, notify: true }], ...[...state.queued].filter(([key]) => key !== name)])
+    state.queued = new Map([[name, { stock, key: identity(stock, marketCloseWindow(new Date())), force: true }], ...[...state.queued].filter(([key]) => key !== name)])
+    setStatus(name, 'loading')
     pumpRef.current()
-  }, [])
+  }, [setStatus])
 
   const synchronize = useCallback((revisit = false) => {
     const state = runtime.current
@@ -159,28 +156,25 @@ export function useAutoPreviousClose(ready: boolean, stocks: StockConfig[], sess
       if (!stock || identity(stock, window) !== active.key || (!active.force && hasManualCloseForWindow(clean, name, window))) {
         active.superseded = true
         active.controller.abort()
-        setStatus(name, { loading: false, hint: !stock ? '股票已停用，停止自动获取。' : '股票代码或取价阶段已变化，将重新获取。' })
+        setStatus(name, 'idle')
       }
     }
     for (const [name, job] of state.queued) {
       const stock = enabled.find(candidate => candidate.name === name)
       if (!stock || identity(stock, window) !== job.key) {
         state.queued.delete(name)
-        setStatus(name, { loading: false, hint: !stock ? '股票已停用，停止自动获取。' : '股票代码或取价阶段已变化，将重新获取。' })
+        setStatus(name, 'idle')
       }
     }
     for (const stock of enabled) {
       const name = stock.name
       const key = identity(stock, window)
-      if (hasManualCloseForWindow(clean, name, window)) {
-        if (!state.active.get(name)?.force) setStatus(name, { loading: false, hint: '手工昨收，下阶段自动更新' })
-        continue
-      }
+      if (hasManualCloseForWindow(clean, name, window)) continue
       if (state.done.get(name) === key || state.active.has(name) || state.queued.has(name)) continue
       const retry = state.retry.get(name)
       if (retry && !revisit && retry.at > Date.now()) continue
       if (revisit && retry) state.retry.delete(name)
-      state.queued.set(name, { stock, key, force: false, notify: false })
+      state.queued.set(name, { stock, key, force: false })
     }
     pumpRef.current()
   }, [setStatus])

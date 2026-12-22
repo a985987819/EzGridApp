@@ -5,7 +5,9 @@
 import { create } from 'zustand';
 import type { Asset, Portfolio, PortfolioType, Snapshot, SnapshotData, SyncStatus } from '@/types';
 import { generateId, roundToCents } from '@/lib/calculations';
+import { normalizeSettings, reconcileWatchlistLinks } from '../lib/validateDocument';
 import { storageKey } from '@/lib/syncIdentity';
+import { readHistory, readPortfolios, writeAssets } from '../lib/assetStorage';
 import { useSettingsStore } from './settingsStore';
 
 const STORAGE_KEY_PORTFOLIOS = 'asset-planner-portfolios';
@@ -22,24 +24,6 @@ function createDefaultPortfolio(type: PortfolioType): Portfolio {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-}
-
-// ---- localStorage helpers ----
-function loadFromStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function saveToStorage(key: string, data: any) {
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch {
-    // storage full or unavailable
-  }
 }
 
 // 资产侧名称/品类/代码变化 → 同步到关联自选条目
@@ -91,8 +75,6 @@ interface PortfolioStore {
   ) => void;
   // 自选条目被删除 → 解除关联资产的链接
   unlinkWatchlist: (watchlistId: string) => void;
-  // 恢复快照/导入后，解除指向不存在自选条目的悬空链接
-  reconcileWatchlistLinks: (watchlistIds: string[]) => void;
 
   // 方案操作
   createPortfolio: (name: string, type: PortfolioType) => string;
@@ -100,7 +82,7 @@ interface PortfolioStore {
   deleteActivePortfolio: (type: PortfolioType) => void;
 
   // 快照
-  createSnapshot: (label: string) => void;
+  createSnapshot: (label: string, replaceId?: string) => void;
   createDailySnapshot: () => void;
   removeSnapshot: (id: string) => void;
   restoreSnapshot: (id: string) => void;
@@ -119,7 +101,7 @@ interface PortfolioStore {
 
 export const usePortfolioStore = create<PortfolioStore>((set, get) => {
   // 初始化（读取当前身份命名空间的数据）
-  const portfolios = loadFromStorage<Portfolio[]>(storageKey(STORAGE_KEY_PORTFOLIOS), []);
+  const portfolios = readPortfolios();
   const basePortfolios = portfolios.filter((p) => p.type === 'base');
   const dcaPortfolios = portfolios.filter((p) => p.type === 'dca');
 
@@ -127,13 +109,12 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
   if (basePortfolios.length === 0) basePortfolios.push(createDefaultPortfolio('base'));
   if (dcaPortfolios.length === 0) dcaPortfolios.push(createDefaultPortfolio('dca'));
 
-  const snapshots = loadFromStorage<Snapshot[]>(storageKey(STORAGE_KEY_SNAPSHOTS), []);
+  const snapshots = readHistory();
 
   // persist helper（写入当前身份命名空间）
   const persist = () => {
-    const { basePortfolios: bp, dcaPortfolios: dp, snapshots: ss } = get();
-    saveToStorage(storageKey(STORAGE_KEY_PORTFOLIOS), [...bp, ...dp]);
-    saveToStorage(storageKey(STORAGE_KEY_SNAPSHOTS), ss);
+    const { basePortfolios, dcaPortfolios } = get();
+    writeAssets({ portfolios: [...basePortfolios, ...dcaPortfolios] });
   };
 
   // update portfolio helper
@@ -288,25 +269,6 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
       persist();
     },
 
-    reconcileWatchlistLinks: (watchlistIds) => {
-      const valid = new Set(watchlistIds);
-      const mapAssets = (list: Portfolio[]) =>
-        list.map((p) => ({
-          ...p,
-          assets: p.assets.map((a) =>
-            a.watchlistId && !valid.has(a.watchlistId)
-              ? { ...a, watchlistId: undefined }
-              : a
-          ),
-        }));
-
-      set((state) => ({
-        basePortfolios: mapAssets(state.basePortfolios),
-        dcaPortfolios: mapAssets(state.dcaPortfolios),
-      }));
-      persist();
-    },
-
     // ---- 方案操作 ----
     createPortfolio: (name, type) => {
       const newPortfolio: Portfolio = {
@@ -358,16 +320,16 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
     },
 
     // ---- 快照 ----
-    createSnapshot: (label) => {
+    createSnapshot: (label, replaceId) => {
       const basePortfolio = get().getActiveBase();
       const dcaPortfolio = get().getActiveDCA();
       const settings = useSettingsStore.getState();
 
-      if (!basePortfolio) return;
+      if (!basePortfolio || !dcaPortfolio) throw new Error('缺少底仓或定投方案，未保存历史记录');
 
       const snapshotData: SnapshotData = {
         basePortfolio,
-        dcaPortfolio: dcaPortfolio!,
+        dcaPortfolio,
         settings: {
           monthlySalary: settings.monthlySalary,
           dcaRatioLimit: settings.dcaRatioLimit,
@@ -377,6 +339,11 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
         },
       };
 
+      if (replaceId) {
+        const existing = get().snapshots.find(s => s.id === replaceId);
+        if (existing && JSON.stringify(existing.snapshotData) === JSON.stringify(snapshotData)) return;
+      }
+
       const snapshot: Snapshot = {
         id: generateId(),
         userId: null,
@@ -385,8 +352,9 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
         createdAt: new Date().toISOString(),
       };
 
-      set((s) => ({ snapshots: [snapshot, ...s.snapshots] }));
-      persist();
+      const snapshots = [snapshot, ...get().snapshots.filter(s => s.id !== replaceId)];
+      writeAssets({ snapshots });
+      set({ snapshots });
     },
 
     createDailySnapshot: () => {
@@ -394,59 +362,30 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
       const label = `资产记录 ${today}`;
       const existing = get().snapshots.find((snapshot) => snapshot.label === label);
 
-      if (existing) {
-        get().removeSnapshot(existing.id);
-      }
-
-      get().createSnapshot(label);
+      get().createSnapshot(label, existing?.id);
     },
 
     removeSnapshot: (id) => {
-      set((s) => ({ snapshots: s.snapshots.filter((sn) => sn.id !== id) }));
-      persist();
+      const snapshots = get().snapshots.filter(sn => sn.id !== id);
+      writeAssets({ snapshots });
+      set({ snapshots });
     },
 
     restoreSnapshot: (id) => {
       const snapshot = get().snapshots.find((s) => s.id === id);
       if (!snapshot) return;
 
-      const { basePortfolio, dcaPortfolio, settings } = snapshot.snapshotData;
-
-      // 恢复底仓
-      set((state) => {
-        const newBase = state.basePortfolios.map((p) =>
-          p.id === state.activeBaseId
-            ? { ...basePortfolio, id: p.id, updatedAt: new Date().toISOString() }
-            : p
-        );
-
-        const newDCA = state.dcaPortfolios.map((p) =>
-          p.id === state.activeDCAId
-            ? { ...dcaPortfolio, id: p.id, updatedAt: new Date().toISOString() }
-            : p
-        );
-
-        return { basePortfolios: newBase, dcaPortfolios: newDCA } as any;
-      });
-
-      // 恢复设置
-      useSettingsStore.getState().setMonthlySalary(settings.monthlySalary);
-      useSettingsStore.getState().setDCARatioLimit(settings.dcaRatioLimit);
-      if (settings.currency !== undefined) {
-        useSettingsStore.setState({ currency: settings.currency });
-      }
-      // 恢复品类和自选
-      if (settings.categories) {
-        useSettingsStore.setState({ categories: settings.categories });
-      }
-      if (settings.watchlist) {
-        useSettingsStore.setState({ watchlist: settings.watchlist });
-      }
-      // 恢复的自选要落盘（修复既有 bug），并解除指向不存在自选条目的悬空链接
-      useSettingsStore.getState().persistLocal();
-      get().reconcileWatchlistLinks(settings.watchlist?.map((w) => w.id) ?? []);
-
-      persist();
+      const { basePortfolio, dcaPortfolio } = snapshot.snapshotData;
+      const settings = normalizeSettings(snapshot.snapshotData.settings, useSettingsStore.getState());
+      const state = get();
+      const updatedAt = new Date().toISOString();
+      const restore = (list: Portfolio[], activeId: string | null, saved: Portfolio) =>
+        reconcileWatchlistLinks(list.map(p => p.id === activeId ? { ...saved, id: p.id, updatedAt } : p), settings);
+      const base = restore(state.basePortfolios, state.activeBaseId, basePortfolio);
+      const dca = restore(state.dcaPortfolios, state.activeDCAId, dcaPortfolio);
+      writeAssets({ portfolios: [...base, ...dca], settings });
+      set({ basePortfolios: base, dcaPortfolios: dca });
+      useSettingsStore.setState(settings);
     },
 
     setSyncStatus: (status) => set({ syncStatus: status }),
@@ -455,12 +394,12 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
 
     // 按当前身份命名空间重载数据（身份切换 / 迁移后调用）
     reloadFromStorage: () => {
-      const portfolios = loadFromStorage<Portfolio[]>(storageKey(STORAGE_KEY_PORTFOLIOS), []);
+      const portfolios = readPortfolios();
       let basePortfolios = portfolios.filter((p) => p.type === 'base');
       let dcaPortfolios = portfolios.filter((p) => p.type === 'dca');
       if (basePortfolios.length === 0) basePortfolios = [createDefaultPortfolio('base')];
       if (dcaPortfolios.length === 0) dcaPortfolios = [createDefaultPortfolio('dca')];
-      const snapshots = loadFromStorage<Snapshot[]>(storageKey(STORAGE_KEY_SNAPSHOTS), []);
+      const snapshots = readHistory();
 
       set({
         basePortfolios,
@@ -469,7 +408,6 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => {
         activeBaseId: basePortfolios[0].id,
         activeDCAId: dcaPortfolios[0].id,
       });
-      persist();
     },
 
     clearAll: () => {

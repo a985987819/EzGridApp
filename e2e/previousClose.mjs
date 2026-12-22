@@ -23,6 +23,7 @@ const selectStock = async name => {
 }
 try {
   await send('Runtime.enable'); await send('Page.enable')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' })
   await send('Page.addScriptToEvaluateOnNewDocument', { source: String.raw`
     (()=>{
@@ -81,7 +82,10 @@ try {
   await run(`location.hash='#/orders'`)
   await until(`document.querySelector('[aria-label="昨收价"]')?.value==='7.82'`)
   value = await run(`({hint:document.querySelector('[data-testid="auto-close-hint"]')?.textContent,up:document.querySelector('[data-tag="limit-up"]')?.textContent,down:document.querySelector('[data-tag="limit-down"]')?.textContent})`)
-  check('挂单直接复用全局7.82，范围7.04至8.60且显示实际来源日期', value.up?.includes('8.60')&&value.down?.includes('7.04')&&value.hint?.includes('2026-12-07'), value)
+  check('挂单复用7.82，范围7.04至8.60，隐藏日期和来源', value.up?.includes('8.60')&&value.down?.includes('7.04')&&!value.hint && await run(`!document.body.innerText.includes('东方财富') && !document.body.innerText.includes('2026-12-07')`), value)
+  check('成功后图标显示对号，旧确认和手工调整入口已移除', await run(`
+    !!document.querySelector('[data-action="auto-close"][data-state="success"] svg.lucide-check')
+    && !document.querySelector('[data-action="confirm-close"]') && !document.body.innerText.includes('手工调整')`))
   const samePhase = await run('quoteRequests.length')
   await run(`window.dispatchEvent(new Event('focus'))`)
   await pause(200)
@@ -93,9 +97,9 @@ try {
   check('同日15点进入盘后阶段，先失效上午自动确认再获取', value.input === ''&&!value.limit, value)
   await run(`quoteMode='normal';releaseQuotes()`)
   await until(`quoteApp.ordersSession.autoCloseMeta?.柳工?.phase==='after-close'&&quoteApp.ordersSession.autoCloseMeta.柳工.provisional`)
-  value = await run(`({session:quoteApp.ordersSession,hint:document.querySelector('[data-testid="auto-close-hint"]')?.textContent})`)
+  value = await run(`({session:quoteApp.ordersSession,state:document.querySelector('[data-action="auto-close"]').dataset.state})`)
   check('盘后quote仍14:59时只沿用真实上一交易日，不把8.00盘中投影当收盘', value.session.confirmedCents.柳工===782
-    &&value.session.closeDates.柳工==='2026-12-07'&&value.hint?.includes('若有当日收盘')&&value.hint.includes('自动重试'), value)
+    &&value.session.closeDates.柳工==='2026-12-07'&&value.state==='success', value)
   await run(`quoteNow+=61_000;quoteFinal=true`)
   await until(`['柳工','三一重工','奥佳华','安道麦'].every(name=>quoteApp.ordersSession.closeDates[name]==='2026-12-08'&&!quoteApp.ordersSession.autoCloseMeta[name].provisional)`)
   check('短等待后自动重试确认当日8.00，无需手点刷新', await run(`quoteApp.ordersSession.confirmedCents.柳工===800`))
@@ -109,8 +113,11 @@ try {
   check('保持打开跨上海日期后自动取最近已完成12-08日线', await run(`quoteApp.ordersSession.closeDates.柳工==='2026-12-08'&&quoteApp.ordersSession.confirmedCents.柳工===800`))
   await run(`quoteMode='defer';document.querySelector('[data-action="auto-close"]').click()`)
   await until('quotePending.length>0')
+  check('再次获取时显示加载图标且防止重复提交', await run(`
+    !!document.querySelector('[data-action="auto-close"][aria-busy="true"]:disabled svg.lucide-loader-circle')`))
+  await run(`document.querySelector('[aria-label="昨收价"]').focus()`)
   await input('[aria-label="昨收价"]', '8.25')
-  await run(`document.querySelector('[data-action="confirm-close"]').click();quoteCurrentCents=900;quoteMode='normal';releaseQuotes()`)
+  await run(`document.querySelector('[aria-label="昨收价"]').blur();quoteCurrentCents=900;quoteMode='normal';releaseQuotes()`)
   await pause(150)
   value = await run('quoteApp.ordersSession')
   check('force开始后的新人工8.25胜出，人工保护只记当前上海阶段', value.confirmedCents.柳工===825&&value.closeDates.柳工===undefined
@@ -119,11 +126,14 @@ try {
   await pause(150)
   check('当前阶段的新人工输入不会被后台自动请求覆盖', await run(`quoteApp.ordersSession.confirmedCents.柳工===825`))
   await run(`quoteMode='error';document.querySelector('[data-action="auto-close"]').click()`)
-  await until(`document.querySelector('[data-testid="auto-close-hint"]')?.textContent.includes('失败')`)
-  check('网络失败保留当前人工确认，并明确失败和重试状态', await run(`quoteApp.ordersSession.confirmedCents.柳工===825&&document.querySelector('[data-testid="auto-close-hint"]').textContent.includes('重试')`))
+  await until(`document.querySelector('[data-action="auto-close"]')?.dataset.state==='error'`)
+  check('失败显示可重试的错误图标，保留手填昨收', await run(`
+    !!document.querySelector('[data-action="auto-close"]:enabled svg.lucide-circle-x') &&
+    quoteApp.ordersSession.confirmedCents.柳工===825 && !document.querySelector('[data-testid=auto-close-hint]')`))
 
   await run(`quoteMode='normal';quoteCurrentCents=815;document.querySelector('[data-action="auto-close"]').click()`)
   await until(`quoteApp.ordersSession.confirmedCents.柳工===815`)
+  check('重试成功后恢复对号', await run(`!!document.querySelector('[data-action="auto-close"]:enabled svg.lucide-check')`))
   await run(`(async()=>{quoteMode='defer';const stock=quoteApp.stocks.find(stock=>stock.name==='柳工');await quoteApp.updateStock({...stock,code:'000001'})})()`)
   await until(`quotePending.some(request=>request.code==='000001')`)
   value=await run(`({input:document.querySelector('[aria-label="昨收价"]').value,limit:!!document.querySelector('[data-tag="limit-up"]')})`)
@@ -144,12 +154,12 @@ try {
   await selectStock('三一重工')
   check('未进入过的其它股票也已在后台更新',await run(`document.querySelector('[aria-label="昨收价"]').value==='8.00'`))
   await run(`(async()=>{quoteNow=Date.parse('2026-12-09T15:00:05+08:00');quoteFailureCodes=['600032'];const stock=quoteApp.stocks.find(stock=>stock.name==='三一重工');await quoteApp.updateStock({...stock,code:'600032'});window.dispatchEvent(new Event('focus'))})()`)
-  await until(`quoteApp.previousClose.byStock.三一重工?.hint.includes('失败')&&quoteApp.ordersSession.autoCloseMeta?.柳工?.phase==='after-close'`)
-  check('一股主备请求失败不阻断其它股，上一阶段人工9.05可自动接管',await run(`quoteApp.ordersSession.confirmedCents.柳工===818&&!quoteApp.ordersSession.manualCloseWindows?.柳工&&quoteApp.previousClose.byStock.三一重工.hint.includes('重试')`))
+  await until(`quoteApp.previousClose.byStock.三一重工==='error'&&quoteApp.ordersSession.autoCloseMeta?.柳工?.phase==='after-close'`)
+  check('一股主备请求失败不阻断其它股，上一阶段人工9.05可自动接管',await run(`quoteApp.ordersSession.confirmedCents.柳工===818&&!quoteApp.ordersSession.manualCloseWindows?.柳工&&quoteApp.previousClose.byStock.三一重工==='error'`))
   await run(`quoteFailureCodes=[];window.dispatchEvent(new Event('online'))`)
   await until(`quoteApp.ordersSession.autoCloseMeta?.三一重工?.phase==='after-close'`)
   check('恢复在线后自动重试失败股票，仍标实际最近收盘日期',await run(`quoteApp.ordersSession.closeDates.三一重工==='2026-12-08'&&quoteApp.ordersSession.autoCloseMeta.三一重工.provisional`))
-  await until(`['柳工','三一重工','奥佳华','安道麦'].every(name=>!quoteApp.previousClose.byStock[name]?.loading)`)
+  await until(`['柳工','三一重工','奥佳华','安道麦'].every(name=>quoteApp.previousClose.byStock[name]!=='loading')`)
   const beforeHidden=await run(`Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});quoteNow+=61_000;quoteRequests.length`)
   await pause(5_300)
   check('后台页面暂停短等待重试，不持续消耗行情请求',await run('quoteRequests.length')===beforeHidden)
