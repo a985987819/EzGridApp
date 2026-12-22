@@ -117,17 +117,6 @@ function planChangeText(row: PlanAmountRow, edited: boolean): string | null {
   return `改单前 原均价 ${price(originalAverage)} × ${qty(row.originalQty)} 股 / ${money(row.originalAmountCents)} → 现 ${price(row.priceCents)} × ${qty(row.qty)} 股 / ${money(row.amountCents)}`
 }
 
-export function buyOrderProgressText(
-  rowQty: number,
-  order: Pick<RebuyOrder, 'baseQty' | 'rewardQty' | 'execQty' | 'doneRewardQty' | 'remainingQty'>,
-): string {
-  const planQty = order.baseQty + order.rewardQty
-  const rewardProgress = order.rewardQty > 0
-    ? `（基础 ${qty(Math.max(0, order.execQty - order.doneRewardQty))} / ${qty(order.baseQty)} 股，奖励 ${qty(order.doneRewardQty)} / ${qty(order.rewardQty)} 股）`
-    : ''
-  return `本次计划 ${qty(rowQty)} 股 · 本单累计已补 ${qty(order.execQty)} / 计划 ${qty(planQty)} 股${rewardProgress} · 尚欠 ${qty(order.remainingQty)} 股`
-}
-
 function OrderFacts({
   amountLabel,
   amountCents,
@@ -137,17 +126,20 @@ function OrderFacts({
   change,
   changeTestId,
 }: {
-  amountLabel: string
-  amountCents: number
-  amountTestId: string
+  amountLabel?: string
+  amountCents?: number
+  amountTestId?: string
   progress?: string | null
-  progressTestId: string
+  progressTestId?: string
   change?: string | null
-  changeTestId: string
+  changeTestId?: string
 }) {
+  if (!amountLabel && !progress && !change) return null
   return (
     <div className="order-facts tiny muted">
-      <span className="num" data-testid={amountTestId}>{amountLabel} {money(amountCents)}</span>
+      {amountLabel && amountCents !== undefined && (
+        <span className="num" data-testid={amountTestId}>{amountLabel} {money(amountCents)}</span>
+      )}
       {progress && <span className="num" data-testid={progressTestId}>{progress}</span>}
       {change && <span className="num order-change" data-testid={changeTestId}>{change}</span>}
     </div>
@@ -355,14 +347,6 @@ export function OrdersPage({
       ? `本组已筛除 ${mustExcluded.length + mustOut.length} 档（低于成本 ${mustExcluded.length} 档 · 区间外 ${mustOut.length} 档）`
       : `本组当前可选 ${mustToday.length} 档`
     : ''
-  const singleBuyProgress = (r: BuySuggestion): string | null => {
-    if (r.sources.length !== 1) return null
-    const source = r.sources[0]
-    if (source.kind !== 'order') return null
-    const order = orders.find((candidate) => candidate.id === source.id)
-    if (!order) return null
-    return buyOrderProgressText(r.qty, order)
-  }
   const sellProgress = (r: TargetRow): string | null => {
     const lots = [...new Set(r.lotIds)].flatMap((id) => {
       const lot = view.lots.find((candidate) => candidate.id === id)
@@ -581,11 +565,6 @@ export function OrdersPage({
           </div>
         </div>
         <OrderFacts
-          amountLabel="预计所需"
-          amountCents={r.amountCents}
-          amountTestId="buy-expected-amount"
-          progress={singleBuyProgress(r)}
-          progressTestId="buy-progress"
           change={planChangeText(r, Boolean(r.edited))}
           changeTestId="buy-plan-change"
         />
