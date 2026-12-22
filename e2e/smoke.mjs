@@ -265,13 +265,16 @@ try {
   check('可卖 15,200', text.includes('15,200'))
   check('待补 2,000', text.includes('2,000'))
   check('净持仓 13,200', text.includes('13,200'))
+  check('概览常驻显示账本核对状态', await evaluate(
+    `document.querySelector('[data-testid="ledger-health-summary"]')?.textContent.includes('项通过') === true`,
+  ))
   // V9.10：基准体检挪去管理 · 校验，概览只在异常时弹「去管理页看」
   check('概览无基准异常提示', !text.includes('去管理页看'))
   const pills = await evaluate(`JSON.stringify([...document.querySelectorAll('.stock-tabs > *')].map(e => e.textContent.trim()))`)
   console.log('  概览药丸:', pills)
   check('药丸顺序跟随股票排序（三一重工在前）', JSON.parse(pills)[0] === '三一重工')
 
-  // V9.41 概览重排：股票 tab 置顶 → 已实现盈利行 → 树占满首屏；可卖/净持仓行滚到树下
+  // 概览首屏优先显示可执行股数与已实现结果，目标和年度数据放在树下。
   const layoutInfo = await evaluate(`(() => {
     const canvas = document.querySelector('canvas[data-tree="price"]')
     const tabs = document.querySelector('.stock-tabs')
@@ -296,23 +299,23 @@ try {
   console.log('  首屏布局:', layoutInfo)
   check('股票 tab 置顶（DOM 先于树）', Boolean(layout?.tabsBeforeTree), layoutInfo ?? '')
   check(
-    '高频四项在树上方、可卖行在树下方',
+    '操作四项在树上方、目标与年度项在树下方',
     Boolean(layout?.topBeforeTree && layout?.bottomAfterTree),
     layoutInfo ?? '',
   )
   check(
-    '顶部指标 = 已实现盈利 / 理想可卖到 / 理想剩余可赚 / 今年共卖',
+    '顶部指标 = 可卖 / 待补 / 净持仓 / 已实现盈利',
     Boolean(
       layout &&
-        ['已实现盈利', '理想可卖到', '理想剩余可赚', '今年共卖'].every((t) => layout.topText.includes(t)),
+        ['可卖', '待补', '净持仓', '已实现盈利'].every((t) => layout.topText.includes(t)),
     ),
     layout?.topText ?? '',
   )
   check(
-    '树下指标 = 可卖 / 待补 / 净持仓 / 已实现',
+    '树下指标 = 理想可卖到 / 理想剩余可赚 / 今年已卖',
     Boolean(
       layout &&
-        ['可卖', '待补', '净持仓', '已实现'].every((t) => layout.bottomText.includes(t)),
+        ['理想可卖到', '理想剩余可赚', '今年已卖'].every((t) => layout.bottomText.includes(t)),
     ),
     layout?.bottomText ?? '',
   )
@@ -323,7 +326,7 @@ try {
     layoutInfo ?? '',
   )
   check('「选股 · 当前股票汇总」标题行已移除', layout?.hasHeading === false, layoutInfo ?? '')
-  check('盈利右侧有「共计x次」', Boolean(layout?.count), layoutInfo ?? '')
+  check('全部股票盈利右侧有「共计x次」', Boolean(layout?.count), layoutInfo ?? '')
   check('共计次数文案在页面上', /共计\s*\d+\s*次/.test(text), '')
   // 视觉凭证：树下的低频区（可卖/待补/净持仓/已实现 + 合计三格）确实要滚动才看到
   await evaluate(`window.scrollTo(0, document.body.scrollHeight)`)
@@ -336,7 +339,7 @@ try {
   // V9.28 当前股票概述四项 + V9.29「理想可卖到」改股价并画到数轴上
   check(
     '当前股票概述四项',
-    text.includes('已实现盈利') && text.includes('理想可卖到') && text.includes('理想剩余可赚') && text.includes('今年共卖'),
+    text.includes('已实现盈利') && text.includes('理想可卖到') && text.includes('理想剩余可赚') && text.includes('今年已卖'),
   )
   const idealInfo = await evaluate(`(() => {
     const c = document.querySelector('canvas[data-tree="price"]')
@@ -348,7 +351,7 @@ try {
       topSell,
       axis: c.__tree.style() === 'axis',
       badge: Boolean(document.querySelector('.tree-stat.ideal')),
-      card: (document.querySelector('.metric-strip') || {}).textContent || '',
+      card: (document.querySelector('[data-testid="overview-plan-metrics"]') || {}).textContent || '',
     })
   })()`)
   const ideal = idealInfo ? JSON.parse(idealInfo) : null
@@ -1208,7 +1211,7 @@ try {
   check('月累计盈利（¥196）', text.includes('196'), '')
   // 日历格 = 左当日总盈利（+196）· 右成交笔数（1笔）
   check('日历格聚合成「盈利+笔数」', text.includes('+196') && text.includes('1笔'), '')
-  // V9.13：统计条占格子高度一半、内容水平居中（事件条定位有一帧量测，短重试兜底）
+  // V9.13：统计条覆盖半格并为底仓做T第三行留 5px，内容水平居中（事件条定位有一帧量测，短重试兜底）
   let calStat = null
   for (let i = 0; i < 6 && !calStat; i += 1) {
     await sleep(300)
@@ -1227,7 +1230,7 @@ try {
   }
   check('日历统计条存在', Boolean(calStat), '')
   const cs = JSON.parse(calStat ?? '{}')
-  check('统计条高度 = 格子一半', Math.abs(cs.bh - cs.ch / 2) < 3, calStat)
+  check('统计条覆盖半格并为第三行留余量', Math.abs(cs.bh - (cs.ch / 2 + 5)) < 3, calStat)
   check('统计条内容水平居中', cs.jc === 'center', calStat)
   const dayClicked = await evaluate(`(() => {
     const el = [...document.querySelectorAll('div,span,button,td')].find((x) => x.textContent?.trim() === '13' && x.children.length === 0)

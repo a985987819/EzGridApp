@@ -8,12 +8,25 @@ import { monthRange, type TradesQuery } from '../ui/nav'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { buildTradingStatistics, type StatisticsEvent, type TradingStatistics } from '../domain/statistics'
 import { buildChainLossRows, type ChainLossRow } from '../domain/chainLoss'
+import type { RawRecord } from '../domain/types'
 
 /** 回补完成日可能不同于原卖出日，按实际来源跳转，不能再用卖出日期筛掉它。 */
 function eventQuery(events: readonly StatisticsEvent[], rowToId: ReadonlyMap<number, string>): TradesQuery {
   const ids = [...new Set(events.flatMap(event => event.sourceRows).flatMap(row => rowToId.has(row) ? [rowToId.get(row)!] : []))]
   const names = new Set(events.map(event => event.stockName))
   return { id: ids.join(','), ...(names.size === 1 ? { stock: events[0].stockName } : {}), showDone: true }
+}
+
+/** 告警只带来源行；按来源生成与日历明细相同的定位条件。 */
+function sourceRowsQuery(
+  rows: readonly number[],
+  records: readonly Pick<RawRecord, 'sourceRow' | 'stockName'>[],
+  rowToId: ReadonlyMap<number, string>,
+): TradesQuery {
+  const rowSet = new Set(rows)
+  const ids = [...rowSet].flatMap(row => rowToId.has(row) ? [rowToId.get(row)!] : [])
+  const names = new Set(records.filter(record => rowSet.has(record.sourceRow)).map(record => record.stockName))
+  return { id: ids.join(','), ...(names.size === 1 ? { stock: [...names][0] } : {}), showDone: true }
 }
 
 export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) {
@@ -95,7 +108,7 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
       <div className="page-title">
         <h2>统计</h2>
       </div>
-      <CalendarCard goTrades={goTrades} statistics={statistics} rowToId={nano.rowToId} />
+      <CalendarCard goTrades={goTrades} statistics={statistics} records={records} rowToId={nano.rowToId} />
 
       <Card data-testid="stats-totals">
         <div className="sec-head">
@@ -103,6 +116,9 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
           <div className="spacer" />
           <strong className={`num ${tone(t.profitCents)}`}>{signedMoney(t.profitCents)}</strong>
         </div>
+        <p className="tiny muted stat-scope" data-testid="stats-total-basis">
+          真实台账口径，含高位了结等亏损，未扣费用；与网格收益口径不同，不能直接相加。
+        </p>
         {hiddenCount > 0 && <p className="tiny muted">合计含 {hiddenCount} 只停用股票</p>}
         {byStock.length > 0 && (
           <div className="data-block">
@@ -118,22 +134,27 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
             ))}
           </div>
         )}
-        <div data-testid="chain-loss-entry">
-          <button type="button" className="line stat-link" data-testid="chain-loss-open" onClick={() => setChainLossOpen(true)}>
-            <span className="left stat-label">
-              <span className="t1">回本链浮亏</span>
-              <span className="t2">{chainLossRows.length} 笔</span>
-            </span>
-            <strong className={`num ${tone(chainLossTotal)}`}>{signedMoney(chainLossTotal)}</strong>
-            <span aria-hidden>›</span>
-          </button>
-        </div>
+      </Card>
+
+      <Card data-testid="chain-loss-entry">
+        <p className="tiny muted stat-scope">此项按回本链单独计算，不另加到上方总账实现盈亏。</p>
+        <button type="button" className="line stat-link" data-testid="chain-loss-open" onClick={() => setChainLossOpen(true)}>
+          <span className="left stat-label">
+            <span className="t1">回本链浮亏</span>
+            <span className="t2">{chainLossRows.length} 笔</span>
+          </span>
+          <strong className={`num ${tone(chainLossTotal)}`}>{signedMoney(chainLossTotal)}</strong>
+          <span aria-hidden>›</span>
+        </button>
       </Card>
 
       <Card data-testid="stats-monthly">
         <div className="sec-head">
           <strong>月度网格收益</strong>
         </div>
+        <p className="tiny muted stat-scope" data-testid="stats-monthly-basis">
+          仅统计已实现的网格单收益，不含高位了结亏损；与总账实现盈亏口径不同。
+        </p>
         {statistics.monthly.length === 0 ? (
           <div className="empty-box">尚无盈利卖出或已完成回补</div>
         ) : (
@@ -155,6 +176,9 @@ export function StatsPage({ goTrades }: { goTrades: (q: TradesQuery) => void }) 
         <div className="sec-head">
           <strong>网格进行度</strong>
         </div>
+        <p className="tiny muted stat-scope">
+          只统计买入批次卖光后的轮次；每轮均盈只计批次自身盈利，不含裸卖和回本链。
+        </p>
         <div className="grid-4 metric-strip two-col">
           <div>
             <div className="k">完成轮次</div>
@@ -231,6 +255,7 @@ function TrendCard({ monthly }: { monthly: { month: string; profitCents: number;
         <strong>网格收益趋势</strong>
         <span className="sec-sub">最近 {recent.length} 个成交月</span>
       </div>
+      <p className="tiny muted stat-scope">仅统计已实现的网格单收益，不含高位了结亏损。</p>
       <div className="trend-chart">
         {recent.map((m) => (
           <div key={m.month} className="trend-col" title={`${m.month} · ${signedMoney(m.profitCents)} · ${m.sellCount} 笔`}>
@@ -265,7 +290,12 @@ function shanghaiTodayIso(): string {
 }
 
 /** 网格收益日历：普通盈利按卖出日，先卖后买价差按全回补完成日；底仓做T按卖出日计入已回补份额。 */
-function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQuery) => void; statistics: TradingStatistics; rowToId: ReadonlyMap<number, string> }) {
+function CalendarCard({ goTrades, statistics, records, rowToId }: {
+  goTrades: (q: TradesQuery) => void
+  statistics: TradingStatistics
+  records: readonly RawRecord[]
+  rowToId: ReadonlyMap<number, string>
+}) {
   // V9.72：按东八区定位「今天」；每次打开统计页都回到今天所在月份，
   // 不再沿用上一次翻到的月份（原 localStorage 记忆会让日历停在旧月份）。
   const todayIso = shanghaiTodayIso()
@@ -284,6 +314,13 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
     () => statistics.monthly.find((m) => m.month === panel)?.profitCents ?? 0,
     [statistics.monthly, panel],
   )
+  const selectPanel = (nextPanel: string) => {
+    setPanel(nextPanel)
+    const firstDay = statistics.daily.find(bucket => !bucket.dateMissing && bucket.day.startsWith(`${nextPanel}-`))?.day
+    const nextSelected = firstDay ?? `${nextPanel}-01`
+    setSelected(nextSelected)
+    window.setTimeout(() => setSelected(nextSelected), 0)
+  }
 
   // 按天聚合：一个格子统一「上当日总盈利 / 下成交笔数」（V9.7 修正口径）
   const events = useMemo(() => {
@@ -302,7 +339,14 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
           <span className="q">{b.sellCount}笔</span>
           {b.baseTRebuyCount > 0 && (
             /* V9.80：格子第三行由「回补 N 次」改为当日卖出已回补得到的做T盈利，金额格式与常规已完成订单一致 */
-            <span className="bt num" data-testid="cal-base-t">{compactYuan(b.baseTProfitCents)}</span>
+            <span
+              className="bt num"
+              data-testid="cal-base-t"
+              title={`底仓做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
+              aria-label={`其中底仓做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
+            >
+              含T {compactYuan(b.baseTProfitCents)}
+            </span>
           )}
         </span>
       ),
@@ -325,9 +369,27 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
         )}
       </div>
       {(statistics.pendingRebuyCount > 0 || statistics.unpricedCount > 0) && (
-        <div className="stat-warnings tiny muted">
-          {statistics.pendingRebuyCount > 0 && <span>{statistics.pendingRebuyCount} 笔尚未全部回补</span>}
-          {statistics.unpricedCount > 0 && <span>{statistics.unpricedCount} 笔待核对成交价</span>}
+        <div className="stat-warnings">
+          {statistics.pendingRebuyCount > 0 && (
+            <button
+              type="button"
+              className="stat-warning"
+              data-testid="stats-pending-rebuy"
+              onClick={() => goTrades(sourceRowsQuery(statistics.pendingRebuyRows, records, rowToId))}
+            >
+              {statistics.pendingRebuyCount} 笔尚未全部回补
+            </button>
+          )}
+          {statistics.unpricedCount > 0 && (
+            <button
+              type="button"
+              className="stat-warning"
+              data-testid="stats-unpriced"
+              onClick={() => goTrades(sourceRowsQuery(statistics.unpricedRows, records, rowToId))}
+            >
+              {statistics.unpricedCount} 笔待核对成交价
+            </button>
+          )}
         </div>
       )}
       {/* 年 / 月累计盈利随面板翻动（V9.10）：看的哪个月就算哪个月 */}
@@ -346,14 +408,16 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
         value={selected}
         onChange={setSelected}
         panelValue={panel}
-        onPanelChange={setPanel}
+        onPanelChange={selectPanel}
         events={events}
         showEventTime={false}
         aria-label="成交日历"
       />
       <div className="divider-top">
         <div className="row">
-          <span className="tiny muted">{selected} · {daySells.length ? `${daySells.length} 笔` : '无成交'}</span>
+          <span className="tiny muted" data-testid="cal-selected-day" data-selected-day={selected}>
+            {selected} · {daySells.length ? `${daySells.length} 笔` : '无成交'}
+          </span>
           <div className="spacer" />
           {daySells.length > 0 && (
             <Button size="small" type="text" onClick={() => goTrades(daySells.some(event => event.kind === 'rebuy' || event.kind === 'baseT')
@@ -390,7 +454,7 @@ function CalendarCard({ goTrades, statistics, rowToId }: { goTrades: (q: TradesQ
       </div>
       <details className="stats-more tiny muted" data-testid="stats-basis">
         <summary>统计口径</summary>
-        <p>网格收益只计先买后卖的盈利，先卖后买在全部回补日计入价差。底仓做T按卖出日计入已买回部分，日历格内另列做T收益。缺日期的记录不计入年月累计。</p>
+        <p>网格收益只计先买后卖的盈利，先卖后买在全部回补日计入价差。底仓做T按卖出日计入已买回部分；日历第三行标注的“含T”金额已经包含在最上方总额中。缺日期的记录不计入年月累计。</p>
         <p>总账含高位了结的盈亏，未扣费用。买入批次卖光算一轮，每轮均盈和点位收益只计批次自身盈利。</p>
       </details>
     </Card>

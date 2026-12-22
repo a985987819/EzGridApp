@@ -3,13 +3,14 @@ import { BackTop } from './ui/kit'
 import 'animal-island-ui/style'
 import { AppProvider, useApp } from './store/useApp'
 import { IconChart, IconGear, IconGrid, IconList, IconTag } from './ui/icons'
-import { navigate, parseHash, type Tab, type TradesQuery } from './ui/nav'
+import { navigate, navigateManage, parseHash, type Tab, type TradesQuery } from './ui/nav'
 import { transitionView } from './ui/transitions'
 import { usePageMotion } from './ui/pageMotion'
 import { saveTextWithNotice } from './ui/saveFileNotice'
 import { SaveFilePanel } from './ui/SaveFilePanel'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
 import { SkinGate } from './components/SkinGate'
+import { LedgerHealthAlert } from './components/LedgerHealth'
 import type { OrdersViewPosition } from './pages/OrdersPage'
 import './styles.css'
 
@@ -126,11 +127,12 @@ function Shell() {
   return (
     <div className="app">
       <main ref={mainRef} className="app-main" data-dir={dir}>
+        {route.tab !== 'overview' && <LedgerHealthAlert checks={ledger.checks} />}
         <PageErrorBoundary resetKey={`${JSON.stringify(route)}:${pageAttempt}`} onRetry={retryPage} onBackup={backupAfterError}>
         {!ready ? (
           <div className="empty-box">初始化本地库…</div>
         ) : route.tab === 'overview' ? (
-          <PageSuspense><Overview goTrades={goTrades} goManage={() => navigate('manage')} /></PageSuspense>
+          <PageSuspense><Overview goTrades={goTrades} goManage={(section) => section ? navigateManage({ section }) : navigate('manage')} /></PageSuspense>
         ) : route.tab === 'trades' ? (
           <PageSuspense><TradesPage urlQuery={route.query} /></PageSuspense>
         ) : route.tab === 'orders' ? (

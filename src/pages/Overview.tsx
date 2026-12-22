@@ -5,10 +5,12 @@ import { recordNoLabel } from '../domain/recordNo'
 import type { StockSummary } from '../domain/types'
 import { useApp } from '../store/useApp'
 import { saleFacts } from '../domain/booking'
+import { marketYearSellCount } from '../domain/overviewMetrics'
 import { TreeTrunk } from '../components/TreeTrunk'
 import { RepairChainCard } from '../components/RepairChainCard'
 import { ValuationSection } from '../components/ValuationBand'
 import { ChipDistributionSection } from '../components/ChipDistribution'
+import { LedgerHealthAlert, LedgerHealthSummary } from '../components/LedgerHealth'
 import { loadValuationData, type ValuationFile } from '../domain/valuation'
 import { money, price, qty, signedMoney, tone } from '../ui/format'
 import type { TradesQuery } from '../ui/nav'
@@ -19,7 +21,7 @@ export function Overview({
   goManage,
 }: {
   goTrades: (q: TradesQuery) => void
-  goManage: () => void
+  goManage: (section?: 'import' | 'backup') => void
 }) {
   const { ledger, records, executions, recordNo, basename, stocks, lastBackupAt, ordersSession, bookingReceipts } = useApp()
   const [active, setActive] = useState('')
@@ -59,9 +61,9 @@ export function Overview({
       <Card>
         <div className="empty-box">
           <strong>还没有导入数据</strong>
-          去「管理 · 导入」选 26 年网格记录的 xlsx，先看 dry-run 报告，再写入本地。
+          去「我的 → 数据与备份 → 导入数据」选择网格记录文件，先看导入预演，再写入本地。
         </div>
-        <Button type="primary" block onClick={goManage}>
+        <Button type="primary" block onClick={() => goManage('import')}>
           去导入
         </Button>
       </Card>
@@ -74,15 +76,8 @@ export function Overview({
   const allChains = current ? ledger.repairChains.filter((c) => c.stockName === current.stockName) : []
   const chainsOfStock = allChains.filter((c) => c.closedByUserAt === null && !c.done)
   const closedChainCount = allChains.length - chainsOfStock.length
-  // V9.28 当前股票概述：今年共卖 x 次（真实卖出，不含挂钩暂记）。
-  // 早退（无数据）之后才到这里，不能用 useMemo——过滤量小，直接算
   const yearSellCount = current
-    ? ledger.sells.filter(
-        (s) =>
-          s.stockName === current.stockName &&
-          s.hedgedFromSellRow === undefined &&
-          (s.soldAt ?? '').startsWith(String(new Date().getFullYear())),
-      ).length
+    ? marketYearSellCount(ledger.sells, bookingReceipts, current.stockName)
     : 0
   // 数轴标记：已确认昨收（挂单页）与理想可卖到的股价（= 最高待卖目标价，V9.29）
   const closeCents = current ? ordersSession.confirmedCents[current.stockName] ?? null : null
@@ -93,7 +88,8 @@ export function Overview({
 
   return (
     <div className="stack">
-      {/* V9.41 概览首屏：股票 tab 置顶 → 高频四项 → 价格树占满其余空间；低频内容全部滚到树下 */}
+      <LedgerHealthAlert checks={ledger.checks} />
+      {/* 首屏先给当天可执行的股数，再给收益与目标，避免把预测放在行动数据之前。 */}
       {current && (
         <div className="overview-top">
           <div className="overview-head">
@@ -110,32 +106,30 @@ export function Overview({
                 </Tag>
               ))}
             </div>
-            {/* V9.28 高频四项留在树上方：已实现盈利 / 理想可卖到 / 理想剩余可赚 / 今年共卖 */}
-            <div className="grid-4 metric-strip">
+            <div className="grid-4 metric-strip overview-action-metrics" data-testid="overview-action-metrics">
+              <div>
+                <div className="k">可卖</div>
+                <div className="v">{qty(current.targetQty)} <span className="tiny muted">股</span></div>
+                <div className="s">待卖 {money(current.targetAmountCents)}</div>
+              </div>
+              <div>
+                <div className="k">待补</div>
+                <div className="v" style={{ color: current.exposureQty ? 'var(--up)' : undefined }}>
+                  {qty(current.exposureQty)} <span className="tiny muted">股</span>
+                </div>
+                <div className="s">{current.exposureQty ? '卖满后的回补缺口' : '当前无缺口'}</div>
+              </div>
+              <div>
+                <div className="k">净持仓</div>
+                <div className="v">{qty(current.netQty)} <span className="tiny muted">股</span></div>
+                <div className="s">买入 − 卖出</div>
+              </div>
               <div>
                 <div className="k">已实现盈利</div>
                 {/* V9.33：被高位挂住的裸卖盈利暂缓，合计里就没算它们——给一句提示免得以为数据丢了 */}
                 <div className={`v long ${tone(current.profitCents)}`}>{signedMoney(current.profitCents)}</div>
                 {/* V9.36 实测：这句跟在金额后面会横向顶穿格子、压到隔壁的「理想可卖到」，改成独立一行 */}
                 {holdCount > 0 && <div className="tiny muted nowrap">含 {holdCount} 笔暂缓</div>}
-              </div>
-              <div>
-                <div className="k">理想可卖到</div>
-                {/* V9.29 用户拍板：由金额改股价（最高待卖目标价）——同一条数轴上能看到它的位置 */}
-                <div className="v long">
-                  {price(current.targetMaxPriceCents)}
-                  {current.targetMaxPriceCents != null && <span className="tiny muted"> 元</span>}
-                </div>
-              </div>
-              <div>
-                <div className="k">理想剩余可赚</div>
-                <div className={`v long ${tone(current.expectProfitCents)}`}>{signedMoney(current.expectProfitCents)}</div>
-              </div>
-              <div>
-                <div className="k">今年共卖</div>
-                <div className="v">
-                  {yearSellCount} <span className="tiny muted">次</span>
-                </div>
               </div>
             </div>
           </div>
@@ -161,23 +155,23 @@ export function Overview({
       <div className="overview-bottom">
       {current && (
         <div className="overview-stock-stats">
-          {/* V9.41 低频四项下移到数轴下方：可卖 / 待补 / 净持仓 / 已实现 */}
-          <div className="grid-4 metric-strip">
+          <div className="grid-3 metric-strip overview-plan-metrics" data-testid="overview-plan-metrics">
             <div>
-              <div className="k">可卖</div>
-              <div className="v">{qty(current.targetQty)}</div>
+              <div className="k">理想可卖到</div>
+              <div className="v">
+                {price(current.targetMaxPriceCents)}
+                {current.targetMaxPriceCents != null && <span className="tiny muted"> 元</span>}
+              </div>
             </div>
             <div>
-              <div className="k">待补</div>
-              <div className="v" style={{ color: current.exposureQty ? 'var(--up)' : undefined }}>{qty(current.exposureQty)}</div>
+              <div className="k">理想剩余可赚</div>
+              <div className={`v ${tone(current.expectProfitCents)}`}>{signedMoney(current.expectProfitCents)}</div>
             </div>
             <div>
-              <div className="k">净持仓</div>
-              <div className="v">{qty(current.netQty)}</div>
-            </div>
-            <div>
-              <div className="k">已实现</div>
-              <div className={`v long ${tone(current.profitCents)}`}>{signedMoney(current.profitCents)}</div>
+              <div className="k">今年已卖</div>
+              <div className="v">
+                {yearSellCount} <span className="tiny muted">笔</span>
+              </div>
             </div>
           </div>
           <ChipDistributionSection key={current.stockName} stockName={current.stockName} ledger={ledger}
@@ -207,6 +201,7 @@ export function Overview({
       </div>
 
       <Card>
+        <LedgerHealthSummary checks={ledger.checks} />
         <div className="metrics">
           <button
             type="button"
@@ -246,7 +241,7 @@ export function Overview({
         <div className="row divider-top" style={{ gap: 6 }}>
           {/* V9.27：盈利数字右侧追加加粗「共计x次」，x 比其它字大 5px（CSS calc(1em+5px)） */}
           <Tag size="small" variant="soft" color="app-blue">
-            已实现 {signedMoney(t.profitCents)}
+            全部股票已实现 {signedMoney(t.profitCents)}
             <span className="profit-count">
               共计<b>{saleFacts(ledger.sells, bookingReceipts).length}</b>次
             </span>
@@ -273,8 +268,8 @@ export function Overview({
             </Tag>
           )}
           {backupStale && hasData && (
-            <Tag size="small" variant="soft" color="app-yellow">
-              {backupDays === null ? '还没备份过' : `${backupDays} 天没备份`}
+            <Tag size="small" variant="soft" color="app-yellow" onClick={() => goManage('backup')}>
+              {backupDays === null ? '尚未备份 · 去备份' : `${backupDays} 天未备份 · 去备份`}
             </Tag>
           )}
         </div>

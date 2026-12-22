@@ -24,6 +24,9 @@ export interface TradingStatistics {
   monthly: MonthlyBucket[]
   pendingRebuyCount: number
   unpricedCount: number
+  /** 告警对应的来源行，供页面定位到具体明细；同一来源只保留一次。 */
+  pendingRebuyRows: number[]
+  unpricedRows: number[]
 }
 
 /** 网格表现视图：正收益卖出 + 全部回补后的实际价差；不回写总账、回本链或奖励池。 */
@@ -60,6 +63,16 @@ export function buildTradingStatistics(
     })
   }
   let pendingRebuyCount = 0, unpricedCount = 0
+  const pendingRebuyRows = new Set<number>()
+  const unpricedRows = new Set<number>()
+  const markPendingRebuy = (sourceRow: number) => {
+    pendingRebuyCount++
+    pendingRebuyRows.add(sourceRow)
+  }
+  const markUnpriced = (sourceRow: number) => {
+    unpricedCount++
+    unpricedRows.add(sourceRow)
+  }
   for (const original of realSells) {
     const convertedQty = convertedSales.get(original.id) ?? 0
     if (convertedQty >= original.qty) continue
@@ -76,18 +89,18 @@ export function buildTradingStatistics(
     if (isSellFirst(record) && sell.strategyMode === 'baseT') {
       const fills = sell.actualRebuyFills ?? []
       if (sell.qty <= 0) continue
-      if (fills.length === 0) { pendingRebuyCount++; continue }
-      if (sell.priceCents === null) { unpricedCount++; continue }
+      if (fills.length === 0) { markPendingRebuy(sell.sourceRow); continue }
+      if (sell.priceCents === null) { markUnpriced(sell.sourceRow); continue }
       const date = sell.soldAt
       // 每笔回补成交各自算一笔做T：笔数=已回补子单数，盈利按各自的 (卖价−该笔买价)×该笔数量。
       // 全部落在卖出日（用户口径），不按回补日分散。
       let index = 0
       for (const fill of fills) {
-        if (fill.priceCents === null || !Number.isSafeInteger(fill.qty) || fill.qty <= 0) { unpricedCount++; continue }
+        if (fill.priceCents === null || !Number.isSafeInteger(fill.qty) || fill.qty <= 0) { markUnpriced(sell.sourceRow); continue }
         const qty = fill.qty
         const buyAmountCents = qty * fill.priceCents
         const sellAmountCents = sell.priceCents * qty
-        if (![buyAmountCents, sellAmountCents].every(Number.isSafeInteger)) { unpricedCount++; continue }
+        if (![buyAmountCents, sellAmountCents].every(Number.isSafeInteger)) { markUnpriced(sell.sourceRow); continue }
         const id = `${sell.id}:baseT:${index++}:${date ?? 'missing'}`
         grouped.set(id, {
           id, kind: 'baseT', stockName: sell.stockName, sourceRows: [sell.sourceRow], date, originalSoldAt: sell.soldAt,
@@ -100,7 +113,7 @@ export function buildTradingStatistics(
     let date = sell.soldAt
     let buyAmountCents: number
     if (sellFirst) {
-      if (!convertedQty && (sell.actualRebuyQty ?? 0) < sell.qty) { pendingRebuyCount++; continue }
+      if (!convertedQty && (sell.actualRebuyQty ?? 0) < sell.qty) { markPendingRebuy(sell.sourceRow); continue }
       let left = sell.qty
       const actualFills = sell.actualRebuyFills ?? []
       const fills = convertedQty ? actualFills.flatMap(fill => {
@@ -108,9 +121,9 @@ export function buildTradingStatistics(
         left -= qty
         return qty ? [{ ...fill, qty }] : []
       }) : actualFills
-      if (convertedQty && left > 0) { pendingRebuyCount++; continue }
+      if (convertedQty && left > 0) { markPendingRebuy(sell.sourceRow); continue }
       if (fills.reduce((sum, fill) => sum + fill.qty, 0) !== sell.qty || fills.some(fill => fill.priceCents === null)) {
-        unpricedCount++; continue
+        markUnpriced(sell.sourceRow); continue
       }
       buyAmountCents = fills.reduce((sum, fill) => sum + fill.qty * fill.priceCents!, 0)
       date = fills.some(fill => fill.date === null) ? null : fills.reduce((last, fill) => fill.date! > last ? fill.date! : last, '') || null
@@ -119,9 +132,9 @@ export function buildTradingStatistics(
       if (sell.profitCents === null || sell.profitCents <= 0 || sell.costCents === null) continue
       buyAmountCents = sell.costCents * sell.qty
     }
-    if (sell.priceCents === null) { unpricedCount++; continue }
+    if (sell.priceCents === null) { markUnpriced(sell.sourceRow); continue }
     const sellAmountCents = sell.priceCents * sell.qty
-    if (![buyAmountCents, sellAmountCents].every(Number.isSafeInteger) || !Number.isSafeInteger(sell.qty) || sell.qty <= 0) { unpricedCount++; continue }
+    if (![buyAmountCents, sellAmountCents].every(Number.isSafeInteger) || !Number.isSafeInteger(sell.qty) || sell.qty <= 0) { markUnpriced(sell.sourceRow); continue }
     const kind = sellFirst ? 'rebuy' : 'sale'
     // 同一回执若分配到不同完成日/方向，分别展示；不能把未回补部分并入完成记录。
     const id = `${receiptByRow.get(sell.sourceRow) ?? sell.id}:${kind}:${date ?? 'missing'}`
@@ -159,5 +172,7 @@ export function buildTradingStatistics(
     months.set(month, monthly)
   }
   return { events, daily: [...days.values()].sort((a,b) => a.day.localeCompare(b.day)),
-    monthly: [...months.values()].sort((a,b) => a.month.localeCompare(b.month)), pendingRebuyCount, unpricedCount }
+    monthly: [...months.values()].sort((a,b) => a.month.localeCompare(b.month)), pendingRebuyCount, unpricedCount,
+    pendingRebuyRows: [...pendingRebuyRows].sort((a, b) => a - b),
+    unpricedRows: [...unpricedRows].sort((a, b) => a - b) }
 }

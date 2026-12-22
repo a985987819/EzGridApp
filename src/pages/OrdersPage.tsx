@@ -68,17 +68,27 @@ function SourceDetails({ link, goTrades, compact = false }: { link: TradeSourceL
   </Button>
 }
 
-function OrderHeading({ title, color, rows }: {
+function OrderHeading({ title, color, rows, amountLabel, amountTestId }: {
   title: string
   color: 'app-orange' | 'app-red' | 'app-blue'
-  rows: readonly { qty: number }[]
+  rows: readonly { qty: number; amountCents: number }[]
+  amountLabel: string
+  amountTestId: string
 }) {
   const shares = rows.reduce((sum, row) => sum + row.qty, 0)
+  const amountCents = rows.reduce((sum, row) => sum + row.amountCents, 0)
   return (
-    <div className="sec-head">
-      <strong>{title}</strong>
-      <Tag size="small" variant="soft" color={color}>{rows.length} 档</Tag>
-      {shares > 0 && <span className="sec-sub num">{qty(shares)} 股</span>}
+    <div className="order-heading">
+      <div className="sec-head">
+        <strong>{title}</strong>
+        <Tag size="small" variant="soft" color={color}>{rows.length} 档</Tag>
+        {shares > 0 && <span className="sec-sub num">{qty(shares)} 股</span>}
+      </div>
+      {shares > 0 && (
+        <div className="order-head-total num" data-testid={amountTestId}>
+          {amountLabel} {money(amountCents)}
+        </div>
+      )}
     </div>
   )
 }
@@ -87,6 +97,61 @@ function OrderHeading({ title, color, rows }: {
 function lotLabel(lotId: string, index: RecordNoIndex): string {
   if (lotId.startsWith('lot:exec:')) return '回补批次'
   return recordNoLabel(Number(lotId.replace('lot:', '')), index)
+}
+
+type PlanAmountRow = {
+  priceCents: number
+  qty: number
+  amountCents: number
+  originalQty?: number
+  originalAmountCents?: number
+}
+
+/** 只展示改单前后同口径的量、均价和金额；缺原推荐时保持静默。 */
+function planChangeText(row: PlanAmountRow, edited: boolean): string | null {
+  if (!edited || row.originalQty === undefined || row.originalQty <= 0 || row.originalAmountCents === undefined) {
+    return null
+  }
+  if (row.originalQty === row.qty && row.originalAmountCents === row.amountCents) return null
+  const originalAverage = Math.round(row.originalAmountCents / row.originalQty)
+  return `改单前 原均价 ${price(originalAverage)} × ${qty(row.originalQty)} 股 / ${money(row.originalAmountCents)} → 现 ${price(row.priceCents)} × ${qty(row.qty)} 股 / ${money(row.amountCents)}`
+}
+
+export function buyOrderProgressText(
+  rowQty: number,
+  order: Pick<RebuyOrder, 'baseQty' | 'rewardQty' | 'execQty' | 'doneRewardQty' | 'remainingQty'>,
+): string {
+  const planQty = order.baseQty + order.rewardQty
+  const rewardProgress = order.rewardQty > 0
+    ? `（基础 ${qty(Math.max(0, order.execQty - order.doneRewardQty))} / ${qty(order.baseQty)} 股，奖励 ${qty(order.doneRewardQty)} / ${qty(order.rewardQty)} 股）`
+    : ''
+  return `本次计划 ${qty(rowQty)} 股 · 本单累计已补 ${qty(order.execQty)} / 计划 ${qty(planQty)} 股${rewardProgress} · 尚欠 ${qty(order.remainingQty)} 股`
+}
+
+function OrderFacts({
+  amountLabel,
+  amountCents,
+  amountTestId,
+  progress,
+  progressTestId,
+  change,
+  changeTestId,
+}: {
+  amountLabel: string
+  amountCents: number
+  amountTestId: string
+  progress?: string | null
+  progressTestId: string
+  change?: string | null
+  changeTestId: string
+}) {
+  return (
+    <div className="order-facts tiny muted">
+      <span className="num" data-testid={amountTestId}>{amountLabel} {money(amountCents)}</span>
+      {progress && <span className="num" data-testid={progressTestId}>{progress}</span>}
+      {change && <span className="num order-change" data-testid={changeTestId}>{change}</span>}
+    </div>
+  )
 }
 
 export interface OrdersViewPosition {
@@ -285,6 +350,30 @@ export function OrdersPage({
   const buyRangeText = buyWindow.todayRange
     ? `今日可选买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
     : range ? '今日涨跌停区间内没有符合条件的买价' : '获取或填写昨收后可查看今日范围'
+  const buyFilterText = range
+    ? mustExcluded.length + mustOut.length > 0
+      ? `本组已筛除 ${mustExcluded.length + mustOut.length} 档（低于成本 ${mustExcluded.length} 档 · 区间外 ${mustOut.length} 档）`
+      : `本组当前可选 ${mustToday.length} 档`
+    : ''
+  const singleBuyProgress = (r: BuySuggestion): string | null => {
+    if (r.sources.length !== 1) return null
+    const source = r.sources[0]
+    if (source.kind !== 'order') return null
+    const order = orders.find((candidate) => candidate.id === source.id)
+    if (!order) return null
+    return buyOrderProgressText(r.qty, order)
+  }
+  const sellProgress = (r: TargetRow): string | null => {
+    const lots = [...new Set(r.lotIds)].flatMap((id) => {
+      const lot = view.lots.find((candidate) => candidate.id === id)
+      return lot ? [lot] : []
+    })
+    if (lots.length === 0) return null
+    const totalQty = lots.reduce((sum, lot) => sum + lot.qty, 0)
+    const soldQty = lots.reduce((sum, lot) => sum + lot.soldQty, 0)
+    const remainingQty = lots.reduce((sum, lot) => sum + lot.remainingQty, 0)
+    return `本次计划 ${qty(r.qty)} 股 · 批次累计已卖 ${qty(soldQty)} / ${qty(totalQty)} 股 · 剩余 ${qty(remainingQty)} 股`
+  }
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -468,6 +557,7 @@ export function OrdersPage({
         data-mixed-strategy={r.mixedStrategy ? '1' : undefined}
         data-row={r.sources[0]?.row}
         data-price={r.priceCents}
+        data-amount-cents={r.amountCents}
         data-reward-qty={r.rewardQty ?? 0}
         data-edited={r.edited ? '1' : undefined}
         data-sell-first={r.sellFirst ? '1' : undefined}
@@ -490,6 +580,15 @@ export function OrdersPage({
             {(r.rewardQty ?? 0) > 0 && <span className="tiny" data-testid="suggestion-profit-reward">含奖励 {qty(r.rewardQty)} 股</span>}
           </div>
         </div>
+        <OrderFacts
+          amountLabel="预计所需"
+          amountCents={r.amountCents}
+          amountTestId="buy-expected-amount"
+          progress={singleBuyProgress(r)}
+          progressTestId="buy-progress"
+          change={planChangeText(r, Boolean(r.edited))}
+          changeTestId="buy-plan-change"
+        />
         {r.legacyPlanConflict && <Tag size="small" color="app-orange">旧改单身份有歧义，请分别重设</Tag>}
         <div className="acts">
           <SourceDetails link={link} goTrades={goTrades} compact />
@@ -577,6 +676,7 @@ export function OrdersPage({
         key={`s-${r.key}`}
         className={`line order-row pending-sell ${link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
         data-row={r.anchorRow}
+        data-amount-cents={r.amountCents}
         data-chain-open={chainOpen ? '1' : undefined}
         data-merge-group={r.merged ? r.key : undefined}
         onClick={(e) => {
@@ -592,6 +692,15 @@ export function OrdersPage({
             预期 {signedMoney(r.expectProfitCents)}
           </strong>
         </div>
+        <OrderFacts
+          amountLabel="预计卖出"
+          amountCents={r.amountCents}
+          amountTestId="sell-expected-amount"
+          progress={sellProgress(r)}
+          progressTestId="sell-progress"
+          change={planChangeText(r, r.planPriceCents != null)}
+          changeTestId="sell-plan-change"
+        />
         <div className="acts">
           <SourceDetails link={link} goTrades={goTrades} compact />
           <Button
@@ -833,7 +942,7 @@ export function OrdersPage({
       <Card>
         <div className="empty-box">
           <strong>没有启用的股票</strong>
-          去「管理 · 股票」打开启用开关，或先导入数据。
+          去「我的 → 股票与资金 → 股票设置」打开启用开关，或先导入数据。
         </div>
       </Card>
     )
@@ -962,7 +1071,7 @@ export function OrdersPage({
       </div>
 
       <Card data-testid="should-sell-card">
-        <OrderHeading title="应该卖出" color="app-orange" rows={sellShown} />
+        <OrderHeading title="应该卖出" color="app-orange" rows={sellShown} amountLabel="预计卖出总额" amountTestId="sell-total" />
         {sellShown.length === 0 ? (
           <div className="empty-box">
             今日没有可挂的卖单
@@ -981,7 +1090,12 @@ export function OrdersPage({
 
       {/* 3. 应该买入：保留原欠股账务，推荐只展示最低持仓成本以下的日内档位。 */}
       <Card data-testid="must-buy-card">
-        <OrderHeading title="应该买入" color="app-red" rows={mustToday} />
+        <OrderHeading title="应该买入" color="app-red" rows={mustToday} amountLabel="预计所需资金" amountTestId="must-buy-total" />
+        <div className="order-guidance tiny muted" data-testid="buy-guidance">
+          <span>{buyRangeText}</span>
+          {buyWindow.referenceCents !== null && <span>最低持仓成本 {price(buyWindow.referenceCents)} 元</span>}
+          {buyFilterText && <span>{buyFilterText}</span>}
+        </div>
         {mustToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
@@ -1012,7 +1126,7 @@ export function OrdersPage({
 
       {/* 4. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
       <Card data-testid="bonus-card">
-        <OrderHeading title="锦上添花" color="app-blue" rows={bonusToday} />
+        <OrderHeading title="锦上添花" color="app-blue" rows={bonusToday} amountLabel="预计所需总额" amountTestId="bonus-total" />
         {bonusToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('bonus')}</div>
         ) : (

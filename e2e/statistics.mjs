@@ -152,6 +152,11 @@ try {
   check('正常先买后卖盈利50元进入统计，未回补先卖单不出现', statistics.events.length === 1 && statistics.events[0].kind === 'sale' && statistics.events[0].profitCents === 5000 && statistics.pendingRebuyCount === 1, statistics)
   check('先卖单默认低位回本并自动关联完整高位500股', await run(`testApp.ledger.orders.find(order=>order.sourceRow===root)?.strategyMode==='repair'&&testApp.ledger.effectiveHedges.some(link=>link.sellRow===root&&link.items.some(item=>item.row===high&&item.qty===500))`))
   check('高买低卖亏损保留总账和链，不进入日历收益', await run(`testApp.ledger.totals.profitCents===-145000&&testApp.ledger.repairChains.some(chain=>chain.lossCents===-150000)&&document.querySelector('[data-testid=stats-calendar]').textContent.includes('尚未全部回补')&&!document.querySelector('[data-testid=stats-calendar]').textContent.includes('-1,500')`))
+  await click('[data-testid=stats-pending-rebuy]')
+  await until(`!!document.querySelector('#statistics-root [data-row="'+root+'"]')`)
+  check('待回补告警可点击并定位到对应未完成卖出记录', await run(`lastTradesQuery?.stock==='T'&&!!lastTradesQuery?.id&&lastTradesQuery?.showDone===true`))
+  await act('showStatistics()')
+  await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   await act(`window.order=testApp.ledger.orders.find(item=>item.sourceRow===root);
     await testApp.recordBuySuggestion([{kind:'order',id:order.id,row:root,qty:200}],200,500,'2026-09-20')`)
   statistics = await run('statistics()')
@@ -165,6 +170,10 @@ try {
   // V9.72：日历默认回今天；下面的历史数据校验先翻到数据所在月份（2026-10）
   await goCalendar202610()
   check('日历年月累计、月度列表和趋势均显示900元', await run(`document.querySelector('[data-stat-year="2026"]').textContent.includes('900.00')&&document.querySelector('[data-stat-month-total="2026-10"]').textContent.includes('900.00')&&document.querySelector('[data-stat-month="2026-10"]').textContent.includes('900.00')&&document.querySelector('[data-testid=profit-trend] .trend-col').title.includes('900.00')`))
+  check('翻月后选中日期同步到目标月首个有数据日',
+    await run(`document.querySelector('[data-testid=cal-selected-day]')?.dataset.selectedDay==='2026-10-07'`),
+    await run(`document.querySelector('[data-testid=cal-selected-day]')?.dataset.selectedDay`))
+  check('总账与网格收益口径常驻说明，避免误读为可相加', await run(`document.querySelector('[data-testid=stats-total-basis]').textContent.includes('真实台账口径')&&document.querySelector('[data-testid=stats-monthly-basis]').textContent.includes('仅统计已实现的网格单收益')`))
   check('原8月卖出日与9月部分回补日不产生统计事件', statistics.events.every(event => event.date !== '2026-08-25' && event.date !== '2026-09-20') && await run(`!document.querySelector('[data-stat-month="2026-08"]')&&!document.querySelector('[data-stat-month="2026-09"]')`))
   await click('[data-testid=stats-calendar] [data-date="2026-10-07"]')
   check('完成日明细分别显示普通卖出与回补完成，不混用方向与成本', await run(`document.querySelector('[data-stat-kind=sale]').textContent.includes('卖出')&&document.querySelector('[data-stat-kind=sale]').textContent.includes('买入成本')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('回补完成')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('实际买回均价 5.30')&&document.querySelector('[data-stat-kind=rebuy]').textContent.includes('原卖出日 2026-08-25')`))
@@ -219,7 +228,7 @@ try {
   check('底仓做T部分回补即按卖出日统计已买回份额的做T价差', partialEvent?.date === '2026-10-20' && partialEvent?.qty === 400 && partialEvent?.profitCents === 200000 && statistics.pendingRebuyCount === 0, JSON.stringify(partialEvent))
   // V9.80：格子第三行改为当日卖出已回补得到的做T盈利（金额格式与常规订单一致）
   await click('[data-testid=stats-calendar] [data-date="2026-10-20"]')
-  check('部分回补时日历格展示合并盈利与做T已回补盈利', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='+2000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+2000'`))
+  check('部分回补时日历格展示合并盈利与已包含的做T盈利', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='含T +2000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+2000'`))
   check('部分回补在主行列明本次回补 400 股', await run(`document.querySelector('[data-stat-kind=baseT] .t1')?.textContent.includes('× 400')`))
   await act(`await testApp.recordRebuy(testApp.ledger.orders.find(o=>o.sourceRow===baseRoot),600,500,0)`)
   statistics = await run('statistics()')
@@ -231,7 +240,7 @@ try {
   await act('showStatistics()')
   await until(`!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   await click('[data-testid=stats-calendar] [data-date="2026-10-20"]')
-  check('全部回补后日历格展示两笔做T盈利合计（V9.80）', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='+5000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+5000'`))
+  check('全部回补后日历格展示两笔做T盈利合计并标明已含在总额中', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent==='含T +5000'&&document.querySelector('[data-testid=stats-calendar] .cal-day-stat .amt')?.textContent==='+5000'`))
   const calendarLayout = await run(`(() => {
     const rows = [...document.querySelectorAll('[data-testid="stats-calendar"] .cal-day-stat')].map(stat => {
       const bar = stat.closest('[class*="animal-event-"]') ?? stat.closest('.ant-picker-calendar-date-content')
@@ -258,6 +267,7 @@ try {
     row.parts.every((part, index) => index === 0 || part.top >= row.parts[index - 1].bottom) &&
     row.fullyVisible
   ), calendarLayout)
+  check('做T第三行标明已包含在上方累计金额中', await run(`document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.textContent.startsWith('含T ')&&document.querySelector('[data-testid=stats-calendar] [data-testid="cal-base-t"]')?.title.includes('已包含在上方累计金额中')&&!document.querySelector('[data-testid=stats-basis]').open&&document.querySelector('[data-testid=stats-basis]').textContent.includes('已经包含在最上方总额中')`))
   check('日历明细显示逐笔底仓做T记录与做T买回均价', await run(`document.querySelectorAll('[data-stat-kind=baseT]').length===2&&document.querySelector('[data-stat-kind=baseT]').textContent.includes('底仓做T')&&document.querySelector('[data-stat-kind=baseT]').textContent.includes('做T买回均价 5.00')&&!document.querySelector('[data-stat-kind=baseT]').textContent.includes('卖出金额')`))
   await click('[data-stat-kind=baseT]')
   await until(`!!document.querySelector('#statistics-root [data-row="'+baseRoot+'"]')`)

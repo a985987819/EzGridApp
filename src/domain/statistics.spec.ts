@@ -50,7 +50,9 @@ describe('统计日历的网格表现口径', () => {
       expect(ledger.orders[0].strategyMode).toBe('repair')
       expect(ledger.effectiveHedges[0].items).toEqual([{ row: 2, qty: 500 }])
       expect(ledger.totals.profitCents).toBe(-150000)
-      expect(statistics).toMatchObject({ events: [], daily: [], monthly: [], pendingRebuyCount: 1 })
+      expect(statistics).toMatchObject({
+        events: [], daily: [], monthly: [], pendingRebuyCount: 1, pendingRebuyRows: [3],
+      })
     }
   })
 
@@ -219,11 +221,30 @@ describe('统计日历的网格表现口径', () => {
     const real = ledger.sells.find(s => s.sourceRow === 3)!
     const fills = real.actualRebuyFills!
     const badPrice = { sells: [{ ...real, actualRebuyFills: fills.map(f => ({ ...f, priceCents: null })) }], lots: ledger.lots }
-    expect(buildTradingStatistics(badPrice, records)).toMatchObject({ events: [], unpricedCount: 1, pendingRebuyCount: 0 })
+    expect(buildTradingStatistics(badPrice, records)).toMatchObject({
+      events: [], unpricedCount: 1, pendingRebuyCount: 0, unpricedRows: [3],
+    })
     const missingDate = { sells: [{ ...real, actualRebuyFills: fills.map(f => ({ ...f, date: null })) }], lots: ledger.lots }
     const statistics = buildTradingStatistics(missingDate, records)
     expect(statistics.events).toMatchObject([{ date: null, originalSoldAt: '2026-01-15', profitCents: 100000 }])
     expect(statistics.monthly).toMatchObject([{ month: '未填日期', dateMissing: true, profitCents: 100000 }])
+  })
+
+  it('同一来源的多个待核价子单都计入数量，但页面定位只保留一个来源行', () => {
+    const records = [high, root]
+    const marker = { id: 'grid-mode:3', lotId: 'lot:3', qty: 0, priceCents: 700, at: 1,
+      strategy: { mode: 'baseT' as const, sellRow: 3, rebuyPriceCents: 500, nextSellPriceCents: 700, groupId: 'grid-mode:3' } }
+    const { ledger } = project(records, { extraTargets: [marker], executions: [
+      execution('e1', 3, 200, 500, '2026-01-31'), execution('e2', 3, 300, 550, '2026-02-01'),
+    ] })
+    const real = ledger.sells.find(s => s.sourceRow === 3)!
+    const badPrices = {
+      sells: [{ ...real, actualRebuyFills: real.actualRebuyFills!.map(fill => ({ ...fill, priceCents: null })) }],
+      lots: ledger.lots,
+    }
+    expect(buildTradingStatistics(badPrices, records)).toMatchObject({
+      events: [], unpricedCount: 2, unpricedRows: [3],
+    })
   })
 
   it('多张先卖单竞争独立真实买回来源，500股只完成一张，不重复使用来源', () => {

@@ -62,13 +62,14 @@ try {
     const React=(await import(main.match(new RegExp('from "([^"]*deps.react[.]js[^"]*)"'))[1])).default
     const {createRoot}=(await import(main.match(new RegExp('from "([^"]*deps.react-dom_client[.]js[^"]*)"'))[1])).default
     const source=await(await fetch('/src/pages/OrdersPage.tsx')).text(),storeUrl=source.match(/from "([^"]*store.useApp[^"]*)"/)[1]
-    const {AppProvider,useApp}=await import(storeUrl),{OrdersPage}=await import('/src/pages/OrdersPage.tsx')
+    const {AppProvider,useApp}=await import(storeUrl),{OrdersPage,buyOrderProgressText}=await import('/src/pages/OrdersPage.tsx')
     const {mergeTargetRows}=await import('/src/domain/merge.ts')
     const {buildBuySuggestions,consumedNextRounds}=await import('/src/domain/suggestions.ts')
     const {buildNextRoundBuyRows}=await import('/src/domain/buyBoard.ts')
     document.getElementById('root').style.display='none';const el=document.createElement('div');el.id='original-orders-test';document.body.appendChild(el)
     function Probe(){const a=useApp();window.testApp=a;window.currentBuys=()=>buildBuySuggestions(a.ledger.buySplits,buildNextRoundBuyRows({...a.ledger,merges:a.merges,consumed:consumedNextRounds(a.records)}),a.plans);window.currentSells=()=>mergeTargetRows({...a.ledger,merges:a.merges,plans:a.plans});return a.ready?React.createElement(OrdersPage,{goTrades:()=>{}}):null}
     createRoot(el).render(React.createElement(AppProvider,null,React.createElement(Probe)))
+    window.buyOrderProgressText=buyOrderProgressText
     window.readOrder = selector => {
       const row = document.querySelector(selector)
       if (!row) return null
@@ -78,6 +79,9 @@ try {
         text: row.innerText,
         profit: profit?.textContent,
         bold: profit && Number(getComputedStyle(profit).fontWeight) >= 700,
+        amount: row.querySelector('[data-testid$="-expected-amount"]')?.textContent.trim(),
+        progress: row.querySelector('[data-testid$="-progress"]')?.textContent.trim(),
+        change: row.querySelector('[data-testid$="-plan-change"]')?.textContent.trim(),
         summary: row.querySelector('summary')?.textContent,
       }
     }
@@ -88,18 +92,27 @@ try {
   await act(`window.buyRoot=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});window.sellLot=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'6',qty:'500',targetPrice:'7'})`)
   const buySelector = '[data-testid=buy-suggestion][data-price="500"]'
   let value = await run(`readOrder(${JSON.stringify(buySelector)})`)
-  check('买单主行只有当前价量，保留明细入口', value?.main === '买 5.00 × 500' && !/¥|原推荐|第 [0-9]+ 笔/.test(value.text) && value.summary === '1 笔明细', value)
+  check('买单主行显示当前价量、预计所需和本单进度', value?.main === '买 5.00 × 500' && value.amount === '预计所需 ¥2,500.00' && value.progress === '本次计划 500 股 · 本单累计已补 0 / 计划 500 股 · 尚欠 500 股' && value.summary === '1 笔明细', value)
+  const rewardProgress = await run(`buyOrderProgressText(100,{baseQty:500,rewardQty:200,execQty:600,doneRewardQty:100,remainingQty:100})`)
+  check('含奖励买单把基础、奖励与计划剩余分开显示且数量闭合',
+    rewardProgress === '本次计划 100 股 · 本单累计已补 600 / 计划 700 股（基础 500 / 500 股，奖励 100 / 200 股） · 尚欠 100 股', rewardProgress)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
-  check('卖单主行突出价量和加粗的预期盈利', value?.main === '卖 7.00 × 500' && value.bold && value.profit.includes('+¥500.00') && !/3,500|原推荐|第 [0-9]+ 笔/.test(value.text), value)
-  check('三组卡头没有总金额，卖单不重复列合计', await run(`
-    [...document.querySelectorAll('#original-orders-test .sec-head')].every(h => !h.innerText.includes('¥')) &&
-    !document.querySelector('[data-testid=should-sell-card]').innerText.includes('合计')
+  check('卖单主行显示价量、预计卖出、批次进度和加粗预期盈利', value?.main === '卖 7.00 × 500' && value.bold && value.amount === '预计卖出 ¥3,500.00' && value.progress === '本次计划 500 股 · 批次累计已卖 0 / 500 股 · 剩余 500 股' && value.profit.includes('+¥500.00'), value)
+  check('三组卡头直接显示预计合计金额', await run(`
+    document.querySelector('[data-testid=sell-total]')?.textContent.trim() === '预计卖出总额 ¥3,500.00' &&
+    document.querySelector('[data-testid=must-buy-total]')?.textContent.trim() === '预计所需资金 ¥2,500.00'
+  `))
+  check('买入资格、成本限制和筛除数量常驻显示', await run(`
+    (() => {
+      const text = document.querySelector('[data-testid=buy-guidance]')?.innerText ?? ''
+      return text.includes('今日可选买价 4.00～5.99 元') && text.includes('最低持仓成本 6.00 元') && text.includes('本组当前可选 1 档')
+    })()
   `))
   await act(`window.originalRecords=JSON.stringify(testApp.records);await testApp.savePlans('buy',[{key:currentBuys().find(row=>row.sources.some(source=>source.row===buyRoot)).key,priceCents:480,qty:200}]);await testApp.savePlans('sell',[{key:currentSells().find(row=>row.lotRows.includes(sellLot)).key,priceCents:720,qty:200}])`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="480"]')`)
-  check('买单只显示改单后的4.80×200和改单标记', value?.main === '买 4.80 × 200' && value.text.includes('已改单') && !/¥|原推荐/.test(value.text), value)
+  check('买单显示改单后的金额和完整前后对比', value?.main === '买 4.80 × 200' && value.text.includes('已改单') && value.amount === '预计所需 ¥960.00' && value.change === '改单前 原均价 5.00 × 500 股 / ¥2,500.00 → 现 4.80 × 200 股 / ¥960.00', value)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
-  check('卖单改价减量后按当前价量显示预期盈利', value?.main === '卖 7.20 × 200' && value.profit.includes('+¥240.00') && !/1,440|原推荐|计划 7.20/.test(value.text), value)
+  check('卖单改价减量后显示当前盈利、金额和前后对比', value?.main === '卖 7.20 × 200' && value.profit.includes('+¥240.00') && value.amount === '预计卖出 ¥1,440.00' && value.change === '改单前 原均价 7.00 × 500 股 / ¥3,500.00 → 现 7.20 × 200 股 / ¥1,440.00', value)
   check('原始交易记录未改', await run('JSON.stringify(testApp.records)===originalRecords'))
   await run(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedOrders=text}}});window.csvBlobs=[];URL.createObjectURL=blob=>{csvBlobs.push(blob);return 'blob:order-original-test'};HTMLAnchorElement.prototype.click=function(){}`)
   await run(`(()=>{const buttons=[...document.querySelectorAll('#original-orders-test button')];buttons.find(button=>button.textContent.trim()==='复制').click();buttons.find(button=>button.textContent.trim()==='CSV').click()})()`)
@@ -111,18 +124,18 @@ try {
   await run(`(()=>{const modal=document.querySelector('[role=dialog]');[...modal.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`);await pause(250)
   await act(`await testApp.recordLotSales([{lotId:'lot:'+sellLot,qty:100}],100,720,'2026-10-22')`)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
-  check('部分卖出100后仍按剩余计划量展示', value?.main === '卖 7.20 × 200' && !value.text.includes('原推荐'), value)
+  check('部分卖出100后仍按剩余计划量并更新批次进度', value?.main === '卖 7.20 × 200' && value.progress.includes('批次累计已卖 100 / 500 股 · 剩余 400 股'), value)
   await act(`const order=testApp.ledger.orders.find(row=>row.sourceRow===buyRoot);await testApp.recordBuySuggestion([{kind:'order',id:order.id,row:buyRoot,qty:100}],100,480,'2026-10-23')`)
   // 新增4.80实际库存后，同价推荐被既有最低成本规则过滤；再明确调低未成交计划以核对剩余参考。
   await act(`await testApp.savePlans('buy',[{key:currentBuys().find(row=>row.sources.some(source=>source.row===buyRoot)).key,priceCents:470,qty:200}])`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="470"]')`)
-  check('部分回补后只显示调整后的剩余计划', value?.main === '买 4.70 × 200' && !/原推荐|¥/.test(value.text), value)
+  check('部分回补后显示调整计划及累计已补、尚欠', value?.main === '买 4.70 × 200' && value.progress === '本次计划 200 股 · 本单累计已补 100 / 计划 500 股 · 尚欠 400 股' && value.change.includes('→ 现 4.70 × 200 股'), value)
   await shotRow('original-buy-390', '[data-testid=buy-suggestion][data-price="470"]')
   await reset()
   await act(`window.rootA=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});window.rootB=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-22',price:'7.1',qty:'300',rebuyPrice:'5.5'})`)
   await act(`await testApp.savePlans('buy',currentBuys().map(row=>({key:row.key,priceCents:480,qty:row.sources.some(source=>source.row===rootA)?200:100})))`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="480"]')`)
-  check('不同原价买单撞价合并，只显示当前合计300股', value?.main === '买 4.80 × 300' && value.summary === '2 笔明细' && !value.text.includes('¥'), value)
+  check('不同原价买单撞价合并后显示当前合计和原均价参考', value?.main === '买 4.80 × 300' && value.summary === '2 笔明细' && value.amount === '预计所需 ¥1,440.00' && value.change.includes('原均价 5.19 × 800 股 / ¥4,150.00') && value.change.includes('现 4.80 × 300 股 / ¥1,440.00'), value)
   await click('[data-testid=buy-suggestion][data-price="480"] summary')
   check('买单展开后可从两笔来源分别跳转', await run(`document.querySelectorAll('[data-price="480"] details[open] button:enabled').length===2`))
   await reset()
@@ -144,7 +157,8 @@ try {
   await act(`window.outRoot=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});testApp.patchOrdersSession({stockName:'T',closes:{T:'6'},confirmedCents:{T:600},overrides:{T:{down:600,up:800}}})`)
   await run(`document.querySelector('[data-testid=must-out]').open=true`)
   value = await run(`readOrder('[data-testid=must-out] [data-testid=buy-suggestion]')`)
-  check('区间外买档沿用精简布局', value?.main === '买 5.00 × 500' && !/原推荐|¥/.test(value.text), value)
+  check('区间外买档也保留预计金额和进度', value?.main === '买 5.00 × 500' && value.amount === '预计所需 ¥2,500.00' && value.progress.includes('尚欠 500 股'), value)
+  check('区间外筛除档数直接显示在买入组', await run(`document.querySelector('[data-testid=buy-guidance]')?.innerText.includes('本组已筛除 1 档（低于成本 0 档 · 区间外 1 档）')`))
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true })
   await pause(250)
   check('320px明细入口和按钮同行且无横向溢出', await run(`(() => {

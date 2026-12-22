@@ -350,6 +350,7 @@ button { font-family: inherit; }
 .metrics .s { font-size: 10.5px; color: var(--animal-text-color-secondary, #9f927d); }
 
 .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; text-align: center; }
 .grid-4 .k { font-size: 10.5px; color: var(--animal-text-color-secondary, #9f927d); }
 .grid-4 .v { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -487,6 +488,21 @@ button { font-family: inherit; }
 .order-main .t1 { margin-right: auto; font-size: 17px; font-weight: 700; }
 .order-main .tag-row { justify-content: flex-end; }
 .order-profit { margin-left: auto; font-size: 15px; font-weight: 700; }
+.order-heading .sec-head { margin-bottom: 4px; }
+.order-head-total { margin-bottom: 8px; font-size: 13px; font-weight: 700; }
+.order-facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 4px; line-height: 1.35; }
+.order-facts > span { min-width: 0; overflow-wrap: anywhere; }
+.order-facts .order-change { flex-basis: 100%; }
+.order-guidance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border-left: 3px solid var(--buy, #2f6fd6);
+  border-radius: 0 6px 6px 0;
+  background: var(--head-bg);
+}
 .order-row .acts { float: right; display: flex; gap: 4px; }
 .order-row .acts button { min-height: 32px; padding-inline: 10px; }
 .order-row .acts [data-action="view-sources"] { padding-inline: 6px; }
@@ -1115,6 +1131,8 @@ button { font-family: inherit; }
 .stats-page .line strong { white-space: nowrap; font-size: 14px; }
 .stat-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 8px; }
 .stat-warnings { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 8px; }
+.stat-warning { border: 0; padding: 0; background: none; color: var(--up); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.stat-scope { margin: -1px 0 8px; }
 .stats-page .stat-link {
   width: 100%;
   border: 0;
@@ -1441,6 +1459,44 @@ button { font-family: inherit; }
 .trades-title p { white-space: nowrap; }
 .trade-export-actions { padding: 4px 0 10px; }
 .trades-filters .trade-quick { margin-top: 0; align-items: center; }
+
+.overview-action-metrics { text-align: center; }
+.overview-action-metrics .v { font-size: 13px; white-space: nowrap; }
+.overview-action-metrics .s { margin-top: 2px; font-size: 10.5px; color: var(--animal-text-color-secondary, #9f927d); }
+.overview-plan-metrics { text-align: center; }
+.overview-plan-metrics .v { font-size: 14px; white-space: nowrap; }
+
+.ledger-health {
+  margin: 0 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 9px;
+  background: var(--head-bg);
+}
+.ledger-health.is-failed { border-color: var(--up); background: rgba(210, 85, 68, 0.08); }
+.ledger-health > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+.ledger-health > summary::-webkit-details-marker { display: none; }
+.ledger-health > summary > span { font-size: 11px; color: var(--animal-text-color-secondary, #806f5c); }
+.ledger-health-body { margin-top: 8px; }
+.ledger-health-warning { margin: 0 0 6px; color: var(--up); font-size: 12px; font-weight: 600; }
+.ledger-health-alert {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--up);
+  border-radius: 10px;
+  background: rgba(210, 85, 68, 0.08);
+}
+.ledger-health-alert > strong { display: block; color: var(--up); }
+.ledger-health-alert > p { margin: 3px 0 6px; font-size: 12px; }
+.ledger-health-alert > details > summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.ledger-health-alert > details > div { margin-top: 8px; }
 .trade-quick label { margin-left: auto; gap: 5px; font-size: 12px; }
 .filter-chips.scroll.sort-chips { margin-top: -4px; padding-bottom: 0; }
 .sort-chips .filter-chip { justify-content: center; padding-inline: 8px; }
@@ -1879,8 +1935,9 @@ button { font-family: inherit; }
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  font-size: 0.95em;
+  font-size: 0.9em;
   line-height: 1.05;
+  letter-spacing: -0.2px;
 }
 .cal-day-stat { font-size: 9px; letter-spacing: -0.1px; }
 .cal-day-stat .amt { font-weight: 400; }
