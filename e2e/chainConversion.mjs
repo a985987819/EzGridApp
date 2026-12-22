@@ -4,8 +4,8 @@ import { openBrowser } from './lib/browser.mjs'
 const base = (process.argv[2] ?? 'http://127.0.0.1:5173').replace(/\/+$/, '')
 const browser = await openBrowser({ name: 'grid-chain-conversion' })
 let passed = 0
-const check = (label, condition) => {
-  assert(condition, label)
+const check = (label, condition, detail) => {
+  assert(condition, `${label}${detail ? `: ${detail}` : ''}`)
   passed++
   console.log(`  PASS ${label}`)
 }
@@ -106,9 +106,40 @@ try {
   await until(`document.querySelector('[data-action="hide-done"][aria-pressed="true"]')?.textContent.includes('1')`)
   check('已转换的完成行默认收起', await evaluate(`!document.querySelector('.trade-item[data-row="${saleRow}"]')`))
   await click('[data-action="hide-done"]')
+  await until(`document.querySelector('.trade-item[data-row="${saleRow}"]')`)
+  const convertedDisplay = await evaluate(`(() => {
+    const row = document.querySelector('.trade-item[data-row="${saleRow}"]')
+    const profit = row?.querySelector('.profit')
+    const total = document.querySelector('[data-testid="trades-profit-total"]')
+    return {
+      rows: [...document.querySelectorAll('.trade-item')].map(item => ({
+        row: item.dataset.row,
+        kind: item.dataset.kind,
+        profit: item.querySelector('.profit')?.textContent?.trim(),
+        basis: item.querySelector('.profit')?.dataset.profitBasis,
+      })),
+      rowProfit: profit?.textContent?.trim(),
+      basis: profit?.dataset.profitBasis,
+      total: total?.textContent?.replace(/\\s+/g, ' ').trim(),
+    }
+  })()`)
+  check('转换行显示转换价差，底部累计等于当前可见两行之和',
+    convertedDisplay.rowProfit === '+¥2,600.00' && convertedDisplay.basis === 'converted' &&
+    convertedDisplay.rows.some(item => item.row === String(saleRow) && item.profit === '+¥2,600.00' && item.basis === 'converted') &&
+    convertedDisplay.rows.some(item => item.profit === '¥-2,200.00') &&
+    convertedDisplay.total?.includes('累计盈利 ¥400.00'), JSON.stringify(convertedDisplay))
   await click(`[data-row="${saleRow}"]`)
   await until(`document.querySelector('[data-testid="chain-converted"]')`)
   check('刷新后保留转换结果与完成徽标', await evaluate(`document.querySelector('[data-row="${saleRow}"] [data-testid="trade-done"]') !== null`))
+  const convertedDrawer = await evaluate(`(() => {
+    const basis = document.querySelector('[data-testid="trade-profit-basis"]')
+    const groups = [...document.querySelectorAll('[data-testid="trade-data-group"]')]
+      .map(group => group.innerText.replace(/\\s+/g, ''))
+    return { basis: basis?.dataset.profitBasis, text: basis?.textContent, groups }
+  })()`)
+  check('转换详情标明累计盈利口径，成交组与行累计同为2600元',
+    convertedDrawer.basis === 'converted' && convertedDrawer.text?.includes('回本链转入价差') &&
+    convertedDrawer.groups.length === 1 && convertedDrawer.groups[0].includes('累计盈利+¥2,600.00'), JSON.stringify(convertedDrawer))
   await mountProbe()
   const followUp = await run(`
     const app = window.conversionApp

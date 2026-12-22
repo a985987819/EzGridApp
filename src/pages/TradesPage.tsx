@@ -47,6 +47,7 @@ import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecMo
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, type GridMode } from '../domain/gridStrategy'
 import { TRADE_KIND_LABEL, resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
+import { resolveTradeDisplayProfit, sumTradeDisplayProfit } from '../domain/tradeDisplayProfit'
 
 const TRADE_KINDS = Object.keys(TRADE_KIND_LABEL) as TradeKind[]
 
@@ -341,17 +342,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const convertedRows = useMemo(() => {
     const sources = new Map<number, ChainToBaseTConversion[]>()
     const sales = new Map<number, { qty: number; profitCents: number }>()
+    const sellProfits = new Map<string, number>()
     for (const conversion of ledger.chainConversions) {
       for (const row of conversionSourceRows(conversion)) sources.set(row, [...(sources.get(row) ?? []), conversion])
       for (const pair of conversion.pairs) {
-        const row = conversion.sellSlices[pair.sellIdx].sourceRow
+        const slice = conversion.sellSlices[pair.sellIdx]
+        const row = slice.sourceRow
         const summary = sales.get(row) ?? { qty: 0, profitCents: 0 }
         summary.qty += pair.qty
         summary.profitCents += pair.profitCents
         sales.set(row, summary)
+        sellProfits.set(slice.sellId, (sellProfits.get(slice.sellId) ?? 0) + pair.profitCents)
       }
     }
-    return { sources, sales }
+    return { sources, sales, sellProfits }
   }, [ledger.chainConversions])
   /** V9.46 回本链：高位批次行号 → 那条链（用于行上标签 + 抽屉里的进度卡） */
   const repairByAnchor = useMemo(
@@ -550,7 +554,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   /** 排序后的可见列表（S3：录入顺序 / 买入日期 / 卖出日期 / 盈利，各升降一档） */
   const visible = useMemo(() => {
     const arr = [...filtered]
-    const profitOf = (r: Row) => r.sell?.profitCents ?? 0
+    const profitOf = (r: Row) => resolveTradeDisplayProfit(r, {
+      convertedProfitCents: convertedRows.sales.get(r.rec.sourceRow)?.profitCents,
+    }).profitCents ?? 0
     const noOf = (r: Row) => recordNo.of(r.rec.sourceRow) ?? 0
     switch (sortBy) {
       case 'rowAsc':
@@ -570,7 +576,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       default:
         return arr.sort((a, b) => noOf(b) - noOf(a))
     }
-  }, [filtered, sortBy, recordNo])
+  }, [filtered, sortBy, recordNo, convertedRows])
 
   /**
    * V9.71：「改过」只在当前内容与新建时不同才显示——
@@ -595,21 +601,21 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const currentBaseT = current !== null && current.sell !== null && currentSellMode === 'baseT'
   const currentBaseTSummary = current?.sell && currentBaseT ? baseTRowSummary(current.sell) : null
   const currentBaseTDone = currentBaseT && current.done
+  const currentProfitDisplay = current === null ? null : resolveTradeDisplayProfit(current, {
+    convertedProfitCents: convertedRows.sales.get(current.rec.sourceRow)?.profitCents,
+  })
   /** V9.105（用户口径）：抽屉「成交数据」按成交组逐行——每组 买入价×买入数量｜卖出价×卖出数量｜累计盈利｜买入日期-卖出日期 */
-  const currentProfitCents = current === null ? null
-    : currentPureT ? currentPureTProfit
-      : currentBaseT ? currentBaseTSummary?.profitCents ?? null
-        : current.sell?.profitCents ?? null
   const tradeDataGroups = current === null ? [] : buildTradeDataGroups({
     sourceRow: current.rec.sourceRow,
     buyPriceCents: current.rec.buyPriceCents,
     buyQty: current.lot?.qty ?? current.rec.buyQtyRaw,
     buyDate: current.lot?.buyDate ?? serialToIso(current.rec.buyDateSerial),
-    profitCents: currentProfitCents,
+    profitCents: currentProfitDisplay?.profitCents ?? null,
     sells: ledger.sells,
-    profitOf: (sell) => currentPureT ? simpleTProfitCents(sell)
-      : currentBaseT ? currentBaseTSummary?.profitCents ?? null
-        : sell.profitCents,
+    profitOf: (sell) => resolveTradeDisplayProfit(
+      { rec: current.rec, lot: current.lot, sell },
+      { convertedProfitCents: convertedRows.sellProfits.get(sell.id) },
+    ).profitCents,
   })
   /** 可切换模式：先卖后买、不是来源批次的子卖出、未删除、未自动判定为单纯做T（已完整买回） */
   const canSwitchMode = current !== null && !current.rec.deletedAt && !current.rec.soldLotId
@@ -864,7 +870,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   }
 
   function exportCsv() {
-    const head = ['序号', 'Excel行号', '股票', '买入日期', '买入价', '买入份额', '已卖', '剩余', '目标售价', '回补价', '卖出日期', '成交价', '实现盈利', '标记', '导出用途（仅供查看，不可导入）']
+    const head = ['序号', 'Excel行号', '股票', '买入日期', '买入价', '买入份额', '已卖', '剩余', '目标售价', '回补价', '卖出日期', '成交价', '原始实现盈利（仅供查看）', '标记', '导出用途（仅供查看，不可导入）']
     const body = visible.map((r) => [
       recordNo.of(r.rec.sourceRow) ?? '',
       r.rec.origin === 'excel' ? r.rec.excelRow ?? r.rec.sourceRow : '',
@@ -884,7 +890,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         .join(' '),
       '查看用；恢复请用完整台账',
     ])
-    void saveTextWithNotice('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8', { description: `${visible.length} 行 · 仅供查看` })
+    void saveTextWithNotice('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8', { description: `${visible.length} 行 · 盈利能力列为原始卖出记录口径，页面合计按展示口径` })
   }
 
   /** 当前筛选仅供查看；账务恢复必须使用包含全部关联的完整台账。 */
@@ -905,7 +911,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       r.rec.earlyBuyPriceCents === null ? null : r.rec.earlyBuyPriceCents / 100,
     ])
     const data = await exportRecordsWorkbook(body, true)
-    await saveBytesWithNotice(`交易明细-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: `${visible.length} 行 · 不包含关联；恢复请用完整台账 Excel` })
+    await saveBytesWithNotice(`交易明细-${todayIso()}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: `${visible.length} 行 · 盈利列沿用原始卖出记录；不包含关联，恢复请用完整台账 Excel` })
   }
 
   async function exportFullExcel() {
@@ -1210,12 +1216,12 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
       ) : (
         visible.map((r) => {
           const conversionSale = convertedRows.sales.get(r.rec.sourceRow)
+          const displayProfit = resolveTradeDisplayProfit(r, { convertedProfitCents: conversionSale?.profitCents })
           const locked = convertedRows.sources.has(r.rec.sourceRow)
           // V9.68：先卖后买已按真实成交买回全部份额 → 单纯做T，不再挂回本链/挂钩标签
           const pureT = r.sell !== null && !locked && isSimpleT(r.rec.sourceRow, ledger)
           // V9.69：显式底仓做T——不挂回本链/高位关联，只显示做T价差或剩余待买
           const isBaseT = r.sell?.strategyMode === 'baseT'
-          const baseTSummary = isBaseT && r.sell ? baseTRowSummary(r.sell) : null
           // V9.30 挂钩状态标签（可点）：先卖后买 → 「裸卖待挂钩」/「已挂钩 · 改挂」，
           // 点一下直接弹绑定面板（不用先开抽屉）；被挂的高位批次 → 「挂钩暂记 · 原目标 x」
           // V9.33：这条挂钩有异常（失效 / 超挂 / 挂不满）→ 标签变红，点进去看红条
@@ -1309,7 +1315,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
               extraTag={conversionSale ? <Tag size="small" variant="soft" color="app-teal">由回本链转入</Tag> : hedgeTag ?? chainTag}
               anim={anim}
               chain={pureT || isBaseT ? undefined : anchorChain ? 'anchor' : memberChain ? (isBranch ? 'branch' : 'member') : undefined}
-              profitCents={conversionSale?.profitCents ?? (isBaseT ? baseTSummary?.profitCents ?? null : undefined)}
+              profitCents={displayProfit.overridesRow ? displayProfit.profitCents : undefined}
+              profitBasis={displayProfit.basis}
+              profitTitle={`${displayProfit.label}：${displayProfit.hint}`}
               edited={editedRows.has(r.rec.sourceRow)}
               kind={kind}
               done={r.done}
@@ -1328,8 +1336,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         })
       )}
 
-      <p className="tiny muted" style={{ textAlign: 'center' }}>
-        共 {visible.length} 笔 · 合计盈利 {money(visible.reduce((a, r) => a + (r.sell?.profitCents ?? 0), 0))}
+      <p className="tiny muted" style={{ textAlign: 'center' }} data-testid="trades-profit-total">
+        共 {visible.length} 笔 · 当前可见行累计盈利 {money(sumTradeDisplayProfit(visible, (r) => convertedRows.sales.get(r.rec.sourceRow)?.profitCents))}
+        {' '}（按各类型展示口径）
         {hiddenStockCount > 0 && stockFilter === 'all' && ` · 已隐藏 ${hiddenStockCount} 只停用股票`}
       </p>
 
@@ -1970,6 +1979,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                   <div className="sec-head sm">
                     <strong>成交数据</strong>
                   </div>
+                  {currentProfitDisplay && (
+                    <p className="tiny muted" data-testid="trade-profit-basis" data-profit-basis={currentProfitDisplay.basis}>
+                      累计盈利口径：{currentProfitDisplay.label}；{currentProfitDisplay.hint}
+                    </p>
+                  )}
                   <div className="trade-data-groups" data-testid="trade-data-groups">
                     {tradeDataGroups.map((g) => (
                       <div className="trade-data-group" data-testid="trade-data-group" data-key={g.key} key={g.key}>

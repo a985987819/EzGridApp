@@ -331,8 +331,10 @@ export async function buildTemplateWorkbook(): Promise<Uint8Array> {
 export async function exportRecordsWorkbook(rows: (string | number | null)[][], viewOnly = false): Promise<Uint8Array> {
   await loadXlsx()
   const wb = XLSX.utils.book_new()
+  const viewHeaders: string[] = [...TEMPLATE_HEADERS]
+  if (viewOnly) viewHeaders[6] = '原始实现盈利（仅供查看）'
   const data = viewOnly
-    ? [[...TEMPLATE_HEADERS, '导出用途（仅供查看，不可导入）'], ...rows.map((r) => [...r, '查看用；恢复请用完整台账'])]
+    ? [[...viewHeaders, '导出用途（仅供查看，不可导入）'], ...rows.map((r) => [...r, '查看用；恢复请用完整台账'])]
     : [[...TEMPLATE_HEADERS], ...rows]
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), '交易记录')
   return XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as Uint8Array

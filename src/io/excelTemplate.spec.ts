@@ -5,7 +5,7 @@
  *   用户导出 → 改 → 再导入的往返不丢数据。
  */
 import { describe, expect, it } from 'vitest'
-import { buildTemplateWorkbook, exportRecordsWorkbook, parseCsvText, parseWorkbook, TEMPLATE_HEADERS } from './parseWorkbook'
+import { buildTemplateWorkbook, exportRecordsWorkbook, loadXlsx, parseCsvText, parseWorkbook, TEMPLATE_HEADERS } from './parseWorkbook'
 import { planImport } from '../domain/importPlan'
 import type { RawRecord } from '../domain/types'
 
@@ -22,6 +22,14 @@ describe('Excel 模板与导出闭环', () => {
   it('查看用明细Excel/CSV拦截导入，防止关联丢失后重复建账', async () => {
     await expect(parseWorkbook(await exportRecordsWorkbook([['T', '2026-10-20', 5, 500, 7, 200, 400, '2026-10-21', 5]], true))).rejects.toThrow('查看用明细')
     await expect(parseCsvText('股票,已卖,导出用途（仅供查看，不可导入）\nT,200,查看用')).rejects.toThrow('完整台账')
+  })
+  it('查看用明细Excel把盈利列标为原始记录口径，避免与页面展示口径混淆', async () => {
+    const buf = await exportRecordsWorkbook([['T', '2026-10-20', 5, 500, 7, 200, 400, '2026-10-21', 5]], true)
+    const XLSX = await loadXlsx()
+    const wb = XLSX.read(buf, { type: 'array' })
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets['交易记录'], { header: 1 }) as unknown[][]
+    expect(rows[0]).toContain('原始实现盈利（仅供查看）')
+    expect(rows[0]).not.toContain('实现盈利')
   })
   it('模板：两个工作表，表头齐全（缺列清单为空），解析出 0 行数据', async () => {
     const buf = await buildTemplateWorkbook()

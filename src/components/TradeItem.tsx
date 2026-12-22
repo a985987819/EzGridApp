@@ -10,6 +10,7 @@ import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
 import type { TradeKind } from '../domain/tradeKind'
 import type { TradeRow } from '../domain/tradeState'
+import type { TradeProfitBasis } from '../domain/tradeDisplayProfit'
 
 
 /** 行上的买入日期（可空） */
@@ -41,6 +42,8 @@ export function TradeItem({
   anim,
   chain,
   profitCents,
+  profitBasis,
+  profitTitle,
   edited,
   kind,
   done,
@@ -65,6 +68,10 @@ export function TradeItem({
   chain?: 'anchor' | 'member' | 'branch'
   /** V9.70：底仓做T 的已实现价差；传 null/数字时覆盖右上角盈利显示（undefined = 用原 sell 盈利） */
   profitCents?: number | null
+  /** 右上角盈利采用哪一类展示口径；同时写入 data 属性，方便核对与回归。 */
+  profitBasis?: TradeProfitBasis
+  /** 盈利口径的简短说明，用于悬停与辅助技术。 */
+  profitTitle?: string
   /** V9.71：是否真的和新建时不同（由 domain/edit 的 editedFromCreation 派生，不再只看 editedAt） */
   edited?: boolean
   /**
@@ -237,7 +244,11 @@ export function TradeItem({
         <span className="name">{rec.stockName}</span>
         <span className="trade-result">
           {done && <span className="trade-done" data-testid="trade-done" role="img" aria-label="已完成" title="已完成">✅</span>}
-          <span className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}>
+          <span
+            className={`profit ${tone(profitCents !== undefined ? profitCents : sell?.profitCents ?? null)}`}
+            data-profit-basis={profitBasis ?? 'raw'}
+            title={profitTitle}
+          >
             {/* V9.33：被全额挂住的裸卖盈利状态——V9.106 起不再写「暂缓」，按回补状态写「待回补 / 已回补」
                 V9.70：底仓做T 用已实现价差覆盖（没有成交时显示 —） */}
             {profitCents !== undefined

@@ -201,6 +201,25 @@ try {
   // 父详情子单列表
   const childList = await evaluate(`[...document.querySelectorAll('[data-base-t-child]')].map(el => el.textContent)`)
   check('父详情显示子单（数量/价格/日期/已完成）', childList.length === 1 && childList[0].includes('400') && childList[0].includes('9.00') && childList[0].includes('2026-10-22') && childList[0].includes('已完成'), JSON.stringify(childList))
+  const partialDisplay = await evaluate(`(() => {
+    const row = document.querySelector('.trade-item[data-row="' + baseRow + '"]')
+    const profit = row?.querySelector('.profit')
+    const total = document.querySelector('[data-testid="trades-profit-total"]')
+    const basis = document.querySelector('[data-testid="trade-profit-basis"]')
+    const group = document.querySelector('[data-testid="trade-data-group"]')
+    return {
+      rowProfit: profit?.textContent?.trim(),
+      rowBasis: profit?.dataset.profitBasis,
+      total: total?.textContent?.replace(/\\s+/g, ' ').trim(),
+      drawerBasis: basis?.dataset.profitBasis,
+      drawerText: basis?.textContent,
+      group: group?.innerText.replace(/\\s+/g, ''),
+    }
+  })()`)
+  check('底仓做T部分回补时行、合计和成交数据统一显示已回补价差',
+    partialDisplay.rowProfit === '+¥400.00' && partialDisplay.rowBasis === 'baseT' &&
+    partialDisplay.total?.includes('累计盈利 ¥400.00') && partialDisplay.drawerBasis === 'baseT' &&
+    partialDisplay.drawerText?.includes('底仓做T盈利') && partialDisplay.group?.includes('累计盈利+¥400.00'), JSON.stringify(partialDisplay))
 
   // 日历：按回补笔数显示，逐笔价差
   const goOct = async () => {
