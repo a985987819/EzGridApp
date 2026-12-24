@@ -23,6 +23,8 @@ describe('管理页操作指南索引', () => {
   it('文档链接留在应用内并保留问题锚点，源码链接不冒充页面', () => {
     expect(resolveDocumentLink('操作边界与核对.md#c01')).toBe('#/manage?section=guide&doc=boundaries&anchor=c01')
     expect(resolveDocumentLink('./完整台账Excel.md')).toBe('#/manage?section=guide&doc=workbook')
+    expect(resolveDocumentLink('主台账云同步.md')).toBe('#/manage?section=guide&doc=grid-sync')
+    expect(documents.find(d=>d.id==='grid-sync')?.body).toContain('合并和离线')
     expect(resolveDocumentLink('../src/domain/chain.ts')).toBeNull()
     expect(resolveDocumentLink('https://example.com')).toBe('https://example.com')
     expect(headingId('C01 自动归属库存')).toBe('c01')

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { BackTop } from './ui/kit'
 import 'animal-island-ui/style'
 import { AppProvider, useApp } from './store/useApp'
+import { usingCloud, watchLedgerSwitch } from './store/sync/replica'
 import { IconChart, IconGear, IconGrid, IconList, IconTag } from './ui/icons'
 import { navigate, navigateManage, parseHash, type Tab, type TradesQuery } from './ui/nav'
 import { transitionView } from './ui/transitions'
@@ -13,6 +14,8 @@ import { SkinGate } from './components/SkinGate'
 import { LedgerHealthAlert } from './components/LedgerHealth'
 import type { OrdersViewPosition } from './pages/OrdersPage'
 import './styles.css'
+
+const SyncSignal = lazy(() => import('./components/SyncSignal'))
 
 /**
  * 2026-11-03 加载优化：五个页面全部按页拆 chunk（仅 App shell / store / domain /
@@ -90,6 +93,8 @@ function Shell() {
     }
   }, [])
   const { ready, ledger, exportBackup, markBackupDelivered } = useApp()
+  const [switched, setSwitched] = useState(false)
+  useEffect(() => watchLedgerSwitch(() => setSwitched(true)), [])
   const retryPage = () => {
     setPages(createPages())
     setPageAttempt(attempt => attempt + 1)
@@ -127,6 +132,12 @@ function Shell() {
   return (
     <div className="app">
       <main ref={mainRef} className="app-main" data-dir={dir}>
+        {switched && <button type="button" className="sync-notice sync-signal" onClick={()=>location.reload()}>
+          另一窗口已切换账本。当前仍显示原账本，保存编辑后点此刷新。
+        </button>}
+        {ready && usingCloud && !switched && <Suspense fallback={null}>
+          <SyncSignal inSettings={route.tab === 'manage' && route.manage?.section === 'sync'} />
+        </Suspense>}
         {route.tab !== 'overview' && <LedgerHealthAlert checks={ledger.checks} />}
         <PageErrorBoundary resetKey={`${JSON.stringify(route)}:${pageAttempt}`} onRetry={retryPage} onBackup={backupAfterError}>
         {!ready ? (

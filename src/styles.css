@@ -2278,6 +2278,11 @@ html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body > .tree-wrap
 .sync-values { font-size: 13px; line-height: 1.6; padding: 0 6px 8px; }
 .sync-values span { color: var(--animal-text-color-secondary); }
 .sync-page details, .sync-page label { min-width: 0; }
+.sync-conflict { min-width: 0; border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px; }
+.sync-conflict legend { max-width: 100%; font-weight: 600; }
+.sync-conflict .row { flex-wrap: wrap; }
+.sync-side { font-size: 13px; }
+.sync-signal { display: block; width: 100%; font-size: 14px; text-align: left; overflow-wrap: anywhere; margin-bottom: 8px; }
 .sync-page summary { cursor: pointer; padding-block: 8px; }
 .sync-page code { user-select: all; font-size: 13px; }
 .sync-notice { margin: 0; padding: 9px; background: var(--block-bg); border-left: 3px solid var(--teal, #13877a); }

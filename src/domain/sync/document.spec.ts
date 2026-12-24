@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { buildManualRecord } from '../manual'
 import { prepareBackup } from '../backup'
-import { content, makeDocument, readDocument, validCode } from './document'
+import { content, identityDraft, makeDocument, readDocument, validCode } from './document'
 
 const uuid = () => crypto.randomUUID()
 function fixture() {
@@ -38,9 +38,19 @@ describe('主台账同步协议', () => {
     expect(() => readDocument({ ...d, snapshot: { ...d.snapshot, schemaVersion: 16 } })).toThrow()
     expect(() => readDocument({ ...d, snapshot: { ...d.snapshot, chainConversions: undefined } })).toThrow()
     expect(() => readDocument({ ...d, identities: {} })).toThrow()
+    expect(() => readDocument({ ...d, snapshot: {...d.snapshot, futureTable:[]} })).toThrow()
     expect(() => readDocument({ ...d, identities: { ...d.identities, 'records:100000': d.identities['stocks:stock:柳工'] } })).toThrow()
     const broken = structuredClone(d)
     broken.snapshot.records[0].buyQtyRaw = -50
     expect(() => readDocument(broken)).toThrow()
+  })
+  it('反复核对及编辑未提交的新增记录时沿用同一个 UUID', () => {
+    const s=fixture(), d=makeDocument(s,null,uuid)
+    const draft=identityDraft(d,null)
+    s.records[0].buyPriceCents=865
+    expect(makeDocument(s,null,uuid,draft).identities).toEqual(d.identities)
+    s.records[0].importKey+=':replaced'
+    expect(makeDocument(s,null,uuid,draft).identities).not.toEqual(d.identities)
+    expect(identityDraft(d,d)).toEqual({})
   })
 })

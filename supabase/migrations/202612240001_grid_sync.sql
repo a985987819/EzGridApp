@@ -86,10 +86,20 @@ begin
     returning hits into n;
   if n>12 then return jsonb_build_object('state','limited'); end if;
   select * into l from ezgrid_private.ledgers where sync_code=p_code for update;
+  -- 没有建账许可的访客不能通过创建接口判断某个同步码是否已用。
+  if p_create and l.owner_id is distinct from uid and
+     not exists(select 1 from ezgrid_private.creation_permits where user_id=uid) then
+    return jsonb_build_object('state','permit');
+  end if;
   if p_create and l.id is null then
     delete from ezgrid_private.creation_permits where user_id=uid;
     if not found then return jsonb_build_object('state','permit'); end if;
-    insert into ezgrid_private.ledgers(sync_code,owner_id) values(p_code,uid) returning * into l;
+    insert into ezgrid_private.ledgers(sync_code,owner_id) values(p_code,uid)
+      on conflict (sync_code) do nothing returning * into l;
+    if not found then
+      insert into ezgrid_private.creation_permits(user_id) values(uid) on conflict do nothing;
+      return jsonb_build_object('state','unavailable');
+    end if;
     insert into public.ezg_heads values(l.id,0);
     insert into ezgrid_private.ledger_devices(ledger_id,user_id,device_name,state) values(l.id,uid,trim(p_name),'active');
   elsif p_create and l.owner_id<>uid then
@@ -162,8 +172,12 @@ begin
     p_document->'protocol' is distinct from '1'::jsonb or p_document->'snapshot'->'schemaVersion' is distinct from '15'::jsonb or
     jsonb_typeof(p_document->'identities') is distinct from 'object' or
     jsonb_typeof(p_document->'snapshot'->'settings'->'deriveSellPrice') is distinct from 'boolean' or
+    ((p_document->'snapshot') - areas - array['schemaVersion','exportedAt','settings']) <> '{}'::jsonb or
+    ((p_document->'snapshot'->'settings')-'deriveSellPrice') <> '{}'::jsonb or
     exists (select 1 from unnest(areas) t
       where jsonb_typeof(p_document->'snapshot'->t) is distinct from 'array') then raise exception 'INVALID_DOCUMENT'; end if;
+  if exists (select 1 from jsonb_each(p_changes) where key not in ('added','edited','deleted','restored','audits','records')
+      or jsonb_typeof(value)<>'number' or value::text !~ '^[0-9]{1,8}$') then raise exception 'INVALID_DOCUMENT'; end if;
   req := sha256(convert_to(jsonb_build_array(p_expected,p_document,p_changes)::text,'UTF8'));
   select * into receipt from ezgrid_private.ledger_changes where ledger_id=p_ledger and command_id=p_command;
   if found then

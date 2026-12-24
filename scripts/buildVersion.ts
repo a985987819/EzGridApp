@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve, relative } from 'node:path'
-import type { Plugin } from 'vite'
+import { loadEnv, type Plugin } from 'vite'
 import project from '../package.json'
 
 export function buildVersion(base: string, mode: string) {
@@ -18,6 +18,9 @@ export function buildVersion(base: string, mode: string) {
   for (const directory of ['src', 'docs', 'public', 'scripts']) collect(directory)
   files.push('index.html', 'vite.config.ts', 'package.json', 'package-lock.json')
   const hash = createHash('sha256').update(`ezgrid-release-v1|${base}|${mode}`)
+  // 同一份源码后续启用或切换主台账服务时，已安装的 PWA 也要识别新构建。
+  const grid = loadEnv(mode, root, 'VITE_GRID_SUPABASE_')
+  hash.update(JSON.stringify([grid.VITE_GRID_SUPABASE_URL ?? '', grid.VITE_GRID_SUPABASE_PUBLISHABLE_KEY ?? '']))
   for (const file of files.sort()) {
     const bytes = readFileSync(resolve(root, file))
     hash.update(relative(root, resolve(root, file)).replaceAll('\\', '/')).update('\0')

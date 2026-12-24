@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { serialToIso } from '../../domain/defaults'
 import { centsToYuan } from '../../domain/money'
+import { deriveBuyQty } from '../../domain/qty'
 import { fieldValue, summarize, type Area, type Change, type Entry, type Item } from '../../domain/sync/diff'
 import { Button } from '../../ui/kit'
 
@@ -18,6 +19,12 @@ const fields: Record<string, string> = {
   externalRef:'凭据号', executionIds:'回补分配', kind:'方向', field:'字段', oldValue:'原值', newValue:'新值',
   id:'编号', entityId:'关联编号', importKey:'导入标记', payload:'凭据原文', strategy:'策略', fileName:'文件名',
   soldLotId:'来源批次', nextRoundOfRow:'上一轮卖出行', strategyMode:'策略模式', lotId:'批次编号', refId:'挂单来源',
+  qtyNeedsDerive:'按金额推算股数', targetNeedsDerive:'按间隔推算卖价', origin:'录入方式', excelRow:'原始行号',
+  soldTargetId:'卖出来源档', batchId:'导入批次', sellExecId:'来源卖出', orderId:'回补单', buyTargetId:'买入来源档',
+  rebuyPriceSource:'回补价来源', profitRewardQty:'盈利奖励股数', profitRewardGroupKey:'奖励价组', groupKeyAtExecution:'成交价组',
+  stockId:'股票编号', anchorRow:'锚点行号', memberRows:'成员行号', rows:'关联行号', closedAt:'结束时间',
+  importedAt:'导入时间', items:'分配明细', chainId:'回本链', sellSlices:'卖出配对', buySlices:'买入配对', hedges:'挂钩分配',
+  entity:'对象', source:'来源', customLimitPct:'自定义涨跌幅',
 }
 const actions = {added:'新增',edited:'修改',deleted:'删除',restored:'恢复'}
 export function describeSummary(s: Record<string, number>) {
@@ -35,6 +42,21 @@ export function describeEntry(e: Pick<Entry,'table'|'item'>) {
   if ('stockName' in row) return `${row.stockName} · ${title} ${row.id.slice(-8)}`
   return 'id' in row ? `${title} · ${row.id}` : title
 }
+export function TradeSummary({ item }: {item:Item}) {
+  const line = (side:string,date:string|null,price:number|null,qty:number|null) => <div>
+    {date || '日期待核对'} · {side} {qty ?? '—'} 股 · {price === null ? '价格待核对' : centsToYuan(price)+' 元'}
+  </div>
+  if ('sourceRow' in item) {
+    const qty = item.buyQtyRaw ?? (item.qtyNeedsDerive && item.buyPriceCents ? deriveBuyQty(item.buyPriceCents) : null)
+    return <>
+      {!item.soldLotId && !!qty && line('买入',serialToIso(item.buyDateSerial),item.buyPriceCents,qty)}
+      {!!item.soldQty && line('卖出',serialToIso(item.sellDateSerial),item.targetPriceCents,item.soldQty)}
+    </>
+  }
+  if ('orderId' in item) return line('回补',new Date(item.at).toLocaleDateString('sv-SE'),item.priceCents,item.qty)
+  if ('recordRows' in item && item.kind !== 'import') return line(item.kind==='buy'?'买入':'卖出',item.date,item.priceCents,item.qty)
+  return null
+}
 function display(field: string, item?: Item) {
   const v = fieldValue(item, field)
   if (v === undefined || v === null || v === '') return '—'
@@ -45,6 +67,7 @@ function display(field: string, item?: Item) {
     if (/At$|^at$/.test(field)) return new Date(v).toLocaleString()
   }
   if (field === 'kind') return v === 'buy' ? '买入' : v === 'sell' ? '卖出' : '导入'
+  if (field === 'origin') return v === 'manual' ? '手工' : v === 'excel' ? '导入' : String(v)
   return typeof v === 'object' ? JSON.stringify(v) : String(v)
 }
 export function ChangeValues({ change }: { change: Change }) {

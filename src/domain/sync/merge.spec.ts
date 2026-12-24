@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest'
+import { buildManualRecord } from '../manual'
+import type { RawRecord } from '../types'
+import { tradeFacts } from '../booking'
+import { content, ledgerForSync, type SyncDocument } from './document'
+import { buy, change, fixture, id } from './fixture'
+import { mergeDocuments, type Choice } from './merge'
+import { disambiguate } from './remap'
+
+function choose(base: SyncDocument,a: SyncDocument,b: SyncDocument,value: Choice) {
+  const { conflicts } = mergeDocuments(base,a,b)
+  return mergeDocuments(base,a,b,new Map(conflicts.map(c=>[c.id,value])))
+}
+function sale(n: number,qty: number,price: string): RawRecord {
+  const v = buildManualRecord({kind:'sell', stockName:'柳工', date:'2026-12-23', price, qty:String(qty), rebuyPrice:'8.10'},n)
+  return {...v.record, importKey:id()}
+}
+function book(d:SyncDocument, price:string, externalRef?:string) {
+  return change(d,s=>{
+    const v = buy(100002,price)
+    s.records.push(v)
+    s.bookingReceipts!.push({id:id(),kind:'buy',stockName:v.stockName,qty:100,priceCents:v.buyPriceCents!,at:5,
+      date:'2026-12-22',payload:'original',recordRows:[v.sourceRow],executionIds:[], externalRef})
+    s.auditLogs.push({id:1,entity:'record',entityId:'record:100002',at:6,field:'新增',oldValue:'',newValue:price,source:'buy'})
+  })
+}
+
+describe('共同版本三方合并', () => {
+  it('改不同记录、增删计划、设置修改都保留，不依赖客户端时间', () => {
+    const d = change(fixture(),s=>s.plans.push({id:'plan:target:lot:100001',refId:'target:lot:100001',kind:'sell',priceCents:950,qty:100,at:1}))
+    const a = change(d,s=>{s.records[0].buyPriceCents=810; s.records[0].editedAt=900; s.settings.deriveSellPrice=true})
+    const b = change(d,s=>{s.records[1].buyPriceCents=875; s.plans=[]})
+    const result=mergeDocuments(d,a,b)
+    expect(result.conflicts).toHaveLength(0)
+    expect(result.blocked).toBeUndefined()
+    expect(result.document!.snapshot.records.map(v=>v.buyPriceCents)).toEqual([810,875])
+    expect(result.document!.snapshot.plans).toEqual([])
+    expect(result.document!.snapshot.settings.deriveSellPrice).toBe(true)
+    expect(content(mergeDocuments(d,b,a).document!.snapshot)).toBe(content(result.document!.snapshot))
+  })
+  it('同一结果只计一次，编辑时刻不能作为覆盖依据', () => {
+    const d=fixture()
+    const edited=(at:number) => change(d,s=>{s.records[0].buyPriceCents=813;s.records[0].editedAt=at})
+    const result=mergeDocuments(d,edited(200),edited(300))
+    expect(result.conflicts).toHaveLength(0)
+    expect(result.document?.snapshot.records).toHaveLength(2)
+    expect(result.document?.snapshot.records[0].buyPriceCents).toBe(813)
+  })
+  it('行号重用时不能把新交易错接到原来的修改或挂单', () => {
+    const d=fixture(), a=change(d,s=>{s.records[0]=buy(100000,'8.15')})
+    const b=change(d,s=>{s.records[0].buyPriceCents=815})
+    expect(mergeDocuments(d,a,b).conflicts[0].reasons.join()).toContain('复用')
+    expect(choose(d,a,b,'local').document?.identities['records:100000']).toBe(a.identities['records:100000'])
+    const c=change(d,s=>s.plans.push({id:'plan:target:lot:100000',kind:'sell',refId:'target:lot:100000',priceCents:880,qty:100,at:10}))
+    expect(mergeDocuments(d,a,c).document).toBeUndefined()
+    expect(choose(d,a,c,'local').document?.snapshot.plans).toHaveLength(0)
+    const rekey=change(d,s=>{s.records[0].sourceRow=100002})
+    rekey.identities['records:100002']=d.identities['records:100000']
+    expect(mergeDocuments(d,rekey,b).blocked).toContain('不同来源')
+  })
+  it('两端同时删除且删除前有不同修改时仍需核对',()=>{
+    const d=fixture(), a=change(d,s=>{s.records[0].deletedAt=3})
+    const b=change(d,s=>{s.records[0].deletedAt=6})
+    expect(mergeDocuments(d,a,b).conflicts).toHaveLength(0)
+    b.snapshot.records[0].buyPriceCents=852
+    expect(mergeDocuments(d,a,b).conflicts[0].reasons.join()).toContain('删除前')
+  })
+  it('同一成交的不同分配不可拼成未经确认的第三种内容',()=>{
+    const d=change(fixture(),s=>{
+      s.records[1].buyPriceCents=840
+      s.bookingReceipts!.push({id:'split',kind:'buy',stockName:'柳工',qty:200,priceCents:840,at:1,date:'2026-12-22',payload:'{}',recordRows:[100000,100001],executionIds:[]})
+    })
+    const a=change(d,s=>{s.records[0].buyPriceCents=830}), b=change(d,s=>{s.records[1].buyPriceCents=870})
+    const result=mergeDocuments(d,a,b)
+    expect(result.document).toBeUndefined()
+    expect(result.conflicts[0].reasons.join()).toContain('分配')
+    expect(choose(d,a,b,'both').document).toBeUndefined()
+    expect(choose(d,a,b,'local').document?.snapshot.records.map(v=>v.buyPriceCents)).toEqual([830,840])
+    expect(choose(d,a,b,'cloud').document?.snapshot.records.map(v=>v.buyPriceCents)).toEqual([840,870])
+  })
+  it('同一命令同一分配只入账一次，不能用本机毫秒时间给两笔独立手工成交去重',()=>{
+    const d=fixture(), a=book(d,'8.49')
+    const b=change(book(d,'8.49'),s=>{
+      s.bookingReceipts![0].id=a.snapshot.bookingReceipts![0].id
+      s.bookingReceipts![0].at=6
+    })
+    const result=mergeDocuments(d,a,b)
+    expect(result.blocked).toBeUndefined()
+    expect(result.conflicts).toHaveLength(0)
+    expect(result.document?.snapshot.records).toHaveLength(3)
+    expect(result.document?.snapshot.bookingReceipts).toHaveLength(1)
+    const manual=()=>change(d,s=>s.records.push({...buy(100002,'8.49'),importKey:'manual:same-time'}))
+    expect(mergeDocuments(d,manual(),manual()).conflicts[0].allowBoth).toBe(true)
+  })
+  it('同笔不同改需逐组确认，保留另一端未冲突记录', () => {
+    const d=fixture(), a=change(d,s=>{s.records[0].buyPriceCents=800}), b=change(d,s=>{s.records[0].buyPriceCents=811;s.records[1].buyPriceCents=891})
+    const result=mergeDocuments(d,a,b)
+    expect(result.document).toBeUndefined()
+    expect(result.conflicts).toHaveLength(1)
+    expect(result.conflicts[0].allowBoth).toBe(false)
+    expect(choose(d,a,b,'both').document).toBeUndefined()
+    expect(choose(d,a,b,'local').document!.snapshot.records.map(v=>v.buyPriceCents)).toEqual([800,891])
+    expect(choose(d,a,b,'cloud').document!.snapshot.records.map(v=>v.buyPriceCents)).toEqual([811,891])
+  })
+  it('一端物理删、一端未动可合并，删除与修改冲突', () => {
+    const d=fixture(), a=change(d,s=>{s.records.shift()}), b=change(d,s=>{s.records[0].buyPriceCents=855})
+    expect(mergeDocuments(d,a,d).document?.snapshot.records).toHaveLength(1)
+    expect(mergeDocuments(d,a,b).conflicts[0].reasons.join()).toContain('删除')
+    expect(choose(d,a,b,'cloud').document?.snapshot.records).toHaveLength(2)
+  })
+  it('删除与新增卖出发生冲突，选择分支会连同回执一起处理', () => {
+    const d=fixture(), a=change(d,s=>{s.records[0].deletedAt=5})
+    const b=change(d,s=>{
+      s.records.push({...sale(100002,50,'9.20'),soldLotId:'lot:100000',buyPriceCents:840})
+      s.bookingReceipts!.push({id:'s1',kind:'sell',qty:50,stockName:'柳工',priceCents:920,at:1,date:'2026-12-23',payload:'{}',recordRows:[100002],executionIds:[]})
+    })
+    const c=mergeDocuments(d,a,b).conflicts[0]
+    expect(c.reasons.join()).toContain('来源已删除')
+    expect(c.cloud).toHaveLength(2)
+    const removed=choose(d,a,b,'local').document!.snapshot
+    expect(removed.bookingReceipts).toEqual([])
+    expect(removed.records).toHaveLength(2)
+    expect(removed.records[0].deletedAt).toBe(5)
+    const kept=choose(d,a,b,'cloud').document!.snapshot
+    expect(kept.bookingReceipts).toHaveLength(1)
+    expect(kept.records).toHaveLength(3)
+  })
+  it('删除与新增挂单计划关联冲突，不能留下悬空计划', () => {
+    const d=fixture(), a=change(d,s=>{s.records[0].deletedAt=5})
+    const b=change(d,s=>s.plans.push({id:'plan:target:lot:100000',kind:'sell',refId:'target:lot:100000',priceCents:880,qty:100,at:10}))
+    expect(mergeDocuments(d,a,b).conflicts).toHaveLength(1)
+    expect(choose(d,a,b,'local').document?.snapshot.plans).toHaveLength(0)
+  })
+  it('两端离线新增的交易和自增审计同号，保留双份记录、凭据、引用与稳定身份', () => {
+    const d=fixture(),a=book(d,'9.01'),b=book(d,'9.02')
+    const result=mergeDocuments(d,a,b)
+    expect(result.blocked).toBeUndefined()
+    expect(result.moves).toEqual([{from:100002,to:100003}])
+    const merged=result.document!, s=merged.snapshot
+    expect(s.records.map(r=>r.buyPriceCents)).toEqual([840,850,902,901])
+    expect(merged.identities['records:100003']).toBe(a.identities['records:100002'])
+    expect(merged.identities['records:100002']).toBe(b.identities['records:100002'])
+    expect(s.auditLogs.map(l=>[l.id,l.entityId])).toEqual([[1,'record:100002'],[2,'record:100003']])
+    expect(s.bookingReceipts!.find(c=>c.priceCents===901)!.recordRows).toEqual([100003])
+    expect(s.bookingReceipts!.every(c=>c.payload==='original')).toBe(true)
+    expect(tradeFacts(s.records,s.rebuyExecutions,s.bookingReceipts)).toHaveLength(4)
+    expect(ledgerForSync(s).totals.netQty).toBe(400)
+    expect(a.snapshot.records.at(-1)!.sourceRow).toBe(100002)
+  })
+  it('相同日期价量的独立成交需要确认，可核实为两笔，券商凭据相同则只能选一端', () => {
+    const d=fixture(),a=book(d,'9.01'),b=book(d,'9.01')
+    expect(mergeDocuments(d,a,b).conflicts[0].allowBoth).toBe(true)
+    expect(choose(d,a,b,'both').document?.snapshot.records).toHaveLength(4)
+    const chosen=choose(d,a,b,'cloud').document?.snapshot
+    expect(chosen?.records).toHaveLength(3)
+    expect(chosen?.bookingReceipts).toHaveLength(1)
+    const c=book(d,'8.21','broker:001'),e=book(d,'8.22','broker:001')
+    expect(mergeDocuments(d,c,e).conflicts[0].allowBoth).toBe(false)
+    expect(choose(d,c,e,'both').document).toBeUndefined()
+  })
+  it('卖出合计超出来源批次，即使选择保留双方也不能提交', () => {
+    const d=fixture()
+    const sales=(price:string) => change(d,s=>s.records.push({...sale(100002,70,price),soldLotId:'lot:100000',buyPriceCents:840}))
+    const result=choose(d,sales('9.05'),sales('9.06'),'both')
+    expect(result.document).toBeUndefined()
+    expect(result.blocked).toBeTruthy()
+  })
+  it('回补合计超额时不生成可提交文档', () => {
+    const d=change(fixture(),s=>s.records.push(sale(100002,100,'8.60')))
+    const rebuy=(priceCents:number) => change(d,s=>s.rebuyExecutions.push({id:id(),orderId:'rb:sell:100002',sellExecId:'sell:100002',stockId:'stock:柳工',stockName:'柳工',qty:80,priceCents,rewardQty:0,groupKeyAtExecution:'柳工',at:Date.now()}))
+    const result=choose(d,rebuy(810),rebuy(808),'both')
+    expect(result.document).toBeUndefined()
+    expect(result.blocked).toBeTruthy()
+  })
+  it('换行号后所有拆买、回补、挂钩、计划、合并与回本链引用仍指向原交易', () => {
+    const d=fixture()
+    const a=change(d,s=>{
+      s.records.push(sale(100002,100,'8.80'),buy(100003,'8.40'))
+      s.hedges.push({id:'hedge:100002',sellRow:100002,items:[{row:100000,qty:100}],at:1})
+      s.merges.push({id:'merge:100000',stockName:'柳工',priceCents:840,rows:[100000,100003],at:1})
+      s.chainLinks.push({id:'chainlink:100002',anchorRow:100002,stockName:'柳工',memberRows:[100003],at:1,closedAt:null})
+      s.buyTargets.push({id:'buytarget:100002:1',sellRow:100002,priceCents:810,qty:100,at:1})
+      s.plans.push({id:'plan:rb:sell:100002#buytarget:100002:1',refId:'rb:sell:100002#buytarget:100002:1',priceCents:820,qty:100,kind:'buy',at:1})
+      s.rebuyExecutions.push({id:'exec:original',orderId:'rb:sell:100002',sellExecId:'sell:100002',buyTargetId:'buytarget:100002:1',stockId:'stock:柳工',stockName:'柳工',qty:50,priceCents:818,rewardQty:0,groupKeyAtExecution:'柳工',at:1})
+    })
+    const b=change(d,s=>s.records.push(buy(100002,'8.12'),buy(100003,'8.11')))
+    const s=disambiguate(d,a,b).local.snapshot
+    expect(s.merges[0].rows).toEqual([100000,100005])
+    expect(s.chainLinks[0]).toMatchObject({anchorRow:100004,id:'chainlink:100004',memberRows:[100005]})
+    expect(s.hedges[0].id).toBe('hedge:100004')
+    expect(s.plans[0].id).toBe('plan:rb:sell:100004#buytarget:100004:1')
+    expect(s.buyTargets[0].id).toBe('buytarget:100004:1')
+    expect(s.rebuyExecutions[0]).toMatchObject({id:'exec:original',sellExecId:'sell:100004',orderId:'rb:sell:100004',buyTargetId:'buytarget:100004:1'})
+  })
+})

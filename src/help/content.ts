@@ -18,6 +18,7 @@ import moneyPlan from '../../docs/规划用钱.md?raw'
 import perfPlan from '../../docs/优化建议-动效性能加载更新-2026-11.md?raw'
 import splitPlan from '../../docs/拆档与先卖后买双模式规划.md?raw'
 import roadmap from '../../docs/云端同步与持续优化路线图.md?raw'
+import sync from '../../docs/主台账云同步.md?raw'
 import m00 from '../../docs/M00现状与性能基线-2026-11-04.md?raw'
 import lifecycle from '../../docs/交易生命周期与完成口径.md?raw'
 import chainConversion from '../../docs/回本链转底仓做T需求.md?raw'
@@ -39,7 +40,8 @@ export const documents: readonly GuideDocument[] = [
   { id: 'updates', title: '版本检查与更新', file: '版本检查与更新.md', summary: '固定版本比较、手动刷新与强制更新结果', kind: 'guide', body: updates },
   { id: 'valuation', title: '估值温度带', file: '估值温度带.md', summary: '股价/PE/PB 近 5 年百分位、数据刷新与判读', kind: 'guide', body: valuation },
   { id: 'money-plan', title: '规划用钱', file: '规划用钱.md', summary: '可用资金、整手可买、值博率口径与排序', kind: 'guide', body: moneyPlan },
-  { id: 'optimization-roadmap', title: '云端同步与持续优化路线图', file: '云端同步与持续优化路线图.md', summary: '临时PIN绑定、手动同步、性能与易用性任务、逐轮AI执行与验收', kind: 'plan', body: roadmap },
+  { id: 'grid-sync', title: '主台账云同步', file: '主台账云同步.md', summary: '固定 9 位码、设备审批、自动同步、差异合并与历史恢复', kind: 'guide', body: sync },
+  { id: 'optimization-roadmap', title: '云端同步与持续优化路线图', file: '云端同步与持续优化路线图.md', summary: '历史规划和评审记录，当前用法见主台账云同步', kind: 'plan', body: roadmap },
   { id: 'm00-baseline', title: 'M00现状与性能基线', file: 'M00现状与性能基线-2026-11-04.md', summary: '2026-11-04实测、业务反例、恢复阻断与下一轮交接', kind: 'audit', body: m00 },
   { id: 'perf-plan', title: '性能优化建议与执行记录', file: '优化建议-动效性能加载更新-2026-11.md', summary: '字体子集、页面拆包、价格树与更新机制的优化方案与实测', kind: 'plan', body: perfPlan },
   { id: 'split-plan', title: '拆档与先卖后买双模式', file: '拆档与先卖后买双模式规划.md', summary: '原单不改、连续排档、低位回本与底仓做T的操作与边界', kind: 'rules', body: splitPlan },

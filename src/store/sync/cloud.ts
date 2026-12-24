@@ -23,6 +23,8 @@ export interface Submission {
   expected: number
   command: string
   changes: Record<string, number>
+  /** 仅用于本机。手动确认的合并、整份替换或恢复只授权当时看到的云端版号。 */
+  reviewOnStale?: boolean
 }
 export interface SyncRemote {
   head(): Promise<number>
@@ -125,4 +127,19 @@ export function remote(b: Binding): SyncRemote {
       return data
     },
   }
+}
+
+/** Realtime 只处理版号通知。正文、授权状态和最终版本总是再经 RPC 确认。 */
+export async function watchVersions(b: Binding, notify: (n: number) => void, online: (ready: boolean) => void) {
+  if (endpoint !== b.endpoint) throw new Error('云端项目已改变，请核对配置。')
+  const c = await client()
+  const { data } = await c.auth.getSession()
+  if (data.session?.user.id !== b.deviceId) throw new Error('设备身份已变化，请重新申请授权。')
+  const channel = c.channel('ezgrid-head-' + b.ledgerId).on('postgres_changes', {
+    event:'UPDATE', schema:'public', table:'ezg_heads', filter:'ledger_id=eq.' + b.ledgerId,
+  }, change => {
+    const row = change.new as {ledger_id:string;revision:number}
+    if (row.ledger_id === b.ledgerId && Number.isSafeInteger(row.revision)) notify(row.revision)
+  }).subscribe(state => online(state === 'SUBSCRIBED'))
+  return () => { void c.removeChannel(channel) }
 }

@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Card } from '../../ui/kit'
+import { buildManageHash } from '../../ui/nav'
 import { saveTextWithNotice } from '../../ui/saveFileNotice'
-import { content, ledgerForSync, validCode, type CloudVersion } from '../../domain/sync/document'
+import { content, ledgerForSync, validCode, type CloudVersion, type SyncDocument } from '../../domain/sync/document'
+import { SyncMerge } from './SyncMerge'
 import { compare, differences, type Comparison } from '../../domain/sync/diff'
 import { describeSummary, SyncDifferences } from './SyncDifferences'
 import { centsToYuan } from '../../domain/money'
 import type { LedgerSnapshot } from '../../domain/ledgerSnapshot'
 import { configured, devices, identify, pair, remote, type Device, type VersionInfo } from '../../store/sync/cloud'
-import { activate, checkpoint, download, inspect, localView, upload, switchToLocalLedger, usingCloud, type LocalView, type Review } from '../../store/sync/replica'
+import { activate, checkpoint, download, inspect, localView, observeReplica, setAutomatic, upload, switchToLocalLedger, usingCloud, type LocalView, type Review } from '../../store/sync/replica'
+import { dirty, pauseForReview, subscribeStatus, syncStatus } from '../../store/sync/automatic'
 
 const message = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请检查网络或本机可用空间。'
 function totals(s: LedgerSnapshot) {
@@ -150,11 +153,22 @@ function Connected() {
   const [view, setView] = useState<LocalView>()
   const [review, setReview] = useState<Review>()
   const { busy, run, status, setNotice } = useAction()
-  useEffect(() => { void localView().then(setView, error => setNotice(message(error))) }, [setNotice])
+  const auto = useSyncExternalStore(subscribeStatus,syncStatus)
+  const reviewing = busy || !!review
+  useEffect(() => reviewing ? pauseForReview() : undefined,[reviewing])
+  useEffect(() => observeReplica(setView,error => setNotice(message(error))),[setNotice])
+  const toggle = () => run(async () => {
+    if (!view) return
+    const enable = !view.state.auto
+    if (enable && !window.confirm('开启自动同步？联网时会上传已保存的台账改动，并接收其他授权设备的变动。发生冲突时会暂停等待核对。')) return
+    setReview(undefined)
+    await setAutomatic(enable)
+    return enable ? '已开启自动同步。' : '已关闭自动同步，本机仍可正常记账。'
+  })
   const check = () => run(async () => {
+    if (view?.state.pending && !window.confirm('上次提交尚未确认。继续检查会先重试原提交，内容为当时保存的台账。之后的本机更改仍会保留。是否继续？')) return
     setReview(undefined)
     const next = await inspect()
-    setView(next)
     setReview(next)
     return next.cloud ? '已读取云端版本。' : '云端暂无数据，请从有交易记录的设备首次上传。'
   })
@@ -162,7 +176,8 @@ function Connected() {
     if (!review) return
     const n = review.cloud?.revision ?? 0
     const warning = direction === 'push' ? `确定将当前副本提交到云端？其他授权设备可读取全部台账。${n ? '云端当前内容将被整份替换。' : ''}`
-      : `确定采用云端 V${n}？本机同步副本将被替换，原本机台账保留。`
+      : comparison === 'same' ? `两端内容一致，确认将 V${n} 作为共同版本？`
+        : `确定采用云端 V${n}？本机同步副本将被替换，原本机台账保留。`
     if (!window.confirm(warning)) return
     setReview(undefined)
     try {
@@ -179,6 +194,14 @@ function Connected() {
       return `已用 V${version.revision} 的内容创建新版本。`
     } finally { setView(await localView()) }
   })
+  const merge = (result: SyncDocument) => run(async () => {
+    if (!review?.cloud || !window.confirm(`确定合并到云端 V${review.cloud.revision}？\n${totals(result.snapshot)}\n本机将保留一份替换前备份。`)) return
+    setReview(undefined)
+    try {
+      await upload(review,result)
+      return '已按核对结果合并。'
+    } finally { setView(await localView()) }
+  })
   const comparison = useMemo<Comparison | undefined>(() => review && compare(review.state.base?.document ?? null, review.local, review.cloud?.document ?? null), [review])
   const aligned = comparison === 'same' && review?.state.base?.revision === review?.cloud?.revision && !review?.hold
   return <>
@@ -188,7 +211,13 @@ function Connected() {
       {view?.state.syncedAt && <small>上次同步 {new Date(view.state.syncedAt).toLocaleString()}</small>}
       {view?.hold && <p className="sync-notice">{view.hold}</p>}
       {view?.state.pending && <p>上次提交尚未确认。再次检查将用原编号重试。</p>}
+      {view?.state.base && <>
+        {view.state.auto ? <small role="status" data-testid="auto-sync-status">{review ? '核对中，已暂缓自动写入' : auto.message} · {auto.realtime ? '实时通知已连接' : '定期核对'}</small>
+          : <small>{dirty(view) ? '本机有未同步更改' : '手动同步'}</small>}
+        <Button block disabled={busy || (!!view.hold && !view.state.auto)} onClick={()=>void toggle()}>{view.state.auto ? '关闭自动同步' : '开启自动同步'}</Button>
+      </>}
       <Button block type="primary" disabled={busy || !view} onClick={() => void check()}>检查差异</Button>
+      {review && <Button block disabled={busy} onClick={()=>{setReview(undefined);setNotice('')}}>结束核对</Button>}
       {status}
       {review && <>
         {review.cloud && <strong>云端 V{review.cloud.revision} · {totals(review.cloud.document.snapshot)}</strong>}
@@ -197,11 +226,12 @@ function Connected() {
           <VersionHistory review={review} busy={busy} restore={v => void restore(v)} />
         </> : comparison === 'same' ? <Button block disabled={busy} onClick={() => void apply('pull')}>确认共同版本</Button> : <>
           {comparison === 'first' && review.cloud && !!review.snapshot.records.length && <p className="sync-notice">两端尚无共同版本。请先核对差异，再选择一份作为基准。</p>}
-          {comparison === 'both' && <p className="sync-notice">两端都已修改，暂不覆盖。请展开核对双方差异。</p>}
+          {comparison === 'both' && <p className="sync-notice">两端都已修改，暂不覆盖。请展开核对双方差异。{review.hold && '整份恢复或清空后，请先备份再选择要保留的版本。'}</p>}
           <Changes review={review} />
-          {review.cloud && comparison !== 'both' && comparison !== 'local' && <Button block disabled={busy} onClick={() => void apply('pull')}>采用云端版本</Button>}
+          {comparison === 'both' && !review.hold && <SyncMerge review={review} busy={busy} submit={d=>void merge(d)} />}
+          {review.cloud && (!review.snapshot.records.length || (comparison !== 'both' && comparison !== 'local')) && <Button block disabled={busy} onClick={() => void apply('pull')}>采用云端版本</Button>}
           {!!review.snapshot.records.length && comparison !== 'both' && comparison !== 'cloud' && <Button block disabled={busy} onClick={() => void apply('push')}>{review.cloud ? '采用本机整份数据' : '首次上传台账'}</Button>}
-          {review.cloud && (comparison === 'local' || comparison === 'both' || comparison === 'cloud') && <details>
+          {review.cloud && !!review.snapshot.records.length && (comparison === 'local' || comparison === 'both' || comparison === 'cloud') && <details>
             <summary>整份替换与放弃更改</summary>
             <p className="hint-block">整份替换会放弃另一份中的独有改动。建议先导出本机完整备份。云端旧版按历史策略保留。</p>
             {comparison !== 'cloud' && <Button block disabled={busy} onClick={() => void apply('pull')}>放弃本机改动，采用云端</Button>}
@@ -221,5 +251,8 @@ function Connected() {
   </>
 }
 export default function ManageSync() {
-  return <div className="stack sync-page" data-testid="ledger-sync">{usingCloud ? <Connected /> : <Connect />}</div>
+  return <div className="stack sync-page" data-testid="ledger-sync">
+    {usingCloud ? <Connected /> : <Connect />}
+    <a href={buildManageHash({section:'guide',doc:'grid-sync'})}>查看配对、合并和恢复说明</a>
+  </div>
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { openBrowser, pause } from './lib/browser.mjs'
 import { gridSyncSite } from './lib/gridSyncSite.mjs'
 
@@ -52,7 +53,19 @@ async function device(width) {
   `)
   const count = () => exec('return db.records.count()')
   const view = () => exec('return sync.localView()')
-  return { ...b, wait, text, click, pair, exec, add, count, view }
+  const offline = value => send('Network.emulateNetworkConditions',{ offline:value,latency:0,downloadThroughput:-1,uploadThroughput:-1 })
+  async function mount() {
+    await exec(`
+      const main=await (await fetch('/src/main.tsx')).text()
+      const React=(await import(main.match(/from "([^"]*deps.react[.]js[^"]*)"/)[1])).default
+      const {createRoot}=(await import(main.match(/from "([^"]*deps.react-dom_client[.]js[^"]*)"/)[1])).default
+      const { AppProvider, useApp }=await import('/src/store/useApp.tsx')
+      function Probe(){window.gridApp=useApp();return null}
+      createRoot(document.body.appendChild(document.createElement('div'))).render(React.createElement(AppProvider,null,React.createElement(Probe)))
+    `)
+    await wait('window.gridApp?.ready')
+  }
+  return { ...b, wait, text, click, pair, exec, add, count, view, offline, mount }
 }
 
 try {
@@ -132,6 +145,165 @@ try {
   assert.equal((await a.view()).snapshot.records.length,1)
   console.log('PASS 同一笔删除和修改并发时保留两个版本')
 
+  await b.click('保留云端')
+  await b.click('确认合并')
+  await b.text('共同版本 V3')
+  assert.equal(await b.count(),1)
+  for (const client of [a,b]) {
+    await client.click('开启自动同步')
+    await client.text('实时通知已连接')
+  }
+  await pause(1200)
+  await b.evaluate("(()=>{const input=document.body.appendChild(document.createElement('input'));input.id='test-draft';input.focus()})()")
+  await a.add('8.41',100001)
+  await a.text('共同版本 V4')
+  await pause(1500)
+  assert.equal(await b.count(),1)
+  await b.exec('window.otherEditor=sync.holdEditor()')
+  await b.evaluate("document.getElementById('test-draft').remove()")
+  await b.text('另一窗口正在编辑或核对')
+  assert.equal(await b.count(),1)
+  await b.evaluate("window.otherEditor();window.dispatchEvent(new Event('pageshow'))")
+  await b.text('共同版本 V4')
+  assert.equal(await b.count(),2)
+  assert.ok(site.controls.notifications>=2)
+  console.log('PASS 逐组解决冲突、Realtime 版本通知、当前输入及其他窗口持有编辑锁时延迟下载')
+
+  await b.offline(true)
+  await b.text('离线')
+  await b.add('8.42',100002)
+  await a.add('8.43',100002)
+  await a.text('共同版本 V5')
+  assert.equal(await b.count(),3)
+  await b.offline(false)
+  await b.text('共同版本 V6')
+  await a.text('共同版本 V6')
+  for (const client of [a,b]) assert.deepEqual((await client.view()).snapshot.records.map(v=>v.buyPriceCents),[803,841,843,842])
+  console.log('PASS 两端离线同号新增，联网后自动合并为 V6，双方四笔完全一致')
+
+  await b.offline(true)
+  await b.exec('await db.records.update(100000,{buyPriceCents:805})')
+  await a.exec('await db.records.update(100000,{buyPriceCents:806})')
+  await a.text('共同版本 V7')
+  await b.offline(false)
+  await b.text('组冲突')
+  assert.equal((await a.view()).snapshot.records[0].buyPriceCents,806)
+  assert.equal((await b.view()).snapshot.records[0].buyPriceCents,805)
+  await b.click('检查差异')
+  await b.text('买入 100 股 · 8.05 元')
+  await b.text('买入 100 股 · 8.06 元')
+  assert.equal(await b.evaluate('document.documentElement.scrollWidth<=innerWidth'),true)
+  await b.click('保留本机')
+  await b.click('确认合并')
+  await b.text('共同版本 V8')
+  await a.text('共同版本 V8')
+  assert.equal((await a.view()).snapshot.records[0].buyPriceCents,805)
+  console.log('PASS 同笔并发编辑自动暂停，用户确认后才生成 V8')
+
+  await a.mount()
+  await b.mount()
+  await b.offline(true)
+  const placed = async (client, price, ref) => client.exec(`
+    const input={kind:'buy',stockName:'柳工',date:'2026-12-23',price:'${price}',qty:'200'}
+    const n=await gridApp.addManualRecord(input,{commandId:'cmd-${ref}',externalRef:'${ref}'})
+    await gridApp.setPlan('sell','target:lot:'+n,970,100)
+    return n
+  `)
+  assert.equal(await placed(b,'8.90','B-001'),100004)
+  assert.equal(await placed(a,'8.80','A-001'),100004)
+  await a.text('共同版本 V9')
+  await b.offline(false)
+  await a.text('共同版本 V10')
+  await b.text('共同版本 V10')
+  for (const client of [a,b]) {
+    const {snapshot:s}=await client.view()
+    assert.deepEqual(s.plans.map(p=>p.refId),['target:lot:100004','target:lot:100005'])
+    assert.deepEqual(s.bookingReceipts.map(r=>r.recordRows),[[100004],[100005]])
+    assert.deepEqual(s.auditLogs.map(v=>v.entityId),['record:100004','record:100005'])
+  }
+  const receipt = await a.exec(`return gridApp.recordLotSales([{lotId:'lot:100005',qty:100}],100,970,'2026-12-24',{commandId:'sale-a'})`)
+  await b.text('共同版本 V11')
+  await b.wait('gridApp.ledger.lots.find(l=>l.sourceRow===100005)?.remainingQty===100')
+  assert.equal((await b.view()).snapshot.records.at(-1).soldLotId,'lot:100005')
+  assert.equal(receipt.id,'sale-a')
+  await b.exec(`await gridApp.voidBooking('sale-a');await gridApp.clearPlan('target:lot:100005')`)
+  await a.text('共同版本 V12')
+  const voided=(await a.view()).snapshot
+  assert.ok(voided.bookingReceipts.find(r=>r.id==='sale-a').voidedAt)
+  assert.ok(voided.records.at(-1).deletedAt)
+  assert.equal(voided.plans.length,1)
+  await a.wait('gridApp.ledger.lots.find(l=>l.sourceRow===100005)?.remainingQty===200')
+  console.log('PASS 实际记账入口同号新增、挂单和回执关联迁移、卖出后跨端撤销及删计划')
+
+  // 恢复提交在最后一次检查版本之后输掉并发竞争。不能自动把恢复操作套用在新版本上。
+  const {state:prior}=await b.view()
+  await a.click('检查差异')
+  await a.text('两端数据一致')
+  await a.evaluate(`Array.from(document.querySelectorAll('.sync-page summary')).find(e=>e.innerText.includes('查看和恢复')).click()`)
+  await a.click('读取历史版本')
+  await a.wait("document.querySelector('.sync-page select')?.options.length===13")
+  await a.evaluate(`(()=>{const s=document.querySelector('.sync-page select');s.value='11';s.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  await a.text('历史 V11')
+  site.controls.beforeCommit = async ({p_ledger})=>{
+    const p_document=structuredClone(prior.base.document)
+    p_document.snapshot.records[1].buyPriceCents=839
+    await site.rpc(prior.binding.deviceId,'ezg_commit',{p_ledger,p_document,p_command:randomUUID(),p_expected:12,p_changes:{edited:1}})
+  }
+  await a.click('恢复为新版本')
+  await a.text('提交期间云端已有新版')
+  await pause(1800)
+  const readHead=()=>site.rpc(prior.binding.deviceId,'ezg_read',{p_ledger:prior.binding.ledgerId,p_revision:0})
+  assert.equal((await readHead()).head,13)
+  assert.equal((await a.view()).snapshot.plans.length,2)
+  assert.equal((await a.exec('return sync.checkpoint()')).plans.length,1)
+  await a.click('检查差异')
+  await a.text('两端都已修改')
+  await a.evaluate(`Array.from(document.querySelectorAll('.sync-page summary')).find(e=>e.innerText.includes('整份替换')).click()`)
+  await a.click('放弃本机改动，采用云端')
+  await a.text('共同版本 V13')
+  await b.evaluate("window.dispatchEvent(new Event('pageshow'))")
+  await b.text('共同版本 V13')
+  assert.equal((await b.view()).snapshot.records[1].buyPriceCents,839)
+  console.log('PASS 恢复期间另一设备抢先提交，保留恢复前备份、暂停自动覆盖，回到前台补取漏掉的通知')
+
+  site.controls.beforeCommit = async ()=>{
+    await a.exec('await db.records.update(100002,{buyPriceCents:846})')
+  }
+  await a.exec('await db.records.update(100002,{buyPriceCents:845})')
+  await a.text('共同版本 V15')
+  await b.text('共同版本 V15')
+  assert.equal((await b.view()).snapshot.records[2].buyPriceCents,846)
+  const v14=await site.rpc(prior.binding.deviceId,'ezg_read',{p_ledger:prior.binding.ledgerId,p_revision:14})
+  assert.equal(v14.document.snapshot.records[2].buyPriceCents,845)
+  console.log('PASS 上传过程中继续记账，原回执只确认 V14，新录入保留并另存为 V15')
+
+  await b.exec('await gridApp.resetAll()')
+  await b.text('本机已清空')
+  await pause(1400)
+  assert.equal((await a.view()).state.base.revision,15)
+  assert.equal(await b.count(),0)
+  await b.click('检查差异')
+  await b.click('采用云端版本')
+  await b.wait('gridApp.records.length===7')
+  await b.text('已同步')
+  assert.equal(await b.count(),7)
+  await b.exec('const s=JSON.parse(await gridApp.exportBackup());s.records[0].buyPriceCents=804;await gridApp.restoreBackup(JSON.stringify(s))')
+  await b.text('已从本地文件')
+  await pause(1400)
+  assert.equal((await a.view()).snapshot.records[0].buyPriceCents,805)
+  assert.equal((await b.view()).snapshot.records[0].buyPriceCents,804)
+  console.log('PASS 清空后不会上传空库，文件恢复阻止自动传播')
+
+  await b.click('切回原本机台账')
+  await b.text('未启用同步')
+  assert.equal(await b.count(),0)
+  await b.pair('手机')
+  await b.click('加入账本')
+  await b.text('已从本地文件')
+  assert.equal((await b.view()).snapshot.records[0].buyPriceCents,804)
+  assert.equal((await b.view()).state.binding.deviceId,prior.binding.deviceId)
+  console.log('PASS 同浏览器重新加入原账本，保留未同步改动与核对状态')
+
   await a.click('刷新设备与申请')
   await a.click('撤销授权')
   await a.text('设备权限已更新')
@@ -143,8 +315,10 @@ try {
   await a.click('切回原本机台账')
   await a.text('未启用同步')
   assert.equal(await a.count(),1)
+  await a.evaluate("document.querySelector('.sync-page a').click()")
+  await a.wait("location.hash.includes('doc=grid-sync') && document.querySelector('#guide-article-title')?.textContent==='主台账云同步'")
   await pause(100)
-  console.log('PASS 撤销后无法读取、原本机台账分别保持原样')
+  console.log('PASS 撤销后无法读取、原本机台账分别保持原样，应用内可打开同步说明')
 } finally {
   await Promise.all(clients.map(b=>b.close()))
   await site.close()

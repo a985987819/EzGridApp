@@ -17,6 +17,7 @@ export interface SyncDocument {
   identities: Record<string, string>
 }
 export interface CloudVersion { revision: number; document: SyncDocument }
+export type IdentityDraft = Record<string,{ id:string; origin?:string }>
 export const validCode = (v: unknown): v is string => typeof v === 'string' && /^[0-9]{9}$/.test(v)
 export const validUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v)
 export const primaryKey = (item: SyncItem) => 'sourceRow' in item ? item.sourceRow : item.id!
@@ -53,6 +54,10 @@ export function readDocument(input: unknown): SyncDocument {
     !doc.identities || typeof doc.identities !== 'object' || Array.isArray(doc.identities)) {
     throw new Error('同步版本或身份表不兼容，请更新应用后重试。')
   }
+  const supported = new Set<string>(['schemaVersion','exportedAt','settings',...SYNC_TABLES])
+  if (Object.keys(doc.snapshot).some(key=>!supported.has(key)) ||
+    Object.keys(doc.snapshot.settings ?? {}).some(key=>key !== 'deriveSellPrice'))
+    throw new Error('同步内容包含当前版本无法保存的表或设置，请先更新应用。')
   if (jsonBytes(input) > 4 * 1024 ** 2) throw new Error('完整台账超过同步容量，请先导出本地备份。')
   const s = prepareBackup(doc.snapshot)
   const seen = new Set<string>()
@@ -72,7 +77,7 @@ export function readDocument(input: unknown): SyncDocument {
 }
 
 /** 随机数由 store 注入。同一个行号在清空、重新导入后可能已经属于另一笔。 */
-export function makeDocument(snapshot: LedgerSnapshot, base: SyncDocument | null, uuid: () => string): SyncDocument {
+export function makeDocument(snapshot: LedgerSnapshot, base: SyncDocument | null, uuid: () => string, draft: IdentityDraft = {}): SyncDocument {
   const identities: Record<string, string> = {}
   const previous = new Map(base?.snapshot.records.map(r => [r.sourceRow, r.importKey]))
   const audits = new Map(base?.snapshot.auditLogs.map(a => [a.id, stable(a)]))
@@ -81,8 +86,20 @@ export function makeDocument(snapshot: LedgerSnapshot, base: SyncDocument | null
       const key = identityKey(table, row)
       const reuse = 'sourceRow' in row ? previous.get(row.sourceRow) === row.importKey
         : 'entityId' in row ? audits.get(row.id) === stable(row) : true
-      identities[key] = (reuse && base?.identities[key]) || uuid()
+      const origin = 'sourceRow' in row ? row.importKey : 'entityId' in row ? stable(row) : undefined
+      const saved = draft[key]
+      identities[key] = (reuse && base?.identities[key]) || (saved?.origin === origin && saved?.id) || uuid()
     }
   }
   return readDocument({ protocol: 1, snapshot, identities })
+}
+
+/** 仅缓存还没有共同版本归属的新增项，反复预览或离线编辑时身份保持不变。 */
+export function identityDraft(doc: SyncDocument, base: SyncDocument | null): IdentityDraft {
+  const result: IdentityDraft = {}
+  for (const table of SYNC_TABLES) for (const item of doc.snapshot[table] ?? []) {
+    const key = identityKey(table,item), id = doc.identities[key]
+    if (base?.identities[key] !== id) result[key] = {id, origin:'sourceRow' in item ? item.importKey : 'entityId' in item ? stable(item) : undefined}
+  }
+  return result
 }
