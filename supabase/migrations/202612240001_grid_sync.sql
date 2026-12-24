@@ -32,7 +32,17 @@ create table if not exists ezgrid_private.ledger_changes (
   ledger_id uuid not null references ezgrid_private.ledgers(id),
   command_id uuid not null, author uuid not null, request_hash bytea not null,
   revision bigint not null, changes jsonb not null, created_at timestamptz not null default now(),
-  primary key (ledger_id,command_id), unique (ledger_id,revision)
+  primary key (ledger_id,command_id), published boolean not null default true
+);
+-- 相同内容也记命令回执，只有实际发布的命令出现在版本目录。
+alter table ezgrid_private.ledger_changes add column if not exists published boolean not null default true;
+alter table ezgrid_private.ledger_changes drop constraint if exists ledger_changes_ledger_id_revision_key;
+create unique index if not exists ezg_published_revision on ezgrid_private.ledger_changes(ledger_id,revision) where published;
+-- 物理移除保留删除记录，软删除/作废时间仍保存在原始行。历史快照裁剪不会抹掉删除记录。
+create table if not exists ezgrid_private.tombstones (
+  ledger_id uuid not null references ezgrid_private.ledgers(id), revision bigint not null,
+  entity_id uuid not null, area text not null, deleted_at timestamptz not null default now(),
+  primary key (ledger_id,revision,entity_id)
 );
 -- Realtime 只传版本号。正文和设备信息只允许授权函数访问。
 create table if not exists public.ezg_heads (
@@ -129,7 +139,7 @@ begin
     return (select coalesce(jsonb_agg(jsonb_build_object('revision',s.revision,'at',s.created_at,'name',d.device_name,
       'changes',c.changes) order by s.revision desc),'[]'::jsonb)
       from ezgrid_private.ledger_snapshots s join ezgrid_private.ledger_changes c using(ledger_id,revision)
-      join ezgrid_private.ledger_devices d on d.ledger_id=s.ledger_id and d.user_id=s.author where s.ledger_id=p_ledger);
+      join ezgrid_private.ledger_devices d on d.ledger_id=s.ledger_id and d.user_id=s.author where s.ledger_id=p_ledger and c.published);
   end if;
   select jsonb_build_object('head',h,'revision',revision,'document',document) into result
     from ezgrid_private.ledger_snapshots where ledger_id=p_ledger and revision=p_revision;
@@ -141,6 +151,8 @@ create or replace function public.ezg_commit(p_ledger uuid,p_expected bigint,p_c
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   uid uuid := auth.uid(); h bigint; prev jsonb; req bytea; receipt ezgrid_private.ledger_changes;
+  areas constant text[] := array['records','stocks','batches','auditLogs','rebuyExecutions','plans','extraTargets',
+      'buyTargets','hedges','merges','chainLinks','chainConversions','bookingReceipts'];
 begin
   -- 所有修改和授权共用账本行锁。校验、提交、通知和裁剪在同一事务。
   select revision into h from ezgrid_private.ledgers where id=p_ledger for update;
@@ -150,8 +162,7 @@ begin
     p_document->'protocol' is distinct from '1'::jsonb or p_document->'snapshot'->'schemaVersion' is distinct from '15'::jsonb or
     jsonb_typeof(p_document->'identities') is distinct from 'object' or
     jsonb_typeof(p_document->'snapshot'->'settings'->'deriveSellPrice') is distinct from 'boolean' or
-    exists (select 1 from unnest(array['records','stocks','batches','auditLogs','rebuyExecutions','plans','extraTargets',
-      'buyTargets','hedges','merges','chainLinks','chainConversions','bookingReceipts']) t
+    exists (select 1 from unnest(areas) t
       where jsonb_typeof(p_document->'snapshot'->t) is distinct from 'array') then raise exception 'INVALID_DOCUMENT'; end if;
   req := sha256(convert_to(jsonb_build_array(p_expected,p_document,p_changes)::text,'UTF8'));
   select * into receipt from ezgrid_private.ledger_changes where ledger_id=p_ledger and command_id=p_command;
@@ -162,12 +173,28 @@ begin
   if p_expected<>h then raise exception 'STALE_HEAD'; end if;
   select document into prev from ezgrid_private.ledger_snapshots where ledger_id=p_ledger and revision=h;
   if h>0 and prev is null then raise exception 'MISSING_REVISION'; end if;
+  if jsonb_array_length(p_document->'snapshot'->'records')=0 then raise exception 'EMPTY_LEDGER'; end if;
+  if exists (
+    with expected as (
+      select t || ':' || (r->>(case when t='records' then 'sourceRow' else 'id' end)) k
+      from unnest(areas) t cross join lateral jsonb_array_elements(p_document->'snapshot'->t) r
+    ), supplied as (select key, value from jsonb_each_text(p_document->'identities'))
+    select 1 from expected full join supplied on k=key where k is null or key is null or value is null or
+      value !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    union all select 1 from expected group by k having count(*)>1
+    union all select 1 from supplied group by value having count(*)>1
+  ) then raise exception 'INVALID_DOCUMENT'; end if;
   if h>0 and ((prev->'snapshot')-'exportedAt')=((p_document->'snapshot')-'exportedAt') then
+    insert into ezgrid_private.ledger_changes(ledger_id,command_id,author,request_hash,revision,changes,published)
+      values(p_ledger,p_command,uid,req,h,'{}',false);
     return jsonb_build_object('revision',h,'head',h);
   end if;
-  if jsonb_array_length(p_document->'snapshot'->'records')=0 and
-    (h=0 or jsonb_array_length(prev->'snapshot'->'records')>0) then raise exception 'EMPTY_LEDGER'; end if;
   h := h+1;
+  insert into ezgrid_private.tombstones(ledger_id,revision,entity_id,area)
+    select p_ledger,h,old.value::uuid,split_part(old.key,':',1)
+    from jsonb_each_text(prev->'identities') old
+    left join jsonb_each_text(p_document->'identities') fresh on old.value=fresh.value
+    where fresh.key is null;
   insert into ezgrid_private.ledger_snapshots(ledger_id,revision,author,document) values(p_ledger,h,uid,p_document);
   insert into ezgrid_private.ledger_changes(ledger_id,command_id,author,request_hash,revision,changes) values(p_ledger,p_command,uid,req,h,p_changes);
   update ezgrid_private.ledgers set revision=h,updated_at=now() where id=p_ledger;

@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Card } from '../../ui/kit'
 import { saveTextWithNotice } from '../../ui/saveFileNotice'
-import { content, ledgerForSync, validCode } from '../../domain/sync/document'
+import { content, ledgerForSync, validCode, type CloudVersion } from '../../domain/sync/document'
+import { compare, differences, type Comparison } from '../../domain/sync/diff'
+import { describeSummary, SyncDifferences } from './SyncDifferences'
+import { centsToYuan } from '../../domain/money'
 import type { LedgerSnapshot } from '../../domain/ledgerSnapshot'
-import { configured, devices, identify, pair, type Device } from '../../store/sync/cloud'
+import { configured, devices, identify, pair, remote, type Device, type VersionInfo } from '../../store/sync/cloud'
 import { activate, checkpoint, download, inspect, localView, upload, switchToLocalLedger, usingCloud, type LocalView, type Review } from '../../store/sync/replica'
 
 const message = (error: unknown) => error instanceof Error ? error.message : '操作未完成，请检查网络或本机可用空间。'
 function totals(s: LedgerSnapshot) {
   const v = ledgerForSync(s).totals
-  return `${v.rows} 条 · 净持仓 ${v.netQty} 股 · 已实现 ${(v.profitCents / 100).toFixed(2)} 元`
+  return `${v.rows} 条 · 净持仓 ${v.netQty} 股 · 已实现 ${centsToYuan(v.profitCents)} 元`
 }
 function useAction() {
   const lock = useRef(false)
@@ -91,6 +94,58 @@ function DeviceList({ view }: { view: LocalView }) {
   </div></Card>
 }
 
+function Changes({ review }: { review: Review }) {
+  const { local, cloud, state: { base } } = review
+  const lists = useMemo(() => {
+    if (!base) return cloud ? [{ title:'本机 → 云端', changes:differences(local,cloud.document,false) }] : []
+    return [
+      { title:`V${base.revision} → 本机`, changes:differences(base.document,local) },
+      ...(cloud && base.revision !== cloud.revision ? [{ title:`V${base.revision} → 云端`, changes:differences(base.document,cloud.document) }] : []),
+    ]
+  }, [base,local,cloud])
+  return <>{lists.map(list => <SyncDifferences key={list.title} {...list} />)}</>
+}
+
+function VersionHistory({ review, busy, restore }: { review: Review; busy: boolean; restore: (v: CloudVersion) => void }) {
+  const { status, run, busy: loading } = useAction()
+  const [rows, setRows] = useState<VersionInfo[]>([])
+  const [preview, setPreview] = useState<CloudVersion>()
+  const latest = review.cloud!
+  const list = useMemo(() => preview ? differences(latest.document,preview.document) : [], [latest,preview])
+  const unchanged = preview && content(latest.document.snapshot) === content(preview.document.snapshot)
+  const request = () => run(async () => {
+    setPreview(undefined)
+    const result = await remote(review.state.binding).history()
+    if (result[0]?.revision !== latest.revision) throw new Error('云端版本已变化，请先重新检查差异。')
+    setRows(result)
+  })
+  return <details className="sync-entry">
+    <summary>查看和恢复云端历史</summary>
+    <div className="stack tight">
+      <p className="hint-block">保留最近 30 版及近 30 天每天的末版，按上海日期去重。恢复会另存为新版本。</p>
+      <Button block disabled={busy || loading} onClick={() => void request()}>读取历史版本</Button>
+      {status}
+      {!!rows.length && <label>版本与设备<select aria-label="版本与设备" value={preview?.revision ?? ''} disabled={busy || loading}
+        onChange={event => {
+          const n = Number(event.target.value)
+          setPreview(undefined)
+          if (n) void run(async () => { setPreview(await remote(review.state.binding).read(n)) })
+        }}>
+        <option value="">请选择要核对的历史版本</option>
+        {rows.map(row => <option key={row.revision} value={row.revision} disabled={row.revision === latest.revision}>
+          V{row.revision} · {new Date(row.at).toLocaleString()} · {row.name}{row.revision === latest.revision ? '（当前）' : ''}
+        </option>)}
+      </select></label>}
+      {preview && <>
+        <strong>历史 V{preview.revision} · {totals(preview.document.snapshot)}</strong>
+        <small>当时提交 · {describeSummary(rows.find(row => row.revision === preview.revision)!.changes)}</small>
+        <SyncDifferences title={`当前 → V${preview.revision}`} changes={list} />
+        {unchanged ? <p>已与当前版本一致。</p> : <Button block disabled={busy || loading} onClick={() => restore(preview)}>恢复为新版本</Button>}
+      </>}
+    </div>
+  </details>
+}
+
 function Connected() {
   const [view, setView] = useState<LocalView>()
   const [review, setReview] = useState<Review>()
@@ -116,7 +171,16 @@ function Connected() {
       return '已同步。'
     } finally { setView(await localView()) }
   })
-  const same = review?.cloud && content(review.snapshot) === content(review.cloud.document.snapshot)
+  const restore = (version: CloudVersion) => run(async () => {
+    if (!review?.cloud || !window.confirm(`确认把 V${version.revision} 的内容恢复为新版本？当前 V${review.cloud.revision} 仍可从历史查看。其他授权设备会收到这次变更。`)) return
+    setReview(undefined)
+    try {
+      await upload(review, version.document)
+      return `已用 V${version.revision} 的内容创建新版本。`
+    } finally { setView(await localView()) }
+  })
+  const comparison = useMemo<Comparison | undefined>(() => review && compare(review.state.base?.document ?? null, review.local, review.cloud?.document ?? null), [review])
+  const aligned = comparison === 'same' && review?.state.base?.revision === review?.cloud?.revision && !review?.hold
   return <>
     <Card><div className="stack tight">
       <strong>主台账 · {view?.state.base ? `共同版本 V${view.state.base.revision}` : '待首次核对'}</strong>
@@ -128,10 +192,21 @@ function Connected() {
       {status}
       {review && <>
         {review.cloud && <strong>云端 V{review.cloud.revision} · {totals(review.cloud.document.snapshot)}</strong>}
-        {same ? (review.state.base?.revision === review.cloud?.revision && !review.hold ? <span>两端数据一致。</span> :
-          <Button block disabled={busy} onClick={() => void apply('pull')}>确认共同版本</Button>) : <>
-          {review.cloud && <Button block disabled={busy} onClick={() => void apply('pull')}>采用云端版本</Button>}
-          {!!review.snapshot.records.length && <Button block disabled={busy} onClick={() => void apply('push')}>{review.cloud ? '采用本机整份数据' : '首次上传台账'}</Button>}
+        {aligned ? <>
+          <span>两端数据一致。</span>
+          <VersionHistory review={review} busy={busy} restore={v => void restore(v)} />
+        </> : comparison === 'same' ? <Button block disabled={busy} onClick={() => void apply('pull')}>确认共同版本</Button> : <>
+          {comparison === 'first' && review.cloud && !!review.snapshot.records.length && <p className="sync-notice">两端尚无共同版本。请先核对差异，再选择一份作为基准。</p>}
+          {comparison === 'both' && <p className="sync-notice">两端都已修改，暂不覆盖。请展开核对双方差异。</p>}
+          <Changes review={review} />
+          {review.cloud && comparison !== 'both' && comparison !== 'local' && <Button block disabled={busy} onClick={() => void apply('pull')}>采用云端版本</Button>}
+          {!!review.snapshot.records.length && comparison !== 'both' && comparison !== 'cloud' && <Button block disabled={busy} onClick={() => void apply('push')}>{review.cloud ? '采用本机整份数据' : '首次上传台账'}</Button>}
+          {review.cloud && (comparison === 'local' || comparison === 'both' || comparison === 'cloud') && <details>
+            <summary>整份替换与放弃更改</summary>
+            <p className="hint-block">整份替换会放弃另一份中的独有改动。建议先导出本机完整备份。云端旧版按历史策略保留。</p>
+            {comparison !== 'cloud' && <Button block disabled={busy} onClick={() => void apply('pull')}>放弃本机改动，采用云端</Button>}
+            {!!review.snapshot.records.length && comparison !== 'local' && <Button block disabled={busy} onClick={() => void apply('push')}>放弃云端改动，采用本机</Button>}
+          </details>}
         </>}
       </>}
       {view?.checkpoint && <Button block disabled={busy} onClick={() => void run(async () => {

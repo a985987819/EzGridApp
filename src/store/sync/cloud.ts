@@ -110,7 +110,13 @@ export function remote(b: Binding): SyncRemote {
       if (n <= 0 || revision(data.revision) !== n) throw new Error('返回版本与请求不符。')
       return { revision: n, document: readDocument(data.document) }
     },
-    history: () => read<VersionInfo[]>(-1),
+    async history() {
+      const list = await read<VersionInfo[]>(-1)
+      if (!Array.isArray(list) || list.some(row => !revision(row.revision) || typeof row.name !== 'string' ||
+        !Number.isFinite(Date.parse(row.at)) || !row.changes || Object.values(row.changes).some(v => !Number.isSafeInteger(v) || v < 0)))
+        throw new Error('无法读取历史目录。请重新检查。')
+      return list
+    },
     async commit(s) {
       const data = await rpc<{revision:number; head:number}>(b.deviceId, 'ezg_commit', { p_ledger:b.ledgerId,
         p_expected:s.expected, p_command:s.command, p_document:s.document, p_changes:s.changes })

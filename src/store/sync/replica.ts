@@ -2,6 +2,7 @@ import { db, GridTradingDB, inCloudReplica, REPLICA_KEY, selectedReplica } from 
 import { readLedgerSnapshot } from '../readSnapshot'
 import { SYNC_HOLD, writeSnapshot } from '../writeSnapshot'
 import { prepareBackup } from '../../domain/backup'
+import { differences, summarize } from '../../domain/sync/diff'
 import type { LedgerSnapshot } from '../../domain/ledgerSnapshot'
 import { content, makeDocument, readDocument, validCode, validUuid, type CloudVersion, type SyncDocument } from '../../domain/sync/document'
 import { endpoint, remote, SyncRejected, type Binding, type Submission, type SyncRemote } from './cloud'
@@ -165,7 +166,7 @@ export async function upload(review: Review, document = review.local) {
   if (!document.snapshot.records.length) throw new Error('不能上传空台账，请先记入交易。')
   if (cloud && content(cloud.document.snapshot) === content(document.snapshot)) return download(review)
   const pending: Submission = { document, command: uuid(), expected: cloud?.revision ?? 0,
-    changes: { records: document.snapshot.records.length } }
+    changes: summarize(differences(cloud?.document ?? null, document, !!state.base)) }
   const api = remote(state.binding)
   if (await api.head() !== pending.expected) throw new ViewChanged()
   await transact(review, async current => {
