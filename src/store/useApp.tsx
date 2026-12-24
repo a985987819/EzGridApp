@@ -14,6 +14,7 @@ import Dexie, { liveQuery } from 'dexie'
 import { readLedgerInputs, readLedgerSnapshot, readStoredAppState } from './readSnapshot'
 import { bookingPayload, similarFacts, tradeFacts, type BookingOptions, type BookingReceipt } from '../domain/booking'
 import { db, type ImportBatch } from './db'
+import { requireSyncReview, writeSnapshot } from './writeSnapshot'
 import { activeDependents, validateExecutionInput } from '../domain/dependencies'
 import { buildNextRoundBuyRows } from '../domain/buyBoard'
 import { consumedNextRounds, type BuySource } from '../domain/suggestions'
@@ -89,7 +90,7 @@ export interface OrdersSession {
   manualCloseWindows?: QuoteSession['manualCloseWindows']
 }
 
-const ORDERS_SESSION_KEY = 'grid-trading:orders-session'
+const ORDERS_SESSION_KEY = db.name + ':orders-session'
 const EMPTY_ORDERS_SESSION: OrdersSession = { stockName: '', closes: {}, confirmedCents: {}, overrides: {}, closeDates: {} }
 
 /**
@@ -1535,6 +1536,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const resetAll = useCallback(async () => {
     await db.transaction('rw', LEDGER_TX_TABLES(), () => Promise.all([
+      requireSyncReview('本机已清空，请核对云端数据后再继续。'),
       db.records.clear(),
       db.batches.clear(),
       db.auditLogs.clear(),
@@ -1577,54 +1579,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (json: string) => {
       // V9.69：旧导出曾给 JSON 写 UTF-8 BOM，带 BOM 的文本 JSON.parse 会直接失败。
       const data = prepareBackup(JSON.parse(json.replace(/^\uFEFF/, '')))
-      await db.transaction(
-        'rw',
-        LEDGER_TX_TABLES(),
-        async () => {
-        if (data.settings) await db.meta.put({ key: 'deriveSellPrice', value: String(data.settings.deriveSellPrice) })
-        if (data.stocks) {
-          await db.stocks.clear()
-          await db.stocks.bulkPut(data.stocks)
-        }
-        if (data.records) {
-          await db.records.clear()
-          await db.records.bulkPut(data.records)
-        }
-        if (data.batches) {
-          await db.batches.clear()
-          await db.batches.bulkPut(data.batches)
-        }
-        await db.plans.clear()
-        if (data.plans) await db.plans.bulkPut(data.plans)
-        await db.extraTargets.clear()
-        if (data.extraTargets) await db.extraTargets.bulkPut(data.extraTargets)
-        // V9.50：卖单拆买同样整表替换
-        await db.buyTargets.clear()
-        if (data.buyTargets) await db.buyTargets.bulkPut(data.buyTargets)
-        // 回补成交与计划/拆分目标同级的派生输入：恢复时同样整表替换，
-        // 否则旧库里残留的成交会污染恢复后的净持仓与奖励预算
-        await db.rebuyExecutions.clear()
-        if (data.rebuyExecutions) await db.rebuyExecutions.bulkPut(data.rebuyExecutions)
-        // 挂钩分配同样整表替换（V9.26）
-        await db.hedges.clear()
-        if (data.hedges) await db.hedges.bulkPut(data.hedges)
-        // V9.45：合并关联同样整表替换（老备份没有这段就清空）
-        await db.merges.clear()
-        if (data.merges) await db.merges.bulkPut(data.merges)
-        // V9.46：回本链归属同样整表替换（老备份没有这段就清空）
-        await db.chainLinks.clear()
-        if (data.chainLinks) await db.chainLinks.bulkPut(data.chainLinks)
-        await db.chainConversions.clear()
-        if (data.chainConversions?.length) await db.chainConversions.bulkAdd(data.chainConversions)
-        await db.bookingReceipts.clear()
-        if (data.bookingReceipts) await db.bookingReceipts.bulkAdd(data.bookingReceipts)
-        await db.auditLogs.clear()
-        if (data.auditLogs) {
-          // 保留审计身份；旧备份未带 id 时 Dexie 仍会自动分配。
-          await db.auditLogs.bulkAdd(data.auditLogs)
-        }
-        },
-      )
+      await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
+        await requireSyncReview('已从本地文件或快照恢复，请核对版本。')
+        await writeSnapshot(db, data)
+      })
       if (data.settings) setDeriveSellPriceState(data.settings.deriveSellPrice)
       setPreview(null)
       setStocks(await db.stocks.toArray())

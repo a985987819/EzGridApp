@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Card, Tag, notificationOpen } from '../../ui/kit'
 import { useApp } from '../../store/useApp'
+import { usingCloud } from '../../store/sync/replica'
 import { saveBytesWithNotice, saveDeliveryLabel, saveTextWithNotice } from '../../ui/saveFileNotice'
 import { backupBeforeRestore } from '../../ui/backupBeforeRestore'
 import { FilePicker } from '../../ui/FilePicker'
@@ -124,7 +125,7 @@ export function ManageBackup() {
           </Button>
         </div>
         <p className="hint-block" style={{ margin: '10px 0 0' }}>
-          当前数据源：{basename}。数据只存在本机 IndexedDB，长期不打开会被浏览器清理，<b>建议每周导出一次</b>。
+          当前数据源为{basename}。{usingCloud ? '正在使用同步副本，清空或恢复后须核对云端版本。' : '数据保存在本机 IndexedDB，可能被浏览器清理。'}<b>建议每周导出一次</b>。
           从 JSON 恢复会<b>整库覆盖</b>。恢复前会尝试交付一份当前台账快照；未交付时需要再次确认。
           仅在文件交给浏览器下载或系统分享后记录备份时间。
           上次备份：

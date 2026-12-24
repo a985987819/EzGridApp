@@ -2272,3 +2272,10 @@ html[data-ui-skin='antd'] .overview-top .tree-full > .ant-card-body > .tree-wrap
 .daily-snapshot-change { font-size: 12px; color: var(--animal-text-color-secondary); }
 .import-drop, .file-picker-block { display: block; }
 .file-picker:focus-within { outline: 2px solid var(--teal, #13877a); outline-offset: 2px; }
+.sync-page { overflow-wrap: anywhere; }
+.sync-page label { display: grid; gap: 5px; font-size: 14px; }
+.sync-page input { width: 100%; min-width: 0; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); }
+.sync-page summary { cursor: pointer; padding-block: 8px; }
+.sync-page code { user-select: all; font-size: 13px; }
+.sync-notice { margin: 0; padding: 9px; background: var(--block-bg); border-left: 3px solid var(--teal, #13877a); }
+.sync-entry { border-top: 1px solid var(--line); padding-top: 8px; }

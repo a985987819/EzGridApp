@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildManageHash, monthRange, parseManageQuery, parseTradesQuery, serializeTradesQuery } from './nav'
 
+it('云同步有独立深链，不含设备编号或同步码', () => {
+  expect(buildManageHash({ section: 'sync' })).toBe('#/manage?section=sync')
+  expect(parseManageQuery('section=sync')?.section).toBe('sync')
+})
+
 describe('明细筛选的 URL 序列化（S7）', () => {
   it('serialize → parse round-trip 保留全部条件', () => {
     const q = {

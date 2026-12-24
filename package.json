@@ -1,7 +1,7 @@
 {
   "name": "grid-trading",
   "private": true,
-  "version": "10.1.0",
+  "version": "10.2.0",
   "type": "module",
   "description": "网格交易管理 · 按文档 v1.1 规则复现待买/待卖清单与奖励引擎",
   "scripts": {
@@ -15,6 +15,8 @@
     "subset-fonts": "node scripts/subsetFonts.mjs",
     "e2e": "node e2e/smoke.mjs http://127.0.0.1:5173",
     "e2e:assets": "node e2e/assetPlanner.mjs http://127.0.0.1:5173",
+    "test:sync:sql": "node e2e/gridSyncSql.mjs",
+    "e2e:sync": "node e2e/gridSync.mjs",
     "e2e:export": "node e2e/exportSave.mjs http://127.0.0.1:5173",
     "e2e:chain-conversion": "node e2e/chainConversion.mjs http://127.0.0.1:5173",
     "e2e:scroll-stability": "node e2e/scrollStability.mjs http://127.0.0.1:5173",
@@ -41,6 +43,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@eslint/js": "^9.17.0",
     "@types/node": "^22.20.5",
     "@types/react": "^18.3.18",

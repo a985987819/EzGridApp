@@ -31,7 +31,7 @@ export interface ImportBatch {
   updatedCount?: number
 }
 
-class GridTradingDB extends Dexie {
+export class GridTradingDB extends Dexie {
   stocks!: Table<StockConfig, string>
   records!: Table<RawRecord, number>
   meta!: Table<MetaRow, string>
@@ -48,8 +48,8 @@ class GridTradingDB extends Dexie {
   dailySnapshots!: Table<StoredDailySnapshot, string>
   chainConversions!: Table<ChainToBaseTConversion, string>
 
-  constructor() {
-    super('grid-trading')
+  constructor(name = 'grid-trading') {
+    super(name)
     this.version(1).stores({
       stocks: 'id, name',
       records: 'sourceRow, importKey, stockName',
@@ -102,4 +102,13 @@ class GridTradingDB extends Dexie {
   }
 }
 
-export const db = new GridTradingDB()
+// 已启用的副本独立保存，原 grid-trading 不改名、不升级、不借给其他账本。
+export const REPLICA_KEY = 'ezgrid.activeReplica.v1'
+export function selectedReplica(): string {
+  try {
+    const key = localStorage.getItem(REPLICA_KEY)
+    return key && /^grid-trading:cloud:[a-f0-9-]{36}:[a-f0-9-]{36}$/.test(key) ? key : 'grid-trading'
+  } catch { return 'grid-trading' }
+}
+export const db = new GridTradingDB(selectedReplica())
+export const inCloudReplica = db.name !== 'grid-trading'

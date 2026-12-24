@@ -3,6 +3,7 @@ import { Card } from '../ui/kit'
 import { ManageImport } from './manage/ManageImport'
 import { ManageStocks } from './manage/ManageStocks'
 import { ManageBackup } from './manage/ManageBackup'
+import { usingCloud } from '../store/sync/replica'
 import { ManageSettings } from './manage/ManageSettings'
 import { ManageUpdates } from './manage/ManageUpdates'
 import { ManageMoney } from './manage/ManageMoney'
@@ -22,8 +23,8 @@ const GROUPS: Group[] = [
     entries: [{ key: 'assets', label: '资产规划' }],
   },
   {
-    key: 'data', label: '数据与备份', desc: '导入台账 · 本地备份与恢复', Icon: IconDownload,
-    entries: [{ key: 'import', label: '导入数据' }, { key: 'backup', label: '备份' }],
+    key: 'data', label: '数据与备份', desc: '导入数据 · 本地备份 · 云同步', Icon: IconDownload,
+    entries: [{ key: 'import', label: '导入数据' }, { key: 'backup', label: '备份' }, { key: 'sync', label: '云同步' }],
   },
   {
     key: 'help', label: '使用指南', desc: '操作指南 · 完整文档 · 项目更新说明', Icon: IconBook,
@@ -40,6 +41,7 @@ const ENTRIES = GROUPS.flatMap((g) => g.entries)
 export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => void; query?: ManageQuery }) {
   // A page retry remounts ManagePage and must also retry a rejected guide import.
   const [ManageGuide] = useState(() => lazy(() => import('./manage/ManageGuide')))
+  const [ManageSync] = useState(() => lazy(() => import('./manage/ManageSync')))
   const [AssetPlannerPage] = useState(() => lazy(() => import('../asset-planner/AssetPlanner').then((m) => ({ default: m.AssetPlanner }))))
   const current = ENTRIES.find((s) => s.key === query?.section)
   const currentGroup = GROUPS.find((g) => g.entries.some((s) => s.key === query?.section))
@@ -49,7 +51,7 @@ export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => 
       <div className="stack">
         <div className="page-title">
           <h2>我的</h2>
-          <p>本地台账 · 数据只存这台设备</p>
+          <p>{usingCloud ? '同步台账 · 在云同步中核对版本' : '本地台账 · 数据只存这台设备'}</p>
         </div>
         <Card>
           <div className="manage-groups" data-testid="manage-groups">
@@ -108,6 +110,10 @@ export function ManagePage({ goTrades, query }: { goTrades: (q: TradesQuery) => 
       {current.key === 'assets' ? (
         <Suspense fallback={<div className="empty-box" role="status">正在打开资产规划…</div>}>
           <AssetPlannerPage />
+        </Suspense>
+      ) : current.key === 'sync' ? (
+        <Suspense fallback={<div className="empty-box" role="status">正在打开云同步…</div>}>
+          <ManageSync />
         </Suspense>
       ) : current.key === 'money' ? (
         <ManageMoney />

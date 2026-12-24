@@ -1,0 +1,63 @@
+import { randomUUID as uuid } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { gridPostgres } from './lib/gridPostgres.mjs'
+const { db, sql, rpc, as, permit } = await gridPostgres()
+try {
+  const owner = uuid(), other = uuid(), outsider = uuid(), code = '000321654'
+  const pair = (uid, create=false, key=code) => rpc(uid, 'ezg_pair', {p_code:key,p_name:'测试',p_create:create})
+  await assert.rejects(pair(null),/permission denied/)
+  await assert.rejects(pair(owner,true,'1234'),/INVALID_PAIR/)
+  assert.equal((await pair(owner,true)).state,'permit')
+  await permit(owner)
+  const { ledgerId, deviceId } = await pair(owner,true)
+  assert.equal(deviceId,owner)
+  const p_ledger = ledgerId
+  const read = (uid,p_revision=0) => rpc(uid,'ezg_read',{p_ledger,p_revision})
+  const devices = (p_action='list',p_request=null,uid=owner) => rpc(uid,'ezg_devices',{p_ledger,p_action,p_request})
+  assert.equal((await pair(other)).state,'pending')
+  await assert.rejects(read(other),/FORBIDDEN/)
+  const req=(await devices()).find(d=>d.deviceId===other).requestId
+  await assert.rejects(devices('approve',req,other),/FORBIDDEN/)
+  await devices('approve',req)
+  assert.equal((await pair(other)).ledgerId,ledgerId)
+  assert.equal((await read(other)).head,0)
+  await assert.rejects(devices('approve',req),/STALE_REQUEST/)
+  await assert.rejects(as(owner,'select * from ezgrid_private.ledgers'),/permission denied/)
+  await assert.rejects(as(owner,'update public.ezg_heads set revision=5'),/permission denied/)
+  assert.equal((await as(outsider,'select * from public.ezg_heads')).length,0)
+  assert.equal((await as(other,'select * from public.ezg_heads')).length,1)
+  console.log('PASS 建账许可、前导零、设备审批、RLS、限制直接访问')
+  const doc = n => ({protocol:1,identities:{},snapshot:{schemaVersion:15,settings:{deriveSellPrice:false},exportedAt:'2026-12-24',
+    records:[{sourceRow:1,buyQtyRaw:n}],stocks:[],batches:[],auditLogs:[],rebuyExecutions:[],plans:[],extraTargets:[],buyTargets:[],hedges:[],merges:[],chainLinks:[],chainConversions:[],bookingReceipts:[]}})
+  const send = (uid,p_expected,p_document,p_command=uuid()) => rpc(uid,'ezg_commit',{p_ledger,p_command,p_document,p_expected,p_changes:{added:1}})
+  const cmd=uuid()
+  await assert.rejects(send(outsider,0,doc(1)),/FORBIDDEN/)
+  await assert.rejects(send(other,0,{}),/INVALID_DOCUMENT/)
+  assert.equal((await send(other,0,doc(1),cmd)).revision,1)
+  assert.equal((await send(other,0,doc(1),cmd)).revision,1)
+  await assert.rejects(send(other,0,doc(2),cmd),/COMMAND_MISMATCH/)
+  await assert.rejects(send(owner,0,doc(1),cmd),/COMMAND_MISMATCH/)
+  await assert.rejects(send(owner,0,doc(2)),/STALE_HEAD/)
+  const empty = doc(1); empty.snapshot.records=[]
+  await assert.rejects(send(owner,1,empty),/EMPTY_LEDGER/)
+  const same=doc(1); same.snapshot.exportedAt='2026-12-25'
+  assert.equal((await send(owner,1,same)).revision,1)
+  assert.deepEqual((await read(other,1)).document,doc(1))
+  await db.exec(sql)
+  assert.equal((await read(other)).head,1)
+  console.log('PASS 重复迁移、原子版本比较、命令重试、空账本保护、内容相同不加版本')
+  await db.exec("update ezgrid_private.ledger_snapshots set created_at=now()-interval '2 days'")
+  for (let i=2;i<=35;i++) await send(owner,i-1,doc(i))
+  const versions = await read(owner,-1)
+  assert.equal(versions.length,31)
+  assert.equal(versions.at(-1).revision,1)
+  await assert.rejects(read(other,2),/MISSING_REVISION/)
+  assert.deepEqual(await send(other,0,doc(1),cmd),{revision:1,head:35})
+  await devices('revoke',req)
+  await assert.rejects(read(other,1),/FORBIDDEN/)
+  await assert.rejects(send(other,35,doc(36)),/FORBIDDEN/)
+  assert.equal((await as(other,'select * from public.ezg_heads')).length,0)
+  for (let i=0;i<12;i++) await pair(outsider,false,'123456780')
+  assert.equal((await pair(outsider)).state,'limited')
+  console.log('PASS 保留最近30版和30天每日末版、撤销权限、限制配对频次')
+} finally { await db.close() }
