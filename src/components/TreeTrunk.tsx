@@ -44,7 +44,7 @@ function aggregate(
   stockName: string,
   sells: { stockName: string; priceCents: number | null; qty: number; profitCents: number | null }[],
   targets: SellTarget[],
-  orders: { stockName: string; rebuyPriceCents: number; remainingQty: number }[],
+  buySplits: Ledger['buySplits'],
 ): TreeLevel[] {
   const map = new Map<number, TreeLevel>()
   const get = (p: number) => {
@@ -55,9 +55,9 @@ function aggregate(
     }
     return l
   }
-  for (const o of orders) {
-    if (o.stockName !== stockName || o.remainingQty <= 0) continue
-    get(o.rebuyPriceCents).buyQty += o.remainingQty
+  for (const split of buySplits) {
+    if (split.stockName !== stockName || split.qty <= 0) continue
+    get(split.priceCents).buyQty += split.qty
   }
   for (const t of targets) {
     if (t.stockName !== stockName) continue
@@ -111,8 +111,8 @@ export function TreeTrunk({
     [actualSells, effYear],
   )
   const allLevels = useMemo(
-    () => aggregate(stockName, scopedSells, ledger.targets, ledger.orders),
-    [stockName, scopedSells, ledger.targets, ledger.orders],
+    () => aggregate(stockName, scopedSells, ledger.targets, ledger.buySplits),
+    [stockName, scopedSells, ledger.targets, ledger.buySplits],
   )
   // 成交视图只留已成交档：不把待买/待卖的价位带进价格轴，也不参与视野裁剪
   const levels = useMemo(

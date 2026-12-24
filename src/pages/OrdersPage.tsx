@@ -1,21 +1,24 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Check, CircleX, LoaderCircle, RefreshCw } from 'lucide-react'
-import { allocatePlan, bookingContributions } from '../domain/booking'
+import { allocatePlan } from '../domain/booking'
+import { TradeBookingModal, type TradeBooking } from '../components/TradeBookingModal'
+import { bookingFailure } from '../ui/bookingDraft'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { Button, Card, Input, Modal, Tag, notificationOpen } from '../ui/kit'
 import { Select } from '../ui/Select'
 import { useApp } from '../store/useApp'
 import { activeStocks } from '../domain/stocks'
-import { recordNoLabel, type RecordNoIndex } from '../domain/recordNo'
+import { lotLabel, recordNoLabel } from '../domain/recordNo'
 import { isHedgeable } from '../domain/hedge'
 import { limitRange } from '../domain/limit'
-import { centsToYuan, toCents } from '../domain/money'
+import { centsToYuan, parseTradeAmount, toCents } from '../domain/money'
 import { inputOrDefault } from '../domain/formDefaults'
 import { mergeTargetRows, type TargetRow } from '../domain/merge'
 import { buildBuySuggestions, compareBuyPrice, consumedNextRounds, splitBuySuggestions, type BuySuggestion } from '../domain/suggestions'
 import { buildNextRoundBuyRows } from '../domain/buyBoard'
 import { buildBuyWindow, selectBuyWindow } from '../domain/buyWindow'
-import { GRID_MODE_LABEL } from '../domain/gridStrategy'
+import { GRID_MODE_LABEL, isTMode } from '../domain/gridStrategy'
+import { openBuyTargets } from '../domain/rebuyTargets'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { buildTradeSourceIndex, tradeSourceLink, type TradeSourceLink } from '../ui/tradeLinks'
 import { toCsv } from '../ui/csv'
@@ -28,7 +31,7 @@ import { useScrollHeader } from '../ui/scrollHeader'
 import { transitionView } from '../ui/transitions'
 import { enterSubmit } from '../ui/enterSave'
 import type { TradesQuery } from '../ui/nav'
-import type { RebuyOrder } from '../domain/types'
+import type { BuySplit, RebuyOrder } from '../domain/types'
 import { HedgeSheet } from '../components/HedgeBinder'
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { manualCloseSessionPatch } from '../domain/quoteSession'
@@ -93,12 +96,6 @@ function OrderHeading({ title, color, rows, amountLabel, amountTestId }: {
   )
 }
 
-/** 批次显示名：真实批次用「第 N 笔」；虚拟回补批次单独标注（V9.43） */
-function lotLabel(lotId: string, index: RecordNoIndex): string {
-  if (lotId.startsWith('lot:exec:')) return '回补批次'
-  return recordNoLabel(Number(lotId.replace('lot:', '')), index)
-}
-
 type PlanAmountRow = {
   priceCents: number
   qty: number
@@ -117,31 +114,11 @@ function planChangeText(row: PlanAmountRow, edited: boolean): string | null {
   return `改单前 原均价 ${price(originalAverage)} × ${qty(row.originalQty)} 股 / ${money(row.originalAmountCents)} → 现 ${price(row.priceCents)} × ${qty(row.qty)} 股 / ${money(row.amountCents)}`
 }
 
-function OrderFacts({
-  amountLabel,
-  amountCents,
-  amountTestId,
-  progress,
-  progressTestId,
-  change,
-  changeTestId,
-}: {
-  amountLabel?: string
-  amountCents?: number
-  amountTestId?: string
-  progress?: string | null
-  progressTestId?: string
-  change?: string | null
-  changeTestId?: string
-}) {
-  if (!amountLabel && !progress && !change) return null
+function OrderFacts({ change, changeTestId }: { change: string | null; changeTestId: string }) {
+  if (!change) return null
   return (
     <div className="order-facts tiny muted">
-      {amountLabel && amountCents !== undefined && (
-        <span className="num" data-testid={amountTestId}>{amountLabel} {money(amountCents)}</span>
-      )}
-      {progress && <span className="num" data-testid={progressTestId}>{progress}</span>}
-      {change && <span className="num order-change" data-testid={changeTestId}>{change}</span>}
+      <span className="num order-change" data-testid={changeTestId}>{change}</span>
     </div>
   )
 }
@@ -185,8 +162,6 @@ export function OrdersPage({
     patchOrdersSession,
     previousClose,
     recordRebuy,
-    recordLotSales,
-    recordBuySuggestion,
     removeRebuy,
     savePlans,
     merges,
@@ -270,21 +245,24 @@ export function OrdersPage({
   const justRebought = useFlashOnAppear(
     useMemo(() => orders.filter((o) => o.execQty > 0).map((o) => o.sourceRow), [orders]),
   )
-  /** 台账逐笔列表按回补价从高到低，同价保持原顺序。 */
+  const targetsByRow = useMemo(() => openBuyTargets(view.buySplits), [view.buySplits])
+  /** 台账逐笔列表按当前最高待买价从高到低，同价保持原顺序。 */
   const orderedRebuys = useMemo(
-    () => [...orders].sort((a, b) => b.rebuyPriceCents - a.rebuyPriceCents),
-    [orders],
+    () => [...orders].sort((a, b) => (targetsByRow.get(b.sourceRow)?.[0]?.priceCents ?? b.rebuyPriceCents)
+      - (targetsByRow.get(a.sourceRow)?.[0]?.priceCents ?? a.rebuyPriceCents)),
+    [orders, targetsByRow],
   )
   const summary = view.byStock.find((s) => s.stockName === effectiveStock)
   /** 可挂钩 / 可改挂的裸卖：没买入批次、有卖出量、一次都没回补（与有没有待买订单无关，V9.32） */
   const nakedOpenRows = useMemo(() => {
     const execByRow = new Map<number, number>()
     // V9.57：挂钩只作用在「基础股」上；奖励股是额外买入，不算已买回欠量
+    const baseTRows = new Set(orders.filter(o => isTMode(o.strategyMode)).map(o => o.sourceRow))
     for (const o of orders) execByRow.set(o.sourceRow, Math.max(0, o.execQty - o.doneRewardQty))
     const set = new Set<number>()
     for (const r of records) {
       if (r.deletedAt || r.stockName !== effectiveStock) continue
-      if (isHedgeable(r, execByRow.get(r.sourceRow) ?? 0)) set.add(r.sourceRow)
+      if (!baseTRows.has(r.sourceRow) && isHedgeable(r, execByRow.get(r.sourceRow) ?? 0)) set.add(r.sourceRow)
     }
     return set
   }, [orders, records, effectiveStock])
@@ -325,7 +303,8 @@ export function OrdersPage({
       }).filter((r) => r.stockName === effectiveStock).sort(compareBuyPrice),
     [view.lots, view.orders, view.sells, view.groups, merges, effectiveStock, records],
   )
-  const buySuggestions = useMemo(() => buildBuySuggestions(buySplits, nextRound, plans, view.groups), [buySplits, nextRound, plans, view.groups])
+  const buyWindow = buildBuyWindow({ lots: view.lots, stockName: effectiveStock, intervalCents: cfg?.intervalCents, range })
+  const buySuggestions = buildBuySuggestions(buySplits, nextRound, plans, view.groups, buyWindow)
   /**
    * V9.58 挂单页三组：**应该买入** = 先卖后买（或带敞口）的档——卖出拿回来的钱就欠着这些股；
    * **锦上添花** = 已完成批次的下一轮应买 + 先买后卖行里 P 列填了价的待回补（「P 列再买」），
@@ -333,31 +312,19 @@ export function OrdersPage({
    */
   const exposedOrderIds = useMemo(() => new Set(orders.filter((o) => o.exposure).map((o) => o.id)), [orders])
   const { mustBuy, bonus } = splitBuySuggestions(buySuggestions, exposedOrderIds)
-  const buyWindow = buildBuyWindow({ lots: view.lots, stockName: effectiveStock, intervalCents: cfg?.intervalCents, range })
   const { today: mustToday, outside: mustOut, excluded: mustExcluded } = selectBuyWindow(mustBuy, buyWindow)
   const { today: bonusToday, outside: bonusOut, excluded: bonusExcluded } = selectBuyWindow(bonus, buyWindow)
   const excludedBuyPlans = [...mustExcluded, ...bonusExcluded].filter(r => r.edited)
   const buyGroup = (r: BuySuggestion) => mustBuy.includes(r) ? '应该买入' : '锦上添花'
   const excludedReason = buyWindow.referenceCents === null ? '' : `计划买价须低于最低持仓成本 ${price(buyWindow.referenceCents)} 元`
   const buyRangeText = buyWindow.todayRange
-    ? `今日可选买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
-    : range ? '今日涨跌停区间内没有符合条件的买价' : '获取或填写昨收后可查看今日范围'
+    ? `普通网格买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
+    : range ? '普通网格暂无符合条件的买价' : mustToday.length ? '仅列自选目标，昨收区间待确认' : '获取或填写昨收后可查看今日范围'
   const buyFilterText = range
     ? mustExcluded.length + mustOut.length > 0
-      ? `本组已筛除 ${mustExcluded.length + mustOut.length} 档（低于成本 ${mustExcluded.length} 档 · 区间外 ${mustOut.length} 档）`
+      ? `本组已筛除 ${mustExcluded.length + mustOut.length} 档（不低于成本 ${mustExcluded.length} 档 · 区间外 ${mustOut.length} 档）`
       : `本组当前可选 ${mustToday.length} 档`
     : ''
-  const sellProgress = (r: TargetRow): string | null => {
-    const lots = [...new Set(r.lotIds)].flatMap((id) => {
-      const lot = view.lots.find((candidate) => candidate.id === id)
-      return lot ? [lot] : []
-    })
-    if (lots.length === 0) return null
-    const totalQty = lots.reduce((sum, lot) => sum + lot.qty, 0)
-    const soldQty = lots.reduce((sum, lot) => sum + lot.soldQty, 0)
-    const remainingQty = lots.reduce((sum, lot) => sum + lot.remainingQty, 0)
-    return `本次计划 ${qty(r.qty)} 股 · 批次累计已卖 ${qty(soldQty)} / ${qty(totalQty)} 股 · 剩余 ${qty(remainingQty)} 股`
-  }
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -471,44 +438,10 @@ export function OrdersPage({
     if (!excluded.length) return '待买价均在今日区间外'
     return `${excluded.length} 档不低于最低持仓成本，${outside.length} 档在区间外`
   }
-  /** V9.93（§7）：保存失败文案统一附「结果不明→先核对、勿重复新增」，但对显式校验类错误不加。 */
-  const saveFailDesc = (e: unknown): string => {
-    const m = e instanceof Error ? e.message : String(e)
-    const validation = /不合法|要填|最多记录|超出|已有后续|不能撤销|请先/.test(m)
-    return validation ? m : `${m}；如不确定是否已保存，请先到明细核对，勿重复新增`
-  }
-  const [trade,setTrade]=useState<{side:'buy'|'sell';buy?:BuySuggestion;sell?:TargetRow}|null>(null)
+  const [trade, setTrade] = useState<TradeBooking | null>(null)
   /** 回补成交（子单）行内编辑 / 删除弹窗 */
   const [execEdit,setExecEdit]=useState<RebuyExecEditing|null>(null)
   const [execEditDelete,setExecEditDelete]=useState(false)
-  const [tradePrice,setTradePrice]=useState('')
-  const [tradeQty,setTradeQty]=useState('')
-  const [tradeDate,setTradeDate]=useState(todayIso())
-  const [savingTrade,setSavingTrade]=useState(false)
-  const tradeCheck = useBookingCheck('order-trade', { side: trade?.side ?? 'buy', stockName: trade?.buy?.stockName ?? effectiveStock, date: tradeDate, priceCents: toCents(inputOrDefault(tradePrice, trade ? centsToYuan((trade.buy ?? trade.sell!).priceCents) : '')), qty: Number(inputOrDefault(tradeQty, trade ? String((trade.buy ?? trade.sell!).qty) : '')) }, [trade, tradePrice, tradeQty, tradeDate])
-  function openTrade(side:'buy'|'sell',row:BuySuggestion|TargetRow){
-    tradeCheck.reset()
-    setTrade(side==='buy'?{side,buy:row as BuySuggestion}:{side,sell:row as TargetRow})
-    // V9.79：价量留空，placeholder 就是这条挂单的默认值——直接点保存即按建议成交。
-    setTradePrice('');setTradeQty('');setTradeDate(todayIso())
-  }
-  async function saveTrade(){
-    if(!trade||savingTrade)return
-    const r=trade.buy??trade.sell!
-    setSavingTrade(true)
-    try{
-      const p=toCents(inputOrDefault(tradePrice,centsToYuan(r.priceCents)))
-      const q=Number(inputOrDefault(tradeQty,String(r.qty)))
-      if(p===null)throw new Error('成交价不合法')
-      if(q>r.qty)throw new Error(`本次最多记录 ${r.qty} 股`)
-      const receipt = trade.buy ? await recordBuySuggestion(trade.buy.sources,q,p,tradeDate||todayIso(),tradeCheck.options())
-        : await recordLotSales(trade.sell!.targets.map((t)=>({lotId:t.lotId,targetId:t.id,qty:t.qty})),q,p,tradeDate||todayIso(),tradeCheck.options())
-      tradeCheck.completed()
-      setTrade(null)
-      notificationOpen({message:'成交已记录',description:`编号 ${receipt.id} · 本次 ${receipt.qty} 股，已按来源分配。可在明细 → 成交流水核对。`,type:'success'})
-    }catch(e){notificationOpen({message:'记录失败',description:saveFailDesc(e),type:'error'})}
-    finally{setSavingTrade(false)}
-  }
   function editBuyPlan(r: BuySuggestion) {
     const plan = plans.find(p => p.kind === 'buy' && p.refId === r.key)
     // 撞价合并后使用整行现价现量，成员价量仍按原身份分配保存。
@@ -528,7 +461,7 @@ export function OrdersPage({
   }
   const buySuggestionLine = (r: BuySuggestion) => {
     const link = tradeSourceLink(r.stockName, r.sources.filter(source => source.qty > 0).map(source => source.row), sourceIndex)
-    const baseTBuy = r.strategyMode === 'baseT' || r.sources.some((source) => 'strategyMode' in source && source.strategyMode === 'baseT')
+    const baseTBuy = isTMode(r.strategyMode) || r.sources.some(source => source.kind === 'order' && isTMode(source.strategyMode))
     const chainOpen = r.sources.some((source) => openChainRows.rows.has(source.row))
     const nextOnly = r.sources.every(v => v.kind === 'next')
     return (
@@ -582,10 +515,10 @@ export function OrdersPage({
           <Button data-emphasis="true" size="small" data-action="suggestion-buy" onClick={() => {
             const source = r.sources[0]
             const order = source?.kind === 'order' ? orders.find(o => o.id === source.id) : null
-            if (r.sources.length !== 1 || !order || source.kind !== 'order') return openTrade('buy', r)
-            const split = buySplits.find(b => b.orderId === order.id && b.key === source.splitKey)
-              ?? buySplits.find(b => b.orderId === order.id)
-            openExec(order, { qty: r.qty, priceCents: r.priceCents, splitKey: split?.key })
+            if (r.sources.length !== 1 || !order || source.kind !== 'order') return setTrade({ side: 'buy', row: r })
+            const split = buySplits.find(b => b.orderId === order.id && (!source.splitKey || b.key === source.splitKey))
+            if (!split) return notificationOpen({ message: '待买目标已变化，请重新选择', type: 'warning' })
+            openExec(order, split, r)
           }}>记成交</Button>
         </div>
         <details className="order-details tiny muted" data-order-disclosure={`buy:${r.key}`}>
@@ -655,6 +588,7 @@ export function OrdersPage({
         key={`s-${r.key}`}
         className={`line order-row pending-sell ${link.query ? 'clickable' : ''}${chainOpen ? ' chain-open' : ''}`}
         data-row={r.anchorRow}
+        data-price={r.priceCents}
         data-amount-cents={r.amountCents}
         data-chain-open={chainOpen ? '1' : undefined}
         data-merge-group={r.merged ? r.key : undefined}
@@ -672,11 +606,6 @@ export function OrdersPage({
           </strong>
         </div>
         <OrderFacts
-          amountLabel="预计卖出"
-          amountCents={r.amountCents}
-          amountTestId="sell-expected-amount"
-          progress={sellProgress(r)}
-          progressTestId="sell-progress"
           change={planChangeText(r, r.planPriceCents != null)}
           changeTestId="sell-plan-change"
         />
@@ -695,7 +624,7 @@ export function OrdersPage({
           >
             改单
           </Button>
-          <Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(() => openTrade('sell', r))}>记卖出</Button>
+          <Button data-emphasis="true" size="small" data-action="sell-execution" onClick={stopWith(() => setTrade({ side: 'sell', row: r }))}>记卖出</Button>
         </div>
         <details className="order-details tiny muted" data-testid={r.merged ? 'sell-merge-members' : undefined} data-order-disclosure={`sell:${r.key}`}>
           <summary>{r.targets.length} 笔明细</summary>
@@ -735,14 +664,15 @@ export function OrdersPage({
 
   // 记成交
   const [execOrder, setExecOrder] = useState<RebuyOrder | null>(null)
-  const [execSplitKey, setExecSplitKey] = useState<string | undefined>()
+  const [execSplit, setExecSplit] = useState<BuySplit>()
   const [execQty, setExecQty] = useState('')
   const [execPrice, setExecPrice] = useState('')
   const [execReward, setExecReward] = useState('')
+  const [execDate, setExecDate] = useState(todayIso)
   const [execDefaults,setExecDefaults]=useState({qty:0,priceCents:0,reward:0})
   /** V9.55：保存回补成交在途保护（连点两下会记两笔） */
   const [savingExec, setSavingExec] = useState(false)
-  const execCheck = useBookingCheck('order-rebuy', { side: 'buy', stockName: execOrder?.stockName ?? '', date: todayIso(), priceCents: toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))), qty: Number(inputOrDefault(execQty, String(execDefaults.qty))) }, [execOrder?.id, execSplitKey, execQty, execPrice, execReward])
+  const execCheck = useBookingCheck('order-rebuy', { side: 'buy', stockName: execOrder?.stockName ?? '', date: execDate, priceCents: toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))), qty: Number(inputOrDefault(execQty, String(execDefaults.qty))) }, [execOrder?.id, execSplit, execQty, execPrice, execReward, execDate])
 
   function openPlan(draft: PlanDraft, planPriceCents?: number | null, planQtyValue?: number | null) {
     setPlanRef(draft)
@@ -780,14 +710,12 @@ export function OrdersPage({
     }
   }
 
-  function openExec(o: RebuyOrder, suggestion?: {qty:number;priceCents:number;splitKey?:string}) {
+  function openExec(o: RebuyOrder, split: BuySplit, suggestion: { qty: number; priceCents: number } = split) {
     execCheck.reset()
     setExecOrder(o)
-    setExecSplitKey(suggestion?.splitKey)
-    const split=suggestion?.splitKey?buySplits.find((b)=>b.key===suggestion.splitKey):undefined
-    const baseLeft=split?.baseRemainingQty??Math.max(0,o.baseQty-o.execQty+o.doneRewardQty)
-    const defaults={qty:suggestion?.qty??o.remainingQty,priceCents:suggestion?.priceCents??o.rebuyPriceCents,reward:suggestion?Math.max(0,suggestion.qty-baseLeft):Math.max(0,o.rewardQty-o.doneRewardQty)}
-    setExecDefaults(defaults)
+    setExecDate(todayIso())
+    setExecSplit(split)
+    setExecDefaults({ qty: suggestion.qty, priceCents: suggestion.priceCents, reward: Math.max(0, suggestion.qty - split.baseRemainingQty) })
     // V9.79：留空，placeholder = 默认价量；直接点保存就是按建议回补。
     setExecQty('')
     setExecPrice('')
@@ -801,14 +729,11 @@ export function OrdersPage({
     if (savingExec) return
     setSavingExec(true)
     try {
-      const q = Number(inputOrDefault(execQty, String(execDefaults.qty)))
       const priceText = inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))
-      const p = toCents(priceText)
+      const { qty: q, priceCents: p } = parseTradeAmount(priceText, inputOrDefault(execQty, String(execDefaults.qty)), '买入')
       const r = Number(inputOrDefault(execReward, String(execDefaults.reward)))
-      if (!Number.isInteger(q) || q <= 0) throw new Error('股数要填正整数')
-      if (p === null || p <= 0) throw new Error('回补价不合法')
       if (!Number.isInteger(r) || r < 0) throw new Error('奖励股数不合法')
-      const receipt = await recordRebuy(execOrder, q, p, r, undefined, execSplitKey, execCheck.options())
+      const receipt = await recordRebuy(execOrder, q, p, r, undefined, execSplit, execCheck.options(), isTMode(execOrder.strategyMode) ? execDate : undefined)
       execCheck.completed()
       setExecOrder(null)
       notificationOpen({
@@ -817,7 +742,7 @@ export function OrdersPage({
         type: 'success',
       })
     } catch (e) {
-      notificationOpen({ message: '记录失败', description: saveFailDesc(e), type: 'error' })
+      notificationOpen({ message: '记录失败', description: bookingFailure(e), type: 'error' })
     } finally {
       setSavingExec(false)
     }
@@ -860,7 +785,7 @@ export function OrdersPage({
       )
     }
     /** 复制清单顺序跟随页面（应该卖出 → 应该买入 → 锦上添花），卖档全部列出；区间外只报买入数量 */
-    if (buyWindow.referenceCents !== null) lines.push(`上次最低未完成买单 ${price(buyWindow.referenceCents)} · 买入仅推荐低于此价的档位`)
+    if (buyWindow.referenceCents !== null) lines.push(`上次最低未完成买单 ${price(buyWindow.referenceCents)} · 普通网格仅推荐低于此价的档位`)
     const musts = mustToday
     const bonuses = bonusToday
     const sells = sellShown
@@ -1067,7 +992,7 @@ export function OrdersPage({
         )}
       </Card>
 
-      {/* 3. 应该买入：保留原欠股账务，推荐只展示最低持仓成本以下的日内档位。 */}
+      {/* 3. 应该买入：普通网格受成本限制，用户的买回目标单独判断。 */}
       <Card data-testid="must-buy-card">
         <OrderHeading title="应该买入" color="app-red" rows={mustToday} amountLabel="预计所需资金" amountTestId="must-buy-total" />
         <div className="order-guidance tiny muted" data-testid="buy-guidance">
@@ -1196,11 +1121,13 @@ export function OrdersPage({
           ) : (
             <div className="data-block">
               {orderedRebuys.map((o) => {
-                const z = zone(o.rebuyPriceCents)
+                const pending = targetsByRow.get(o.sourceRow) ?? []
+                const first = pending[0]
+                const z = zone(first?.priceCents ?? o.rebuyPriceCents)
                 const link = view.effectiveHedges.find((h) => h.sellRow === o.sourceRow && h.items.length > 0)
                 const source = tradeSourceLink(o.stockName, [o.sourceRow], sourceIndex)
                 // V9.75：逐笔台账里的底仓做T未完成买单同样加粗，方便和挂单区对上。
-                const baseTBuy = o.strategyMode === 'baseT' && o.remainingQty > 0
+                const baseTBuy = isTMode(o.strategyMode) && o.remainingQty > 0
                 // 逐笔列出这笔回补单已经记录的回补成交（先卖后买部分回补后可逐笔改/删）
                 const relatedExecs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
                 return (
@@ -1214,7 +1141,7 @@ export function OrdersPage({
                   >
                     <div className="left">
                       <div className="t1 num">
-                        {price(o.rebuyPriceCents)}
+                        {pending.length > 1 ? pending.length + ' 档' : price(first?.priceCents ?? o.rebuyPriceCents)}
                         <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
                           {' '}× {qty(o.remainingQty)} 股
                         </span>
@@ -1231,14 +1158,14 @@ export function OrdersPage({
                         {o.rewardQty > 0 && ` + 奖励 ${o.rewardQty}`}
                         {o.execQty > 0 && ` · 已回补 ${o.execQty}`}
                         {/* V9.33：这笔卖已挂到高位买单上，那这张买入单其实可以撤（买了也会自动解挂） */}
-                        {link && ' · 已挂高位，这张买单可撤'}
-                        {` · 组池 ${money(o.grossProfitCents)} / ${o.hands} 手`}
+                        {link && !isTMode(o.strategyMode) && ' · 已挂高位，这张买单可撤'}
+                        {!isTMode(o.strategyMode) && ` · 组池 ${money(o.grossProfitCents)} / ${o.hands} 手`}
                       </div>
                       <div className="tag-row" style={{ marginTop: 4 }}>
                         <SourceDetails link={source} goTrades={goTrades} />
                         {/* V9.54：先卖后买的待买单独标出来（明细页/明细卡同一个标签），敞口照旧提醒 */}
                         {o.sellFirst ? (
-                          <Tag size="small" variant="soft" color="app-teal" data-testid="rebuys-sell-first">先卖后买</Tag>
+                          <Tag size="small" variant="soft" color="app-teal" data-testid="rebuys-sell-first">{o.strategyMode ? GRID_MODE_LABEL[o.strategyMode] : '先卖后买'}</Tag>
                         ) : (
                           <Tag size="small" variant="soft" color={o.exposure ? 'app-red' : 'app-teal'}>
                             {o.exposure ? '空头敞口' : '回补再买入'}
@@ -1247,14 +1174,13 @@ export function OrdersPage({
                         {o.sellFirst && o.exposure && (
                           <Tag size="small" variant="soft" color="app-red">空头敞口</Tag>
                         )}
-                        <Tag
-                          size="small"
-                          variant="soft"
-                          color={z === '区间内' ? 'app-green' : z === '无区间' ? 'default' : 'app-red'}
-                        >
-                          {z}
-                        </Tag>
-                        {o.remainingQty > 0 && <Button data-emphasis="true" size="small" data-action="rebuy-execution" onClick={stopWith(()=>openExec(o))}>记成交</Button>}
+                        {pending.length === 1 && <Tag size="small" variant="soft" color={z === '区间内' ? 'app-green' : z === '无区间' ? 'default' : 'app-red'}>{z}</Tag>}
+                        {pending.map(split => (
+                          <Button key={split.key} data-emphasis="true" size="small" data-action="rebuy-execution"
+                            onClick={stopWith(() => openExec(o, split))}>
+                            {pending.length > 1 && price(split.priceCents) + ' × ' + qty(split.qty) + ' · '}记成交
+                          </Button>
+                        ))}
                         {o.execQty > 0 && (
                           <Button size="small" type="text" onClick={stopWith(() => void undoExec(o.id))}>撤销最后一笔</Button>
                         )}
@@ -1310,30 +1236,7 @@ export function OrdersPage({
         </details>
       </Card>
 
-      <Modal className="booking-modal" open={trade!==null} title={trade?.side==='sell'?'记卖出成交':'记买入成交'} typewriter={false} onClose={()=>!savingTrade&&setTrade(null)}
-        footer={<div className="row"><Button type="primary" data-emphasis="true" disabled={savingTrade} onClick={()=>void saveTrade()}>{savingTrade ? '保存中…' : '保存成交'}</Button><Button disabled={savingTrade} onClick={()=>setTrade(null)}>取消</Button></div>}>
-        <div onKeyDown={enterSubmit(() => void saveTrade())}>
-        <p className="tiny muted" style={{ marginTop: 0 }}>股票：{trade?.buy?.stockName ?? effectiveStock}</p>
-        <div className="form-grid">
-          <label><span>实际成交价</span><Input value={tradePrice} onChange={(e)=>setTradePrice(e.target.value)} placeholder={trade ? centsToYuan((trade.buy ?? trade.sell!).priceCents) : ''} data-field="tradePrice" /></label>
-          <label><span>实际成交量</span><Input value={tradeQty} onChange={(e)=>setTradeQty(e.target.value)} placeholder={trade ? String((trade.buy ?? trade.sell!).qty) : ''} data-field="tradeQty" /></label>
-          <label><span>成交日期</span><DateField value={tradeDate} onChange={setTradeDate} /></label>
-        </div>
-        <p className="tiny muted">
-          {trade && (
-            <>
-              这条挂单 {qty(trade.buy ? trade.buy.qty : trade.sell!.qty)} 股：成交量填小一点就是部分成交，剩下的继续挂着。
-            </>
-          )}
-          同价来源按列表顺序分配，部分成交仅扣减本次成交的数量。
-        </p>
-        <BookingCheck check={tradeCheck} />
-        {trade && <div className="hint-block" data-testid="booking-contributions"><strong>本次来源分配</strong>
-          {trade.buy ? bookingContributions(trade.buy.sources, Number(tradeQty)).map((s, i) => <div className="tiny" key={i}>{recordNoLabel(s.row, recordNo)} · {s.kind === 'next' ? '可选下一轮' : trade.buy!.sellFirst ? '基础回补及所含奖励' : '可选再买'}：{qty(s.qty)} 股</div>)
-            : bookingContributions(trade.sell!.targets, Number(tradeQty)).map(t => <div className="tiny" key={t.id}>{lotLabel(t.lotId, recordNo)}：卖出 {qty(t.qty)} 股</div>)}
-        </div>}
-        </div>
-      </Modal>
+      {trade && <TradeBookingModal trade={trade} onClose={() => setTrade(null)} />}
 
       <Modal
         open={planRef !== null}
@@ -1395,7 +1298,7 @@ export function OrdersPage({
         className="booking-modal"
         title="记回补成交"
         typewriter={false}
-        onClose={() => setExecOrder(null)}
+        onClose={() => !savingExec && setExecOrder(null)}
         footer={
           <div className="row nowrap" style={{ gap: 8 }}>
             <Button type="primary" data-emphasis="true" style={{ flex: 1 }} disabled={savingExec} onClick={() => void saveExec()}>{savingExec ? '保存中…' : '保存'}</Button>
@@ -1418,16 +1321,19 @@ export function OrdersPage({
                 <span>成交价</span>
                 <Input value={execPrice} placeholder={centsToYuan(execDefaults.priceCents)} onChange={(e) => setExecPrice(e.target.value)} data-field="execPrice" />
               </label>
-              <label>
+              {isTMode(execOrder.strategyMode) ? <label>
+                <span>回补日期</span>
+                <DateField value={execDate} onChange={setExecDate} data-field="execDate" />
+              </label> : <label>
                 <span>其中奖励股数（100 股 / 手）</span>
                 <Input value={execReward} placeholder={String(execDefaults.reward)} onChange={(e) => setExecReward(e.target.value)} data-field="execReward" />
-              </label>
+              </label>}
             </div>
-            <p className="tiny muted" style={{ margin: 0 }}>
+            {isTMode(execOrder.strategyMode) ? <p className="tiny muted">按实际买回份数计算做T价差，全部买齐后完成。</p> : <p className="tiny muted" style={{ margin: 0 }}>
               留空采用框内默认值；奖励股数填 0 表示本次不买奖励股。
               本次基础股抵减待回补数量，新库存按「成交价 + 该股间隔」生成可卖批次。
               已分配的高位份额按实际回补量永久了结，原始亏损和回本链保留；回补节省不计盈利。
-            </p>
+            </p>}
             <p className="hint-block">基础欠股 {Math.max(0, execOrder.baseQty - execOrder.execQty + execOrder.doneRewardQty)} → {Math.max(0, execOrder.baseQty - execOrder.execQty + execOrder.doneRewardQty - Number(inputOrDefault(execQty, String(execDefaults.qty))) + Number(inputOrDefault(execReward, String(execDefaults.reward))))} 股；本次新增库存 {inputOrDefault(execQty, String(execDefaults.qty))} 股（已含奖励） · 本次金额 {money(Number(inputOrDefault(execQty, String(execDefaults.qty))) * (toCents(inputOrDefault(execPrice, centsToYuan(execDefaults.priceCents))) ?? 0))}（参考）。</p>
             <BookingCheck check={execCheck} />
           </div>

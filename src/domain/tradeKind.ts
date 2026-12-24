@@ -1,13 +1,13 @@
 /**
  * 明细/挂单行的「分支类型 + 完成状态 + 第几次卖出」纯派生工具（V9.85）。
  *
- * 目的：让一眼能分清 常规买单待卖 / 先卖后买 / 回本链 / 底仓做T / 单纯做T，
+ * 目的：让一眼能分清 常规买单待卖 / 先卖后买 / 回本链 / 底仓做T / 碎步T / 单纯做T，
  * 以及是否已完成；并给出「当前价格将要第 N 次卖出」的次数。
  * 纯函数、无 IO、无 React，配色与文案由页面消费。
  */
 import type { SellExecution } from './types'
 
-export type TradeKind = 'normal' | 'sellFirst' | 'chain' | 'baseT' | 'simpleT'
+export type TradeKind = 'normal' | 'sellFirst' | 'chain' | 'baseT' | 'stepT' | 'simpleT'
 
 /** 类型的固定展示名（与颜色一一对应，色值在 styles.css 的 [data-kind] 里）。 */
 export const TRADE_KIND_LABEL: Record<TradeKind, string> = {
@@ -15,11 +15,13 @@ export const TRADE_KIND_LABEL: Record<TradeKind, string> = {
   sellFirst: '先卖后买',
   chain: '回本链',
   baseT: '底仓做T',
+  stepT: '碎步T',
   simpleT: '单纯做T',
 }
 
 export interface KindFlags {
   isBaseT: boolean
+  isStepT?: boolean
   isSimpleT: boolean
   isChain: boolean
   sellFirst: boolean
@@ -28,10 +30,11 @@ export interface KindFlags {
 
 /**
  * 互斥优先级（越靠前越先判定，保证一行只属于一种）：
- * 底仓做T > 单纯做T > 回本链 > 先卖后买 > 常规。
+ * 碎步T > 底仓做T > 单纯做T > 回本链 > 先卖后买 > 常规。
  * `holding` 只用于调用方决定完成状态，这里不影响类型。
  */
 export function resolveTradeKind(f: KindFlags): TradeKind {
+  if (f.isStepT) return 'stepT'
   if (f.isBaseT) return 'baseT'
   if (f.isSimpleT) return 'simpleT'
   if (f.isChain) return 'chain'

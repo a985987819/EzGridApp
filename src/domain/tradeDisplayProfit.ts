@@ -1,8 +1,8 @@
-import { baseTRowSummary } from './gridStrategy'
+import { baseTRowSummary, GRID_MODE_LABEL, isTMode } from './gridStrategy'
 import { simpleTProfitCents } from './simpleT'
 import type { TradeRow } from './tradeState'
 
-export type TradeProfitBasis = 'raw' | 'simpleT' | 'baseT' | 'converted'
+export type TradeProfitBasis = 'raw' | 'simpleT' | 'baseT' | 'stepT' | 'converted'
 
 export interface TradeDisplayProfit {
   /** 页面展示、排序和当前可见行合计统一使用的盈利。 */
@@ -42,12 +42,12 @@ export function resolveTradeDisplayProfit(
       overridesRow: true,
     }
   }
-  if (row.sell?.strategyMode === 'baseT') {
+  if (row.sell && isTMode(row.sell.strategyMode)) {
     return {
       profitCents: baseTRowSummary(row.sell).profitCents,
       rawProfitCents,
-      basis: 'baseT',
-      label: '底仓做T盈利',
+      basis: row.sell.strategyMode,
+      label: GRID_MODE_LABEL[row.sell.strategyMode] + '盈利',
       hint: '按已经确认买回的份额计算；尚未买回的部分不计入。',
       overridesRow: true,
     }

@@ -27,11 +27,11 @@ export async function readLedgerSnapshot(): Promise<LedgerSnapshot> {
 
 /** 写事务中的额度校验也从同一版本读取设置，不采用任何页面闭包。 */
 export async function readLedgerInputs() {
-  return db.transaction('r', [db.records, db.stocks, db.rebuyExecutions, db.hedges, db.extraTargets, db.chainLinks, db.chainConversions, db.buyTargets, db.meta], async () => {
-    const [records, stocks, executions, hedges, extraTargets, chainLinks, chainConversions, buyTargets, derive] = await Promise.all([
+  return db.transaction('r', [db.records, db.stocks, db.rebuyExecutions, db.hedges, db.extraTargets, db.chainLinks, db.chainConversions, db.buyTargets, db.plans, db.meta], async () => {
+    const [records, stocks, executions, hedges, extraTargets, chainLinks, chainConversions, buyTargets, plans, derive] = await Promise.all([
       db.records.toArray(), db.stocks.toArray(), db.rebuyExecutions.toArray(), db.hedges.toArray(),
-      db.extraTargets.toArray(), db.chainLinks.toArray(), db.chainConversions.toArray(), db.buyTargets.toArray(), db.meta.get('deriveSellPrice'),
+      db.extraTargets.toArray(), db.chainLinks.toArray(), db.chainConversions.toArray(), db.buyTargets.toArray(), db.plans.toArray(), db.meta.get('deriveSellPrice'),
     ])
-    return { records, stocks, options: { executions, hedges, extraTargets, chainLinks, chainConversions, buyTargets, deriveSellPrice: derive?.value === 'true' } }
+    return { records, stocks, options: { executions, hedges, extraTargets, chainLinks, chainConversions, buyTargets, plans, deriveSellPrice: derive?.value === 'true' } }
   })
 }

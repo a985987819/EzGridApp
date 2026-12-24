@@ -2,12 +2,15 @@
 
 import { applyEdits } from './edit'
 import { stockIdOf } from './defaults'
+import type { SellFirstMode } from './gridStrategy'
 import type { RawRecord } from './types'
 
 export type ManualKind = 'buy' | 'sell'
 
 export interface ManualInput {
   kind: ManualKind
+  /** 只用于新建的先卖后买。旧记录继续按原有标记解释。 */
+  sellFirstMode?: SellFirstMode
   stockName: string
   /** 买入日期 / 卖出日期（YYYY-MM-DD） */
   date: string

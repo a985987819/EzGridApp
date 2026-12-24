@@ -36,14 +36,25 @@ export function buildBuyWindow(opts: {
   }
 }
 
+interface WindowRow { priceCents: number; manualTarget?: boolean }
+
+/** 自选回补目标不受普通网格的最低成本限制。没有昨收时仍可核对目标，页面提示区间待确认。 */
+export function buyWindowZone(row: WindowRow, window: BuyWindow): 'today' | 'outside' | 'excluded' | 'unknown' {
+  if (!row.manualTarget && window.referenceCents !== null && row.priceCents >= window.referenceCents) return 'excluded'
+  if (!window.marketRange) return row.manualTarget ? 'today' : 'unknown'
+  return inRange(row.priceCents, window.marketRange) ? 'today' : 'outside'
+}
+
 /** 在所有改单/合并之后筛选最终展示价格；保留来源和顺序，不修改账务输入。 */
-export function selectBuyWindow<T extends { priceCents: number }>(rows: readonly T[], window: BuyWindow): {
+export function selectBuyWindow<T extends WindowRow>(rows: readonly T[], window: BuyWindow): {
   today: T[]; outside: T[]; excluded: T[]
 } {
   const today: T[] = [], outside: T[] = [], excluded: T[] = []
   for (const row of rows) {
-    if (window.referenceCents !== null && row.priceCents >= window.referenceCents) excluded.push(row)
-    else if (window.marketRange) (inRange(row.priceCents, window.marketRange) ? today : outside).push(row)
+    const zone = buyWindowZone(row, window)
+    if (zone === 'today') today.push(row)
+    else if (zone === 'outside') outside.push(row)
+    else if (zone === 'excluded') excluded.push(row)
   }
   return { today, outside, excluded }
 }

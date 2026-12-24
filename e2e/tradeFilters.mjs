@@ -145,7 +145,7 @@ try {
   check('浏览来源、移除、刷新与清除筛选不修改成交和计划', await factSnapshot() === beforeFilters)
 
   await reset()
-  const buy = await act(`const a=await seedApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});const b=await seedApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-22',price:'7.1',qty:'300',rebuyPrice:'5'});const other=await seedApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-23',price:'7.2',qty:'200',rebuyPrice:'5.5'});return {a,b,other}`)
+  const buy = await act(`const a=await seedApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});const b=await seedApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-22',price:'7.1',qty:'300',rebuyPrice:'5'});const other=await seedApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-23',price:'7.2',qty:'200',rebuyPrice:'5.5'});return {a,b,other}`)
   await openOrders()
   await click('[data-testid=buy-suggestion][data-price="500"] [data-action=view-sources]')
   await expectRows('同价合并买建议查看全部来源，精确筛出两笔卖单', [buy.a, buy.b])
@@ -167,7 +167,7 @@ try {
   check('取消隐藏后刷新仍未选中隐藏开关', await run(`!!document.querySelector('[data-action=hide-done][aria-pressed=false]')`))
 
   await reset()
-  const splitRoot = await act(`const row=await seedApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});await seedApp.addBuyTarget(row,450,200);return row`)
+  const splitRoot = await act(`const row=await seedApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});await seedApp.addBuyTarget(row,450,200);return row`)
   await act(`const {buildBuySuggestions}=await import('/src/domain/suggestions.ts');await seedApp.savePlans('buy',buildBuySuggestions(seedApp.ledger.buySplits,[],[]).map(row=>({key:row.key,priceCents:440,qty:100})))`)
   await openOrders()
   await click('[data-testid=buy-suggestion][data-price="440"]')
@@ -175,7 +175,7 @@ try {
   check('拆档去重后URL只有一个有效ID', (await query()).id?.split(',').length === 1)
 
   await reset()
-  const virtual = await act(`const root=await seedApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-20',price:'7',qty:'500',rebuyPrice:'5'});return {root}`)
+  const virtual = await act(`const root=await seedApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-20',price:'7',qty:'500',rebuyPrice:'5'});return {root}`)
   await act(`const order=seedApp.ledger.orders.find(o=>o.sourceRow===${virtual.root});await seedApp.recordBuySuggestion([{kind:'order',id:order.id,row:${virtual.root},qty:500}],500,500,'2026-10-21')`)
   virtual.real = await act(`return await seedApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-23',price:'6',qty:'300',targetPrice:'5.5'})`)
   await openOrders()

@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_STOCKS } from '../domain/defaults'
+import { buildManualRecord } from '../domain/manual'
+import { baseTMarker } from '../domain/gridStrategy'
+import { prepareBackup } from '../domain/backup'
+import { buildLedger } from '../domain/ledger'
 import { snapshotViews, type LedgerSnapshot } from '../domain/ledgerSnapshot'
 import { buildNanoIdIndex } from '../ui/nanoid'
 import { exportLedgerWorkbook, parseLedgerWorkbook } from './ledgerWorkbook'
@@ -22,6 +26,18 @@ async function edit(editWorkbook: (wb: import('xlsx').WorkBook, X: Awaited<Retur
 }
 
 describe('完整台账 Excel 往返', () => {
+  it('碎步T、未买回目标、已成交来源在完整Excel恢复后仍独立', async () => {
+    const { record } = buildManualRecord({ kind:'sell', stockName:'柳工', date:'2026-12-23', price:'8.08', qty:'2000', rebuyPrice:'7.51' },100000)
+    const target = { id:'buytarget:100000:goal:a', sellRow:100000, priceCents:791, qty:2000, at:2 }
+    const book = prepareBackup({ records:[record], extraTargets:[baseTMarker('stepT',100000,808,751,1)], buyTargets:[target],
+      rebuyExecutions:[{ id:'exec:a', orderId:'rb:sell:100000', sellExecId:'sell:100000', stockId:'stock:柳工', stockName:'柳工',
+        qty:400, priceCents:789, rewardQty:0, groupKeyAtExecution:'stock:柳工|751', buyTargetId:target.id, at:Date.UTC(2026,11,24,4) }] })
+    const { snapshot } = await parse(book)
+    expect(snapshot.extraTargets).toEqual(book.extraTargets)
+    expect(snapshot.buyTargets).toEqual(book.buyTargets)
+    const ledger = buildLedger(snapshot.records, snapshot.stocks, { ...snapshot, executions:snapshot.rebuyExecutions })
+    expect(ledger.buySplits).toMatchObject([{ strategyMode:'stepT', qty:1600, priceCents:791, executedQty:400 }])
+  })
   it('导出标识计算口径3，同时继续读取口径2的历史文件', async () => {
     const X = await loadXlsx()
     const workbook = X.read(await exportLedgerWorkbook(base()), { type: 'array' })

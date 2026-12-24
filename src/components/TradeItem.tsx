@@ -10,6 +10,7 @@ import { serialToIso } from '../domain/defaults'
 import { price, qty, signedMoney, tone } from '../ui/format'
 import type { TradeKind } from '../domain/tradeKind'
 import type { TradeRow } from '../domain/tradeState'
+import type { BuySplit } from '../domain/types'
 import type { TradeProfitBasis } from '../domain/tradeDisplayProfit'
 
 
@@ -49,6 +50,7 @@ export function TradeItem({
   done,
   ordinalText,
   restoredTargetPrices,
+  buyTargets,
   onSwipeDelete,
   onSwipeEdit,
 }: {
@@ -84,6 +86,7 @@ export function TradeItem({
   /** 「当前价格将要第 N 次卖出」次数徽标（V9.97 并入目标行，不再单独成徽标） */
   ordinalText?: string
   restoredTargetPrices?: readonly number[]
+  buyTargets?: readonly BuySplit[]
   /**
    * 左滑露出的删除动作（明细页传；价格树 hover 浮层不传，保持只读）。
    * 不需要先打开详情抽屉就能删；原生拖拽/触摸都支持，竖向滚动不受影响。
@@ -310,7 +313,8 @@ export function TradeItem({
         )}
         {awaitingBuy && (
           <span className="order-chip buy">
-            挂买 {price(sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)} × {qty(sell?.rebuyRemainingQty ?? sell?.qty ?? 0)}
+            挂买 {price(buyTargets?.[0]?.priceCents ?? sell?.rebuyPriceCents ?? rec.earlyBuyPriceCents)} × {qty(buyTargets?.[0]?.qty ?? sell?.rebuyRemainingQty ?? sell?.qty ?? 0)}
+            {buyTargets && buyTargets.length > 1 && ` 等 ${buyTargets.length} 档`}
           </span>
         )}
       </div>

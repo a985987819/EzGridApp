@@ -109,8 +109,12 @@ export function allocations(s: LedgerSnapshot) {
     if (r.nextRoundOfRow) add('next:'+r.nextRoundOfRow,record(r.sourceRow))
   }
   for (const e of s.rebuyExecutions) add('rebuy:'+e.orderId,key('rebuyExecutions',e.id))
-  for (const t of s.extraTargets) add('target:'+t.lotId,key('extraTargets',t.id))
-  for (const t of s.buyTargets) add('buy:'+t.sellRow,key('buyTargets',t.id))
+  // 计划和实际成交都消耗同一笔卖出的可安排份额，跨端同时动用时需一起核对。
+  for (const t of s.extraTargets) {
+    add('target:'+t.lotId,key('extraTargets',t.id))
+    if (t.strategy?.sellRow) add('rebuy:rb:sell:'+t.strategy.sellRow,key('extraTargets',t.id))
+  }
+  for (const t of s.buyTargets) add('rebuy:rb:sell:'+t.sellRow,key('buyTargets',t.id))
   for (const m of s.merges) for (const n of m.rows) add('merge:'+n,key('merges',m.id))
   for (const h of s.hedges) for (const v of h.items) add('sell:lot:'+v.row,key('hedges',h.id))
   for (const l of s.chainLinks) for (const n of l.memberRows) add('member:'+n,key('chainLinks',l.id))

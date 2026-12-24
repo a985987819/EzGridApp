@@ -144,13 +144,13 @@ try {
   await until(`window.testApp?.ready&&document.documentElement.dataset.uiSkin==='${SKIN}'&&!!document.querySelector('#statistics-root [data-testid=stats-calendar]')`)
   await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:50,priceLimitType:'main_10',enabled:true,order:-1})`)
   await act(`window.high=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-08-01',price:'10',qty:'500',targetPrice:'12'});
-    window.root=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-08-25',price:'7',qty:'500',rebuyPrice:'5'});
+    window.root=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-08-25',price:'7',qty:'500',rebuyPrice:'5'});
     window.normal=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-01',price:'6',qty:'100',targetPrice:'6.5'});
     await testApp.recordLotSales([{lotId:'lot:'+normal,qty:100}],100,650,'2026-10-07')`)
   await act(`window.normalSale=testApp.records.find(record=>record.soldLotId==='lot:'+normal).sourceRow`)
   let statistics = await run('statistics()')
   check('正常先买后卖盈利50元进入统计，未回补先卖单不出现', statistics.events.length === 1 && statistics.events[0].kind === 'sale' && statistics.events[0].profitCents === 5000 && statistics.pendingRebuyCount === 1, statistics)
-  check('先卖单默认低位回本并自动关联完整高位500股', await run(`testApp.ledger.orders.find(order=>order.sourceRow===root)?.strategyMode==='repair'&&testApp.ledger.effectiveHedges.some(link=>link.sellRow===root&&link.items.some(item=>item.row===high&&item.qty===500))`))
+  check('先卖单选择回本链并自动关联完整高位500股', await run(`testApp.ledger.orders.find(order=>order.sourceRow===root)?.strategyMode==='repair'&&testApp.ledger.effectiveHedges.some(link=>link.sellRow===root&&link.items.some(item=>item.row===high&&item.qty===500))`))
   check('高买低卖亏损保留总账和链，不进入日历收益', await run(`testApp.ledger.totals.profitCents===-145000&&testApp.ledger.repairChains.some(chain=>chain.lossCents===-150000)&&document.querySelector('[data-testid=stats-calendar]').textContent.includes('尚未全部回补')&&!document.querySelector('[data-testid=stats-calendar]').textContent.includes('-1,500')`))
   await click('[data-testid=stats-pending-rebuy]')
   await until(`!!document.querySelector('#statistics-root [data-row="'+root+'"]')`)
@@ -218,7 +218,7 @@ try {
   await shot('calendar-completed-320')
   check('总账和回本链仍保留原高位亏损，不重复加统计价差', await run(`testApp.ledger.totals.profitCents===-145000&&testApp.ledger.repairChains.some(chain=>chain.lossCents===-150000&&chain.profitCents===0)&&testApp.ledger.checks.every(check=>check.ok)`))
   // V9.77：底仓做T买回多少就计多少做T价差，并入卖出日实现盈利；日历格另标回补次数
-  await act(`await testApp.resetAll();window.baseRoot=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-20',price:'10',qty:'1000'})`)
+  await act(`await testApp.resetAll();window.baseRoot=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-20',price:'10',qty:'1000'})`)
   await act(`window.plain=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-18',price:'6',qty:'100',targetPrice:'6.5'});
     await testApp.recordLotSales([{lotId:'lot:'+plain,qty:100}],100,650,'2026-10-21')`)
   await act(`await testApp.recordRebuy(testApp.ledger.orders.find(o=>o.sourceRow===baseRoot),400,500,0)`)

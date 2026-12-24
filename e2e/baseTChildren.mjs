@@ -1,6 +1,6 @@
 /**
  * 底仓做T子单 UI 回归（m00139 / m00001）：
- * 拆分按填入数量生成子单（预填价量+仅选日期）→ 子单只在父详情可见、默认已完成
+ * 拆分只保存买入目标，确认成交后生成真实子单→ 子单只在父详情可见、默认已完成
  * → 日历按回补次数与合并盈利显示 → 全部回补父行加 ✅（V9.79 起整行不提供编辑/删除，
  *   但每笔子单可点「修改」改价量日期，日期允许晚于卖出日）。
  *
@@ -161,23 +161,22 @@ try {
   await evaluate(`(async () => {
     await testApp.resetAll()
     await testApp.addStock({ id: 'stock:T', name: 'T', intervalCents: 57, priceLimitType: 'main_10', order: -1, enabled: true })
-    window.baseRow = await testApp.addManualRecord({ kind: 'sell', stockName: 'T', date: '2026-10-20', price: '10', qty: '1000', rebuyPrice: '9' })
-    await testApp.setSellGridMode(baseRow, 'baseT')
+    window.baseRow = await testApp.addManualRecord({ kind: 'sell', sellFirstMode: 'baseT', stockName: 'T', date: '2026-10-20', price: '10', qty: '1000', rebuyPrice: '9' })
   })()`)
   await sleep(400)
 
   // 打开父记录详情抽屉
   check('打开底仓做T父记录详情', await click(`.trade-item[data-row="${await evaluate('baseRow')}"]`))
-  check('父详情出现做T回补子单面板', await evaluate(`!!document.querySelector('[data-testid="base-t-children-section"]')`))
-
-  // 拆分：股数填实际值 400（不是固定200），价格留空 → 弹窗价格置空由用户填
-  await setInput('input[data-field="base-t-child-qty-input"]', '400')
-  check('点拆分打开子单弹窗', await click('[data-action="base-t-split"]'))
-  check('弹窗带入填入的股数、价格留空、日期默认今天', await evaluate(`(() => {
+  check('父详情同时显示拆分和成交', await evaluate(`['save-buy-target','split-exec'].every((a,i) => document.querySelector('[data-action="'+a+'"]')?.textContent.trim() === ['拆分','成交'][i])`))
+  await setInput('input[data-field="target-buy-qty"]', '400')
+  check('拆分保存400股计划', await click('[data-action="save-buy-target"]'))
+  check('只拆分不会记成交，尚有两档共1000股待买回', await evaluate(`testApp.executions.length === 0 && testApp.ledger.buySplits.length === 2 && testApp.ledger.orders[0].remainingQty === 1000 && !document.querySelector('[data-action="base-t-child-save"]')`))
+  check('点成交才打开实际买入弹窗', await click('[data-action="split-exec"]'))
+  check('带入所选档的股数和目标价，日期可改', await evaluate(`(() => {
     const q = document.querySelector('input[data-field="base-t-child-qty"]')?.value
     const p = document.querySelector('input[data-field="base-t-child-price"]')?.value
     const d = document.querySelector('input[data-field="base-t-child-date"]')?.value
-    return q === '400' && p === '' && !!d
+    return q === '400' && p === '9.00' && !!d
   })()`))
   await setInput('input[data-field="base-t-child-price"]', '9')
   await setInput('input[data-field="base-t-child-date"]', '2026-10-22')
@@ -244,14 +243,14 @@ try {
   await sleep(400)
   // 父行在抽屉内完成，关闭前显示 ✅，子单仍可修改。
   await click(`.trade-item[data-row="${await evaluate('baseRow')}"]`)
-  await setInput('input[data-field="base-t-child-qty-input"]', '400')
-  await click('[data-action="base-t-split"]')
+  await setInput('input[data-field="target-buy-qty"]', '400')
+  await click('[data-action="split-exec"]')
   await setInput('input[data-field="base-t-child-price"]', '9')
   await setInput('input[data-field="base-t-child-date"]', '2026-10-23')
   await click('[data-action="base-t-child-save"]')
   await sleep(300)
-  await setInput('input[data-field="base-t-child-qty-input"]', '200')
-  await click('[data-action="base-t-split"]')
+  await setInput('input[data-field="target-buy-qty"]', '200')
+  await click('[data-action="split-exec"]')
   await setInput('input[data-field="base-t-child-price"]', '8')
   await setInput('input[data-field="base-t-child-date"]', '2026-10-24')
   await click('[data-action="base-t-child-save"]')

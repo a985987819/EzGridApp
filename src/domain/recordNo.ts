@@ -50,3 +50,8 @@ export function recordNoLabel(row: number, index: RecordNoIndex, fallback = '记
   if (row >= 200000) return '回补批次'
   return fallback
 }
+
+export function lotLabel(lotId: string, index: RecordNoIndex): string {
+  if (lotId.startsWith('lot:exec:')) return '回补批次'
+  return recordNoLabel(Number(lotId.replace('lot:', '')), index)
+}

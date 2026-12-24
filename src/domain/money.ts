@@ -35,6 +35,19 @@ export function toCents(input: string | number | null | undefined): number | nul
   return Number.isSafeInteger(cents) ? cents : null
 }
 
+/** 拆分和成交使用明确的价量，不能把无效输入四舍五入后记账。 */
+export interface TradeAmount { priceCents: number; qty: number }
+export function parseTradeAmount(priceText: string, shares: string, side: '买入' | '卖出', kind: '目标' | '实际' = '实际'): TradeAmount {
+  const priceCents = toCents(priceText)
+  if (!/^\d+(?:\.\d{1,2})?$/.test(priceText.trim()) || !priceCents || priceCents <= 0) {
+    throw new Error(kind + side + '价须大于 0，最多两位小数')
+  }
+  const qty = Number(shares)
+  if (!/^\d+$/.test(shares.trim()) || !Number.isSafeInteger(qty) || qty <= 0) throw new Error(side + '份数须为正整数')
+  if (!Number.isSafeInteger(priceCents * qty)) throw new Error(kind + side + '金额超出可精确计算的范围')
+  return { priceCents, qty }
+}
+
 /** 整数分 → 「7.81」字符串 */
 export function centsToYuan(cents: number): string {
   const sign = cents < 0 ? '-' : ''

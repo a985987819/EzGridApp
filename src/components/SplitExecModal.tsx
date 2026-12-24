@@ -1,51 +1,46 @@
-/**
- * 先卖后买的「按档记成交」（V9.68）。
- *
- * 一档买入 = 一笔真实成交：数量、价格、奖励股都可以按这一档单独填；
- * 账务仍走 store 的 recordRebuy(order, ..., split.key)——校验、回执、成交流水
- * 全部复用，只有入口是新的。用完关掉本弹窗，父层拆分弹窗继续开着，
- * 于是可以连续把几档都记完（用户口径：补买入可以分为多笔）。
- */
+/** 回本链按档记真实成交，基础股和奖励股分别核对额度。 */
 import { useState } from 'react'
 import { Button, Input, Modal, notificationOpen } from '../ui/kit'
 import { useApp } from '../store/useApp'
 import { BookingCheck, useBookingCheck } from './BookingCheck'
-import { centsToYuan, toCents } from '../domain/money'
-import { inputOrDefault } from '../domain/formDefaults'
+import { centsToYuan, parseTradeAmount, toCents, type TradeAmount } from '../domain/money'
+import { serialToIso } from '../domain/defaults'
+import { isoToSerial } from '../domain/edit'
+import { DateField } from '../ui/DateField'
 import { enterSubmit } from '../ui/enterSave'
 import { qty, todayIso } from '../ui/format'
 import type { BuySplit } from '../domain/types'
 
-export function SplitExecModal({ split, onClose }: { split: BuySplit; onClose: () => void }) {
+export function SplitExecModal({ split, initial, onClose }: { split: BuySplit; initial?: TradeAmount; onClose: () => void }) {
   const { ledger, recordRebuy } = useApp()
   const order = ledger.orders.find((o) => o.id === split.orderId)
   const soldAt = ledger.sells.find(s => s.id === order?.sellExecId)?.soldAt
-  // V9.79：价/量留空，直接点确认就取 placeholder（这一档的默认价量），只在手改时才用实际值。
-  const [qText, setQText] = useState('')
-  const [pText, setPText] = useState('')
+  const [qText, setQText] = useState(String(initial?.qty ?? split.baseRemainingQty))
+  const [pText, setPText] = useState(centsToYuan(initial?.priceCents ?? split.priceCents))
   const [rText, setRText] = useState('')
+  const [date, setDate] = useState(todayIso)
+  const normalizedDate = serialToIso(isoToSerial(date))
+  const reward = split.qty - split.baseRemainingQty
   const [saving, setSaving] = useState(false)
 
   const check = useBookingCheck('split-rebuy', {
     side: 'buy',
     stockName: split.stockName,
-    date: todayIso(),
-    priceCents: toCents(inputOrDefault(pText, centsToYuan(split.priceCents))),
-    qty: Number(inputOrDefault(qText, String(split.qty))),
-  }, [split.key, qText, pText, rText])
+    date: normalizedDate,
+    priceCents: toCents(pText),
+    qty: Number.isSafeInteger(Number(qText)) ? Number(qText) : 0,
+  }, [split.key, qText, pText, rText, normalizedDate])
 
   async function save() {
-    if (saving || !order) return
+    if (saving) return
     setSaving(true)
     try {
-      const q = Number(inputOrDefault(qText, String(split.qty)))
-      const p = toCents(inputOrDefault(pText, centsToYuan(split.priceCents)))
-      const r = Number(inputOrDefault(rText, '0'))
-      if (!Number.isInteger(q) || q <= 0) throw new Error('成交股数要填正整数')
-      if (p === null || p <= 0) throw new Error('成交价不合法')
-      if (!Number.isInteger(r) || r < 0) throw new Error('奖励股数不合法')
-      // splitKey 让 store 按来源档扣量，并把 buyTargetId 写进成交；不会错位冲抵别的档
-      const receipt = await recordRebuy(order, q, p, r, undefined, split.key, check.options())
+      if (!order) throw new Error('待买单已变化，请重新打开明细')
+      const { qty: q, priceCents: p } = parseTradeAmount(pText, qText, '买入')
+      const r = Number(rText.trim() || '0')
+      if (!/^\d*$/.test(rText.trim()) || !Number.isSafeInteger(r)) throw new Error('奖励股数不合法')
+      if (!normalizedDate) throw new Error('回补日期不合法')
+      const receipt = await recordRebuy(order, q, p, r, undefined, split, check.options(), normalizedDate)
       check.completed()
       notificationOpen({
         message: '已记这一档的成交',
@@ -64,35 +59,39 @@ export function SplitExecModal({ split, onClose }: { split: BuySplit; onClose: (
     <Modal
       open
       className="booking-modal"
-      title={`${split.stockName} · ${soldAt ?? '日期未填'} · 买入档记成交`}
+      title={`${split.stockName} · 买入成交`}
       typewriter={false}
       onClose={() => !saving && onClose()}
       footer={
         <div className="row nowrap" style={{ gap: 8 }}>
-          <Button type="primary" data-emphasis="true" style={{ flex: 1 }} disabled={saving} onClick={() => void save()}>记成交</Button>
+          <Button type="primary" data-emphasis="true" data-action="split-exec-save" style={{ flex: 1 }} disabled={saving} onClick={() => void save()}>确认成交</Button>
           <Button disabled={saving} onClick={onClose}>取消</Button>
         </div>
       }
     >
       <div className="stack tight" onKeyDown={enterSubmit(() => void save())}>
-        <BookingCheck check={check} />
+        <BookingCheck check={check} compact />
         <p className="tiny muted" style={{ margin: 0 }}>
-          这一档可成交 {qty(split.qty)} 股，其中基础股 {qty(split.baseRemainingQty)} 股；
-          奖励股只在对应额度内有效。多档可以分别记，合计不会超过这笔卖出量。
+          卖出日 {soldAt ?? '未填'}，本档待买回 {qty(split.baseRemainingQty)} 股。
+          {reward > 0 && <>最多另买 {qty(reward)} 股奖励股，计入本次买入总数。</>}
         </p>
         <div className="form-grid">
           <label>
-            <span>成交股数</span>
-            <Input value={qText} onChange={(e) => setQText(e.target.value)} placeholder={String(split.qty)} data-field="split-exec-qty" />
+            <span>实际买入份数（股）</span>
+            <Input inputMode="numeric" value={qText} onFocus={e => e.target.select()} onChange={(e) => setQText(e.target.value)} data-field="split-exec-qty" />
           </label>
           <label>
-            <span>成交价</span>
-            <Input value={pText} onChange={(e) => setPText(e.target.value)} placeholder={centsToYuan(split.priceCents)} data-field="split-exec-price" />
+            <span>实际买入价（元）</span>
+            <Input inputMode="decimal" value={pText} onFocus={e => e.target.select()} onChange={(e) => setPText(e.target.value)} data-field="split-exec-price" />
           </label>
           <label>
-            <span>奖励股数（可空，默认 0）</span>
-            <Input value={rText} onChange={(e) => setRText(e.target.value)} placeholder="0" data-field="split-exec-reward" />
+            <span>回补日期</span>
+            <DateField value={date} onChange={setDate} data-field="split-exec-date" />
           </label>
+          {reward > 0 && <label>
+            <span>其中的奖励股数（默认 0）</span>
+            <Input inputMode="numeric" value={rText} onChange={(e) => setRText(e.target.value)} placeholder="0" data-field="split-exec-reward" />
+          </label>}
         </div>
       </div>
     </Modal>

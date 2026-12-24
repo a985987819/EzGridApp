@@ -41,7 +41,7 @@ try {
   const saleRow = await run(`
     const app = window.conversionApp
     await app.addManualRecord({ kind: 'buy', stockName: '柳工', date: '2026-01-01', price: '15', qty: '1300', targetPrice: '16' })
-    return await app.addManualRecord({ kind: 'sell', stockName: '柳工', date: '2026-01-05', price: '13', qty: '1100', rebuyPrice: '12' })
+    return await app.addManualRecord({ kind: 'sell', sellFirstMode: 'repair', stockName: '柳工', date: '2026-01-05', price: '13', qty: '1100', rebuyPrice: '12' })
   `)
   const order = `window.conversionApp.ledger.orders.find(order => order.sourceRow === ${saleRow})`
   await until(`${order}?.remainingQty === 1100`)

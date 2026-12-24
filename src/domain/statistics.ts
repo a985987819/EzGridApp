@@ -1,11 +1,12 @@
 import type { BookingReceipt } from './booking'
 import { isSellFirst } from './sellFirst'
+import { isTMode } from './gridStrategy'
 import type { DayBucket, Ledger, MonthlyBucket, RawRecord } from './types'
 
 export interface StatisticsEvent {
   id: string
   /** sale = 正常盈利卖出；rebuy = 先卖后买全部回补；baseT = 底仓做T的已实现价差 */
-  kind: 'sale' | 'rebuy' | 'baseT'
+  kind: 'sale' | 'rebuy' | 'baseT' | 'stepT'
   stockName: string
   sourceRows: number[]
   date: string | null
@@ -86,7 +87,7 @@ export function buildTradingStatistics(
      * 部分回补先按已买回份额结算，后续继续买回累加成整笔；日期按**卖出日**归属，
      * 日历也按卖出日汇总做T笔数与卖出金额，不等全部回补。
      */
-    if (isSellFirst(record) && sell.strategyMode === 'baseT') {
+    if (isSellFirst(record) && isTMode(sell.strategyMode)) {
       const fills = sell.actualRebuyFills ?? []
       if (sell.qty <= 0) continue
       if (fills.length === 0) { markPendingRebuy(sell.sourceRow); continue }
@@ -101,9 +102,9 @@ export function buildTradingStatistics(
         const buyAmountCents = qty * fill.priceCents
         const sellAmountCents = sell.priceCents * qty
         if (![buyAmountCents, sellAmountCents].every(Number.isSafeInteger)) { markUnpriced(sell.sourceRow); continue }
-        const id = `${sell.id}:baseT:${index++}:${date ?? 'missing'}`
+        const id = `${sell.id}:${sell.strategyMode}:${index++}:${date ?? 'missing'}`
         grouped.set(id, {
-          id, kind: 'baseT', stockName: sell.stockName, sourceRows: [sell.sourceRow], date, originalSoldAt: sell.soldAt,
+          id, kind: sell.strategyMode, stockName: sell.stockName, sourceRows: [sell.sourceRow], date, originalSoldAt: sell.soldAt,
           qty, sellPriceCents: sell.priceCents, buyPriceCents: fill.priceCents,
           sellAmountCents, buyAmountCents, profitCents: sellAmountCents - buyAmountCents,
         })
@@ -162,7 +163,7 @@ export function buildTradingStatistics(
       profitCents: 0, dateMissing: event.date === null,
     }
     daily.sellCount++; daily.sellQty += event.qty; daily.sellAmountCents += event.sellAmountCents; daily.profitCents += event.profitCents
-    if (event.kind === 'baseT') {
+    if (event.kind === 'baseT' || event.kind === 'stepT') {
       // 做T盈利直接并入当日 profitCents（用户口径：与常规已实现盈利合并展示），这里只额外记回补次数。
       daily.baseTRebuyCount++; daily.baseTProfitCents += event.profitCents
     }

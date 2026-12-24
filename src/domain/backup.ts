@@ -173,6 +173,7 @@ function checkExtraTargets(list: unknown[]): string | null {
         || !Number.isSafeInteger(s.nextSellPriceCents) || (s.nextSellPriceCents as number) <= 0
         || !Number.isSafeInteger(t.qty) || (t.qty as number) < 0 || !Number.isSafeInteger(t.priceCents) || (t.priceCents as number) <= 0) return `extraTargets[${i}] 策略模式或价量不合法`
       if (s.sellRow !== undefined && !isRow(s.sellRow)) return `extraTargets[${i}] 策略卖出来源不合法`
+      if (s.variant !== undefined && (s.variant !== 'stepT' || s.mode !== 'baseT' || s.sellRow === undefined)) return `extraTargets[${i}] 先卖后买模式不合法`
       if (!isNum(t.at) || (s.inputSignature !== undefined && typeof s.inputSignature !== 'string')) return `extraTargets[${i}] 策略身份或时间不合法`
       if (s.sellRow !== undefined && (s.mode !== 'baseT' || t.qty !== 0 || !/^lot:\d+$/.test(String(t.lotId)))) return `extraTargets[${i}] 已有先卖模式关联不合法`
     }

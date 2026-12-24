@@ -133,7 +133,7 @@ try {
   const click=async(selector)=>{const v=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return false;e.click();return true})()`);await sleep(250);return v}
   const input=async(field,value)=>{await evaluate(`(()=>{const e=document.querySelector('[data-field="${field}"]');const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;setter.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));})()`);await sleep(100)}
   await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});testApp.patchOrdersSession({stockName:'T',closes:{T:'7'},confirmedCents:{T:700},overrides:{}})`)
-  await act(`window.h1=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});window.h2=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'12',qty:'500'});window.naked=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'1000',rebuyPrice:'5'});await testApp.setHedgeLink(naked,[{row:h1,qty:500},{row:h2,qty:500}])`)
+  await act(`window.h1=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});window.h2=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'12',qty:'500'});window.naked=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'1000',rebuyPrice:'5'});await testApp.setHedgeLink(naked,[{row:h1,qty:500},{row:h2,qty:500}])`)
   let v=await state()
   check('未回补即有两条亏损链',v.chains.length===2&&v.chains.reduce((a,c)=>a+c.loss,0)===-400000,JSON.stringify(v.chains))
   await act(`await testApp.recordBuySuggestion([{kind:'order',id:'rb:sell:'+naked,row:naked,qty:1000}],1000,500,'2026-10-22')`)
@@ -216,7 +216,7 @@ try {
   await act(`const split=testApp.ledger.buySplits.find(b=>b.priceCents===500);await testApp.recordRebuy(testApp.ledger.orders[0],400,500,200,undefined,split.key)`)
   check('单档先成交奖励档也保存来源，其它300股基础档不变',await evaluate(`testApp.executions[0].rewardQty===200&&Boolean(testApp.executions[0].buyTargetId)&&testApp.ledger.buySplits.find(b=>b.priceCents===450).qty===300&&testApp.ledger.buySplits.find(b=>b.priceCents===500).qty===0&&testApp.ledger.checks.every(c=>c.ok)`))
 
-  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});window.partialBuy=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-20',price:'8',qty:'1000',rebuyPrice:'6'});await testApp.addBuyTarget(partialBuy,500,200)`)
+  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});window.partialBuy=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-20',price:'8',qty:'1000',rebuyPrice:'6'});await testApp.addBuyTarget(partialBuy,500,200)`)
   check('只拆200股的买单保留默认价600分的800股',await evaluate(`testApp.ledger.buySplits.some(b=>b.priceCents===500&&b.qty===200)&&testApp.ledger.buySplits.some(b=>b.priceCents===600&&b.qty===800)`))
   await act(`const split=testApp.ledger.buySplits.find(b=>b.priceCents===500);await testApp.recordRebuy(testApp.ledger.orders[0],100,550,0,undefined,split.key)`)
   check('单档改价部分买入后只扣原档100股',await evaluate(`testApp.ledger.buySplits.some(b=>b.priceCents===500&&b.qty===100)&&testApp.ledger.buySplits.some(b=>b.priceCents===600&&b.qty===800)&&Boolean(testApp.executions[0].buyTargetId)`))
@@ -246,7 +246,7 @@ try {
   await act(`await testApp.resetAll();window.importRec=(p)=>({sourceRow:2,stockName:'T',buyDateSerial:46000,buyPriceCents:p,buyQtyRaw:500,qtyNeedsDerive:false,targetPriceCents:p+200,targetNeedsDerive:false,soldQty:0,sellDateSerial:null,earlyBuyPriceCents:null,rawProfitCents:null,importKey:'import:'+p});await testApp.commitImport({sheetName:'Sheet1',records:[importRec(1000)],skippedRows:[],missingColumns:[]},'A.xlsx');await testApp.commitImport({sheetName:'Sheet1',records:[importRec(600)],skippedRows:[],missingColumns:[]},'B.xlsx')`)
   v=await state()
   check('真实IndexedDB增量导入不覆盖旧交易',v.records.length===2&&v.records.some(r=>r.sourceRow===2&&r.buyPriceCents===1000)&&v.records.some(r=>r.sourceRow!==2&&r.excelRow===2&&r.buyPriceCents===600),JSON.stringify(v.records))
-  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});window.anchor=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});window.pending=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});await testApp.setHedgeLink(pending,[{row:anchor,qty:500}]);await testApp.setPlan('buy','rb:sell:'+pending,550,200)`)
+  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});window.anchor=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});window.pending=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});await testApp.setHedgeLink(pending,[{row:anchor,qty:500}]);await testApp.setPlan('buy','rb:sell:'+pending,550,200)`)
   check('单笔计划建议有成交入口',await click('[data-testid="buy-suggestion"][data-price="550"] [data-action="suggestion-buy"]'))
   check('成交弹窗采用计划价和计划量',await evaluate(`document.querySelector('[data-field="execQty"]')?.placeholder==='200'&&document.querySelector('[data-field="execPrice"]')?.placeholder==='5.50'`))
   await input('execQty',' ');await input('execPrice',' ');await input('execReward',' ')
@@ -312,7 +312,7 @@ try {
   check('确认恢复关闭预览且数据库保持62笔',await evaluate(`(async()=>!document.querySelector('[data-testid="ledger-restore-preview"]')&&(JSON.parse(await testApp.exportBackup())).records.length===62)()`))
   await evaluate(`document.getElementById('excel-preview-test')?.remove()`)
 
-  const cycleRows=await act(`const hi=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});const root=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});const low=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-22',price:'5',qty:'500',targetPrice:'7'});await testApp.recordLotSales([{lotId:'lot:'+low,qty:500}],500,700,'2026-10-23');return [hi,root,low,testApp.records.find(r=>r.soldLotId==='lot:'+low)?.sourceRow]`)
+  const cycleRows=await act(`const hi=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500'});const root=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});const low=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-22',price:'5',qty:'500',targetPrice:'7'});await testApp.recordLotSales([{lotId:'lot:'+low,qty:500}],500,700,'2026-10-23');return [hi,root,low,testApp.records.find(r=>r.soldLotId==='lot:'+low)?.sourceRow]`)
   // React 的快照要等动作重载后再读取新增子卖出。
   cycleRows[3]=await evaluate(`testApp.records.find(r=>r.soldLotId==='lot:'+${cycleRows[2]})?.sourceRow`)
   check('完成低位买卖后仅回血1000，实际仍亏500',await evaluate(`testApp.ledger.repairChains.some(c=>c.anchorRow===${cycleRows[1]}&&c.lossCents===-150000&&c.profitCents===100000&&c.netCents===-50000)`))
@@ -337,7 +337,7 @@ try {
   await send('Page.reload');await settle();await mountProbe();await settle()
   await act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:200,priceLimitType:'main_10'});
     window.estimateHigh=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'10',qty:'500',targetPrice:'12'});
-    window.estimateRoot=await testApp.addManualRecord({kind:'sell',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});
+    window.estimateRoot=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});
     showRepairCards(false)`)
   check('回本链第四格按未成交5买7卖计划估算剩余2次',await evaluate(`(()=>{const metric=document.querySelector('#repair-cards-test [data-testid=chain-rounds]');return metric?.dataset.roundsStatus==='ready'&&metric.dataset.rounds==='2'&&metric.textContent.includes('剩余 2 次可以回本')&&metric===document.querySelectorAll('#repair-cards-test .chain-num')[3]})()`))
   check('次数格不重复显示还差金额，参考说明写明500股、价差和未扣费用',await evaluate(`(()=>{const metric=document.querySelector('#repair-cards-test [data-testid=chain-rounds]'),basis=document.querySelector('#repair-cards-test [data-testid=chain-rounds-basis]');return !/[¥￥]/.test(metric.textContent)&&basis.textContent.includes('5.00 买')&&basis.textContent.includes('7.00 卖')&&basis.textContent.includes('每次 500 股')&&basis.textContent.includes('1,000.00')&&basis.textContent.includes('未扣费用')})()`))
@@ -361,7 +361,7 @@ try {
     await testApp.setChainMembers(estimateRoot,[estimateNext]);
     await testApp.recordLotSales([{lotId:'lot:'+estimateNext,qty:500}],500,700,'2026-10-25')`)
   check('后续真实盈利覆盖亏损后显示已不亏钱，次数为0而非负数',await evaluate(`(()=>{const metric=document.querySelector('#repair-cards-test [data-testid=chain-rounds]');return metric?.dataset.roundsStatus==='done'&&metric.dataset.rounds==='0'&&metric.textContent.includes('已不亏钱')&&testApp.ledger.repairChains[0].done&&testApp.ledger.repairChains[0].profitCents===200000&&testApp.ledger.totals.profitCents===50000})()`))
-  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:U',name:'U',intervalCents:200,priceLimitType:'main_10'});await testApp.addManualRecord({kind:'sell',stockName:'U',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'})`)
+  await act(`await testApp.resetAll();await testApp.addStock({id:'stock:U',name:'U',intervalCents:200,priceLimitType:'main_10'});await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'U',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'})`)
   check('没有关联高位成本时不猜回本次数，明确显示待补全成本',await evaluate(`(()=>{const metric=document.querySelector('#repair-cards-test [data-testid=chain-rounds]');return metric?.dataset.roundsStatus==='unlinked'&&!metric.hasAttribute('data-rounds')&&metric.textContent.includes('待补全成本')&&!document.querySelector('#repair-cards-test [data-testid=chain-rounds-basis]')})()`))
   check('无浏览器运行时错误',problems.length===0,problems.join(' | '))
   socket.close()

@@ -1,5 +1,8 @@
 import type { BuySplit, GroupPool, Ledger, RawRecord, TradePlan } from './types'
 import type { NextRoundBuyRow } from './buyBoard'
+import { buyPlanRef, compareBuyPrice, isRebuyGoal } from './rebuyTargets'
+import { buyWindowZone, type BuyWindow } from './buyWindow'
+export { compareBuyPrice } from './rebuyTargets'
 
 export type BuySource =
   | {
@@ -11,7 +14,7 @@ export type BuySource =
       splitKey?: string
       /** V9.54：这笔来源是先卖后买（卖出日 ≤ 买入日 / 裸卖） */
       sellFirst?: boolean
-      strategyMode?: 'repair' | 'baseT'
+      strategyMode?: BuySplit['strategyMode']
       strategyIsDefault?: true
       /** 本来源数量中由价位盈利支付的份额；只授整手，基础贡献优先。 */
       rewardQty?: number
@@ -19,7 +22,9 @@ export type BuySource =
     }
   | { kind: 'next'; id: string; qty: number; row: number; rewardQty?: number; rewardGroupKey?: string }
 export interface BuySuggestion {
-  strategyMode?: 'repair' | 'baseT'
+  /** 碎步T或明细中手动指定的买回目标。 */
+  manualTarget?: boolean
+  strategyMode?: BuySplit['strategyMode']
   strategyIsDefault?: true
   key: string
   stockName: string
@@ -154,10 +159,6 @@ export function capBuySplitRewardCash(splits: readonly BuySplit[], groups: reado
     return { ...split, qty: split.qty - rewardQty + granted }
   })
 }
-/** 挂单买入侧统一按最终价格从高到低排列。 */
-export function compareBuyPrice(a: { priceCents: number }, b: { priceCents: number }): number {
-  return b.priceCents - a.priceCents
-}
 
 /** 推荐行排序：最终价格降序 → key 兜底稳定。 */
 function compareBuySuggestion(a: BuySuggestion, b: BuySuggestion): number {
@@ -167,15 +168,15 @@ function compareBuySuggestion(a: BuySuggestion, b: BuySuggestion): number {
  * 买入建议（V9.50）：输入改成「待买展示档」——卖单拆了几笔买入就按几档出建议，
  * 同价再合并（7.01 买 500 ×2 → 7.01 买 1000）。账务仍按 orderId 记成交。
  */
-export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly NextRoundBuyRow[], plans: readonly TradePlan[], groups?: readonly GroupPool[]): BuySuggestion[] {
+export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly NextRoundBuyRow[], plans: readonly TradePlan[], groups?: readonly GroupPool[], window?: BuyWindow): BuySuggestion[] {
   const rows=new Map<string,BuySuggestion>()
-  const add=(stockName:string,p:number,source:BuySource,originalQty=source.qty,originalAmountCents=p*originalQty,orderPlanRef?:string)=>{
+  const add=(stockName:string,p:number,source:BuySource,originalQty=source.qty,originalAmountCents=p*originalQty,orderPlanRef?:string,manualTarget=false)=>{
     const purpose = source.kind === 'order' && source.sellFirst ? 'cover' : 'optional'
     const strategyMode = source.kind === 'order' ? source.strategyMode : undefined
     const strategyIsDefault = source.kind === 'order' ? source.strategyIsDefault : undefined
     // 默认低位回本只补展示名，保留原推荐身份；显式策略继续独立。
     const identityMode = strategyIsDefault ? undefined : strategyMode
-    const key=`buy:${purpose}:${stockName}:${p}${identityMode ? `:${identityMode}` : ''}`
+    const key=buyPlanRef(stockName,p,purpose,identityMode,manualTarget)
     const hit=rows.get(key)
     if(hit){
       hit.qty+=source.qty
@@ -187,7 +188,7 @@ export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly 
       // 同价合并后只要有一笔先卖后买，整条就按先卖后买分组/标示。
       if(source.kind==='order'&&source.sellFirst)hit.sellFirst=true
     }
-    else rows.set(key,{key,stockName,priceCents:p,qty:source.qty,amountCents:p*source.qty,originalQty,originalAmountCents,sources:source.qty>0?[source]:[],purpose,strategyMode,strategyIsDefault,sellFirst:purpose==='cover',...(orderPlanRef?{edited:true,planRefs:[orderPlanRef]}:{})})
+    else rows.set(key,{key,stockName,priceCents:p,qty:source.qty,amountCents:p*source.qty,originalQty,originalAmountCents,sources:source.qty>0?[source]:[],purpose,...(manualTarget ? { manualTarget } : {}),strategyMode,strategyIsDefault,sellFirst:purpose==='cover',...(orderPlanRef?{edited:true,planRefs:[orderPlanRef]}:{})})
   }
   const plannedSplits=applyOrderPlanQuantities(splits,plans)
   for(let index=0;index<plannedSplits.length;index++){
@@ -196,7 +197,7 @@ export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly 
     const rewardQty=Math.max(0,b.qty-b.baseRemainingQty)
     add(b.stockName,b.priceCents,{kind:'order',id:b.orderId,row:b.sourceRow,qty:b.qty,splitKey:b.key,sellFirst:b.sellFirst===true,strategyMode:b.strategyMode,strategyIsDefault:b.strategyIsDefault,
       ...(rewardQty>0?{rewardQty,rewardGroupKey:b.rewardGroupKey}:{})},original.qty,(original.originalPriceCents??original.priceCents)*original.qty,
-      plans.some(plan=>plan.kind==='buy'&&plan.refId===b.orderId)?b.orderId:undefined)
+      plans.some(plan=>plan.kind==='buy'&&plan.refId===b.orderId)?b.orderId:undefined, b.strategyMode === 'stepT' || isRebuyGoal(b.targetId))
   }
   for(const n of next) {
     const plan=plans.find((p)=>p.kind==='buy'&&p.refId===n.key)
@@ -223,7 +224,7 @@ export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly 
     const legacy = plans.find(p => p.kind === 'buy' && p.refId === legacyRef)
     const ambiguous = out.some(other => other !== r && other.stockName === r.stockName && other.priceCents === r.priceCents && other.purpose !== r.purpose)
     const specific=plans.find((p)=>p.kind==='buy'&&p.refId===r.key)
-    const acceptsLegacy = !ambiguous && (!r.strategyMode || r.strategyIsDefault)
+    const acceptsLegacy = !r.manualTarget && !ambiguous && (!r.strategyMode || r.strategyIsDefault)
     const plan=specific ?? (acceptsLegacy ? legacy : undefined)
     r.planRefs = [...new Set([...(r.planRefs??[]),r.key, ...(acceptsLegacy && legacy ? [legacyRef] : [])])]
     r.legacyPlanConflict = ambiguous && Boolean(legacy) && !specific
@@ -249,7 +250,8 @@ export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly 
    */
   const byPrice = new Map<string, BuySuggestion>()
   const originalByPrice = new Map<string, { qty: number; amountCents: number }>()
-  const bucketOf = (r: BuySuggestion) => `${r.purpose}|${r.stockName}|${r.priceCents}`
+  // 最终价相同的手动目标与普通网格只有在同一区间才合并，避免被排除的来源混入成交。
+  const bucketOf = (r: BuySuggestion) => [r.purpose, r.stockName, r.priceCents, window ? buyWindowZone(r, window) : ''].join('|')
   for (const r of out) {
     const bucket = bucketOf(r)
     const original = originalByPrice.get(bucket) ?? { qty: 0, amountCents: 0 }
@@ -269,6 +271,7 @@ export function buildBuySuggestions(splits: readonly BuySplit[], next: readonly 
     if (r.members) hit.members = [...(hit.members ?? []), ...r.members]
     hit.planRefs = [...new Set([...(hit.planRefs ?? []), ...(r.planRefs ?? [])])]
     hit.legacyPlanConflict ||= r.legacyPlanConflict
+    if (r.manualTarget) hit.manualTarget = true
     if (r.sellFirst) hit.sellFirst = true
     if (r.edited) hit.edited = true
     // 合并进来的来源模式与行级不一致 → 行级清空，改由来源明细逐条标。

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildManualRecord } from '../manual'
+import { baseTMarker } from '../gridStrategy'
 import type { RawRecord } from '../types'
 import { tradeFacts } from '../booking'
 import { content, ledgerForSync, type SyncDocument } from './document'
@@ -171,6 +172,43 @@ describe('共同版本三方合并', () => {
     const result=choose(d,rebuy(810),rebuy(808),'both')
     expect(result.document).toBeUndefined()
     expect(result.blocked).toBeTruthy()
+  })
+  it('碎步T一端设目标、另一端成交须核对，保留两端时只计一次真实成交', () => {
+    const d = change(fixture(), s => {
+      s.records.push(sale(100002,2000,'8.08'))
+      s.extraTargets.push(baseTMarker('stepT',100002,808,810,1))
+    })
+    const target = { id:'buytarget:100002:goal:a', sellRow:100002, priceCents:791, qty:2000, at:2 }
+    const a = change(d, s => s.buyTargets.push(target))
+    const b = change(d, s => s.rebuyExecutions.push({ id:'exec:remote', orderId:'rb:sell:100002', sellExecId:'sell:100002',
+      stockId:'stock:柳工', stockName:'柳工', qty:400, priceCents:789, rewardQty:0, groupKeyAtExecution:'stock:柳工|810',
+      buyTargetId:'default:rb:sell:100002', at:Date.UTC(2026,11,24,4) }))
+    const pending = mergeDocuments(d,a,b)
+    expect(pending.document).toBeUndefined()
+    expect(pending.conflicts).toHaveLength(1)
+    const both = choose(d,a,b,'both').document!
+    expect(both.snapshot.rebuyExecutions).toHaveLength(1)
+    expect(ledgerForSync(both.snapshot).buySplits).toMatchObject([{ strategyMode:'stepT', priceCents:791, qty:1600 }])
+    const other = change(d, s => s.buyTargets.push({ ...target, id:'buytarget:100002:goal:b', priceCents:785 }))
+    expect(choose(d,a,other,'both').document).toBeUndefined()
+    expect(choose(d,a,other,'cloud').document?.snapshot.buyTargets).toEqual(other.snapshot.buyTargets)
+  })
+  it('碎步T同号新增时保留模式、目标和成交来源的对应关系', () => {
+    const d = fixture()
+    const a = change(d, s => {
+      s.records.push(sale(100002,2000,'8.08'))
+      s.extraTargets.push(baseTMarker('stepT',100002,808,810,1))
+      s.buyTargets.push({ id:'buytarget:100002:goal:a', sellRow:100002, priceCents:791, qty:2000, at:2 })
+      s.rebuyExecutions.push({ id:'exec:local', orderId:'rb:sell:100002', sellExecId:'sell:100002', stockId:'stock:柳工',
+        stockName:'柳工', qty:400, priceCents:791, rewardQty:0, groupKeyAtExecution:'stock:柳工|810',
+        buyTargetId:'buytarget:100002:goal:a', at:Date.UTC(2026,11,24,4) })
+    })
+    const b = change(d, s => s.records.push(buy(100002,'8.12')))
+    const merged = mergeDocuments(d,a,b).document!.snapshot
+    expect(merged.extraTargets).toMatchObject([{ id:'grid-mode:100003', lotId:'lot:100003',
+      strategy:{ groupId:'grid-mode:100003', sellRow:100003, variant:'stepT' } }])
+    expect(merged.rebuyExecutions[0].buyTargetId).toBe('buytarget:100003:goal:a')
+    expect(ledgerForSync(merged).buySplits).toMatchObject([{ sourceRow:100003, strategyMode:'stepT', qty:1600 }])
   })
   it('换行号后所有拆买、回补、挂钩、计划、合并与回本链引用仍指向原交易', () => {
     const d=fixture()

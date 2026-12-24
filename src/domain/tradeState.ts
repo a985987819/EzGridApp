@@ -1,4 +1,4 @@
-import { baseTRowSummary } from './gridStrategy'
+import { baseTRowSummary, isTMode } from './gridStrategy'
 import type { Lot, RawRecord, SellExecution } from './types'
 
 export interface TradeRow {
@@ -24,7 +24,7 @@ export function isDone(row: TradeRow, { sourceLot, convertedQty }: CompletionCon
   if (rec.deletedAt) return false
   if (sell && sell.qty > 0) {
     if (convertedQty === sell.qty) return true
-    if (sell.strategyMode === 'baseT') {
+    if (isTMode(sell.strategyMode)) {
       const { boughtQty, remainingQty } = baseTRowSummary(sell)
       return boughtQty === sell.qty && remainingQty === 0
     }

@@ -332,7 +332,7 @@ function CalendarCard({ goTrades, statistics, records, rowToId }: {
           className="cal-day-stat"
           data-base-t-count={b.baseTRebuyCount || undefined}
           title={`当日网格收益 ${signedMoney(b.profitCents)} · ${b.sellQty} 股${b.baseTRebuyCount > 0
-            ? `；其中底仓做T 回补 ${b.baseTRebuyCount} 次 · 当日做T盈利 ${signedMoney(b.baseTProfitCents)}`
+            ? `，其中做T买回 ${b.baseTRebuyCount} 次 · 当日做T盈利 ${signedMoney(b.baseTProfitCents)}`
             : ''}`}
         >
           <span className="amt">{compactYuan(b.profitCents)}</span>
@@ -342,8 +342,8 @@ function CalendarCard({ goTrades, statistics, records, rowToId }: {
             <span
               className="bt num"
               data-testid="cal-base-t"
-              title={`底仓做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
-              aria-label={`其中底仓做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
+              title={`做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
+              aria-label={`其中做T ${compactYuan(b.baseTProfitCents)} 元，已包含在上方累计金额中`}
             >
               含T {compactYuan(b.baseTProfitCents)}
             </span>
@@ -420,7 +420,7 @@ function CalendarCard({ goTrades, statistics, records, rowToId }: {
           </span>
           <div className="spacer" />
           {daySells.length > 0 && (
-            <Button size="small" type="text" onClick={() => goTrades(daySells.some(event => event.kind === 'rebuy' || event.kind === 'baseT')
+            <Button size="small" type="text" onClick={() => goTrades(daySells.some(event => event.kind !== 'sale')
               ? eventQuery(daySells, rowToId) : { from: selected, to: selected, showDone: true })}>
               看这天明细
             </Button>
@@ -438,11 +438,11 @@ function CalendarCard({ goTrades, statistics, records, rowToId }: {
               >
                 <div className="left">
                   <div className="t1" style={{ fontSize: 13 }}>
-                    <span className={`side-chip ${s.kind === 'rebuy' ? 'buy' : 'sell'}`}>{s.kind === 'rebuy' ? '回补完成' : s.kind === 'baseT' ? '底仓做T' : '卖出'}</span>
+                    <span className={`side-chip ${s.kind === 'rebuy' ? 'buy' : 'sell'}`}>{s.kind === 'rebuy' ? '回补完成' : s.kind === 'baseT' ? '底仓做T' : s.kind === 'stepT' ? '碎步T' : '卖出'}</span>
                     {s.stockName} · {price2(s.sellPriceCents)} × {s.qty}
                   </div>
                   <div className="t2">
-                    {s.kind === 'rebuy' ? '实际买回均价' : s.kind === 'baseT' ? '做T买回均价' : '买入成本'} {price2(s.buyPriceCents)}
+                    {s.kind === 'rebuy' ? '实际买回均价' : s.kind === 'sale' ? '买入成本' : '做T买回均价'} {price2(s.buyPriceCents)}
                     {s.kind === 'rebuy' && ` · 原卖出日 ${s.originalSoldAt ?? '待补日期'}`}
                   </div>
                 </div>

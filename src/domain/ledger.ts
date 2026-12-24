@@ -14,7 +14,8 @@ import { defaultHedges, isSellFirst } from './sellFirst'
 import { coverOfSell, type SellCover } from './cover'
 import { buildActualRebuyFills } from './rebuyFills'
 import { remainingSellTargets } from './sellTargets'
-import { baseTSurplusTargets, strategySales } from './gridStrategy'
+import { baseTSurplusTargets, isTMode, sellFirstMode, strategySales } from './gridStrategy'
+import { isRebuyGoal } from './rebuyTargets'
 import { type Anomaly, type BuySplit, type ExtraBuyTarget, type ExtraTarget, type HedgeLink, type RebuyExecution, type TradePlan, type CheckResult, type GroupPool, type Ledger, type Lot, type DayBucket, type MonthlyBucket, type RawRecord, type RebuyOrder, type RepairChainLink, type SellExecution, type SellTarget, type StockConfig, type StockSummary } from './types'
 
 export interface BuildOptions {
@@ -166,7 +167,7 @@ export function buildLedger(
       if (sellFirst && r.buyDateSerial !== null && r.sellDateSerial !== null && r.sellDateSerial <= r.buyDateSerial && grid?.strategy?.mode === 'baseT') {
         lot.targetPriceCents = grid.strategy.nextSellPriceCents
         lot.needsPrice = false
-        lot.strategyOrigin = {mode:'baseT',sourceLotId:grid.lotId,targetId:grid.id}
+        lot.strategyOrigin = { mode: sellFirstMode(grid.strategy)!, sourceLotId: grid.lotId, targetId: grid.id }
       }
       lots.push(lot)
       // 超卖：卖出量超过批次量，超出部分没有批次对应——标出来让用户知道
@@ -233,7 +234,7 @@ export function buildLedger(
         rebuyPriceCents,
         ownLotCoverQty,
         sellBeforeBuy: sellBeforeBuy || gridSales.has(r.sourceRow),
-        strategyMode: gridSales.get(r.sourceRow)?.strategy?.mode,
+        strategyMode: sellFirstMode(gridSales.get(r.sourceRow)?.strategy),
         groupKey: sellFirst && rebuyPriceCents !== null ? groupKeyOf(stockId, rebuyPriceCents) : groupKey,
         costComplete,
         // §7.1：卖出挂回买入批次；先卖后买（无批次）留 null
@@ -477,7 +478,7 @@ export function buildLedger(
       buyDate: `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,
       buyPriceCents: e.priceCents, qty: e.qty, soldQty: 0, remainingQty: e.qty,
       targetPriceCents: strategy?.nextSellPriceCents ?? (interval > 0 ? e.priceCents + interval : null), needsPrice: !strategy && interval <= 0, importKey: e.id,
-      ...(grid && strategy ? { strategyOrigin: { mode: strategy.mode, sourceLotId: grid.lotId, targetId: grid.id } } : {}),
+      ...(grid && strategy ? { strategyOrigin: { mode: sellFirstMode(strategy)!, sourceLotId: grid.lotId, targetId: grid.id } } : {}),
     })
     if (!strategy && interval <= 0) anomalies.push({kind:'needsPrice',sourceRow:parent.sourceRow,stockName:parent.stockName,detail:'回补批次缺该股间隔配置，无法生成待卖目标'})
   }
@@ -574,7 +575,7 @@ export function buildLedger(
    * V9.57 回本链先算：价位槽只收编「同股、同价的真实买入」，输出每笔裸卖掉多少股。
    * 回补成交生成的虚拟批次不算 cover（它已经由 execQty 扣过一次），否则同一笔股数被减两遍。
    */
-  const baseTLots = new Set(allLots.filter(l => l.strategyOrigin?.mode === 'baseT').map(l => l.id))
+  const baseTLots = new Set(allLots.filter(l => isTMode(l.strategyOrigin?.mode)).map(l => l.id))
   const baseTRows = new Set([...gridSales].filter(([, t]) => t.strategy?.mode === 'baseT').map(([row]) => row))
   /**
    * V9.68 单纯做T：先卖后买已经按真实成交把卖出份额全部买回（奖励股不算），
@@ -652,7 +653,7 @@ export function buildLedger(
     const myExecs = execByOrder.get(orderId) ?? []
     const execQty = myExecs.reduce((a, e) => a + e.qty, 0)
     const doneRewardQty = myExecs.reduce((a, e) => a + e.rewardQty, 0)
-    const strategyMode = gridSales.get(sell.sourceRow)?.strategy?.mode
+    const strategyMode = sell.strategyMode
     const strategyIsDefault = !strategyMode && (sell.sellBeforeBuy || (sell.ownLotCoverQty ?? 0) > 0) ? true : undefined
     orders.push({
       // 未显式选择的先卖后买统一按低位回本展示；普通先买后卖的 P 列再买不改模式。
@@ -920,10 +921,11 @@ function buildBuySplits(
     // 未拆基础股保持默认价；不能把它误当奖励塞进最后一个手动档。
     if (planned < rawCap) rows.push({ key: o.id, targetId: null, priceCents: o.planPriceCents ?? o.rebuyPriceCents, originalPriceCents: o.rebuyPriceCents, plan: rawCap - planned, exec: 0, qty: 0 })
     const pending = (execByOrder.get(o.id) ?? []).map((e) => ({ e, left: e.qty - e.rewardQty }))
-    // 明确来源优先于旧成交的同价匹配；奖励不占基础档额度。
+    // 明确来源先冲原档。没有来源的历史成交发生在新增目标前，不能因新价碰价就改扣新档。
     for (const explicit of [true, false]) for (const p of pending) {
       if (Boolean(p.e.buyTargetId) !== explicit) continue
       for (const r of rows) {
+        if (!explicit && isRebuyGoal(r.targetId)) continue
         if (explicit ? p.e.buyTargetId !== (r.targetId ?? `default:${o.id}`) : p.e.priceCents !== r.priceCents) continue
         const take = Math.min(p.left, r.plan - r.exec)
         r.exec += take
@@ -931,7 +933,8 @@ function buildBuySplits(
       }
     }
     let fallback = pending.reduce((a, p) => a + p.left, 0)
-    for (const r of rows) {
+    const fallbackOrder = [...rows.filter(r => !isRebuyGoal(r.targetId)), ...rows.filter(r => isRebuyGoal(r.targetId))]
+    for (const r of fallbackOrder) {
       if (fallback <= 0) break
       const take = Math.min(r.plan - r.exec, fallback)
       r.exec += take
@@ -1033,7 +1036,7 @@ function computeGroups(
       ? Math.floor(Math.max(0, available) / g.lotCostCents) : 0
     let left = g.capacityHands
     const groupOrders = orders
-      .filter((o) => o.strategyMode !== 'baseT' && o.groupKey === g.groupKey && (o.status === 'open' || o.status === 'partial'))
+      .filter((o) => !isTMode(o.strategyMode) && o.groupKey === g.groupKey && (o.status === 'open' || o.status === 'partial'))
       .sort((a, b) => a.createdAt - b.createdAt)
     // §7.1：凑手来源按 FIFO 顺序累加，记录这一手是组内哪几张单凑出来的
     const chain: string[] = []

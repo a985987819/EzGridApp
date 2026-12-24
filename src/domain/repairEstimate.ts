@@ -1,4 +1,5 @@
 import type { Ledger, Lot, RepairChain, SellExecution } from './types'
+import { isTMode } from './gridStrategy'
 
 export type RepairRoundEstimate = {
   status: 'ready'
@@ -44,7 +45,7 @@ export function estimateRepairRounds(chain: RepairChain, ledger: EstimateLedger)
   const slotSaleRows = new Set<number>()
   const addLot = (id: string, whole = false) => {
     const lot = lotsById.get(id)
-    if (!lot || highLotIds.has(id) || lot.strategyOrigin?.mode === 'baseT' || !positiveInteger(lot.qty)) return
+    if (!lot || highLotIds.has(id) || isTMode(lot.strategyOrigin?.mode) || !positiveInteger(lot.qty)) return
     referenceLots.set(id, lot)
     if (whole) wholeOwnedLots.add(id)
   }
@@ -79,7 +80,7 @@ export function estimateRepairRounds(chain: RepairChain, ledger: EstimateLedger)
   const latestLot = [...referenceLots.values()].sort((a, b) =>
     (b.buyDate ?? '').localeCompare(a.buyDate ?? '') || b.sourceRow - a.sourceRow || b.id.localeCompare(a.id))[0]
   if (latestLot) {
-    const target = ledger.targets.filter(item => item.lotId === latestLot.id && item.qty > 0 && item.strategyMode !== 'baseT')
+    const target = ledger.targets.filter(item => item.lotId === latestLot.id && item.qty > 0 && !isTMode(item.strategyMode))
       .slice().sort((a, b) => a.priceCents - b.priceCents || a.id.localeCompare(b.id))[0]
     // 实际买回成本已知时，不能回退到旧 P 计划买价冒充实际成本。
     return makeEstimate(latestLot.buyPriceCents, target?.priceCents ?? latestLot.targetPriceCents, 'target')
