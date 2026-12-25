@@ -71,25 +71,22 @@ function SourceDetails({ link, goTrades, compact = false }: { link: TradeSourceL
   </Button>
 }
 
-function OrderHeading({ title, color, rows, amountLabel, amountTestId }: {
+function OrderHeading({ title, rows, summary }: {
   title: string
-  color: 'app-orange' | 'app-red' | 'app-blue'
   rows: readonly { qty: number; amountCents: number }[]
-  amountLabel: string
-  amountTestId: string
+  summary?: { color: 'app-orange' | 'app-red'; label: string; testId: string }
 }) {
   const shares = rows.reduce((sum, row) => sum + row.qty, 0)
-  const amountCents = rows.reduce((sum, row) => sum + row.amountCents, 0)
   return (
     <div className="order-heading">
       <div className="sec-head">
         <strong>{title}</strong>
-        <Tag size="small" variant="soft" color={color}>{rows.length} 档</Tag>
+        {summary && <Tag size="small" variant="soft" color={summary.color}>{rows.length} 档</Tag>}
         {shares > 0 && <span className="sec-sub num">{qty(shares)} 股</span>}
       </div>
-      {shares > 0 && (
-        <div className="order-head-total num" data-testid={amountTestId}>
-          {amountLabel} {money(amountCents)}
+      {summary && shares > 0 && (
+        <div className="order-head-total num" data-testid={summary.testId}>
+          {summary.label} {money(rows.reduce((sum, row) => sum + row.amountCents, 0))}
         </div>
       )}
     </div>
@@ -344,51 +341,6 @@ export function OrdersPage({
     }
     return out.sort((a, b) => b.priceCents - a.priceCents || a.key.localeCompare(b.key))
   }, [view.repairChains, mustBuy, executions, orders, effectiveStock])
-  /**
-   * V9.99：已全部回补的底仓做T——在「锦上添花」区用底仓做T青色标记回顾该轮的买入(回补)腿和卖出(再卖)腿。
-   * 只读展示：不改 sellShown / 账务，再卖目标仍留在「应该卖出」里可记卖出。
-   */
-  const baseTDonePriceGroups = useMemo(() => {
-    type BuyLeg = { key: string; buyPriceCents: number; qty: number; profitCents: number; date: string }
-    type PriceGroup = { key: string; sellPriceCents: number | null; sellQty: number; buyLegs: BuyLeg[] }
-    const map = new Map<string, PriceGroup>()
-    for (const o of orders) {
-      if (o.stockName !== effectiveStock || o.strategyMode !== 'baseT') continue
-      if (o.execQty <= 0 || o.remainingQty !== 0) continue
-      const execs = executions.filter((e) => e.orderId === o.id).sort((a, b) => a.at - b.at)
-      if (execs.length === 0) continue
-      const lotIds = new Set(execs.map((e) => `lot:exec:${e.id}`))
-      const sellTarget = view.targets.find((t) => lotIds.has(t.lotId) && t.qty > 0)
-      const sellPriceCents = sellTarget ? sellTarget.priceCents : null
-      const gk = sellPriceCents != null ? `p:${sellPriceCents}` : `o:${o.id}`
-      let g = map.get(gk)
-      if (!g) {
-        g = { key: gk, sellPriceCents, sellQty: 0, buyLegs: [] }
-        map.set(gk, g)
-      }
-      for (const e of execs) {
-        g.buyLegs.push({
-          key: `bt-buy:${e.id}`,
-          buyPriceCents: e.priceCents,
-          qty: e.qty,
-          profitCents: sellPriceCents != null ? (sellPriceCents - e.priceCents) * e.qty : 0,
-          date: new Date(e.at).toISOString().slice(0, 10),
-        })
-        g.sellQty += e.qty
-      }
-    }
-    const groups = [...map.values()]
-    for (const g of groups) {
-      g.buyLegs.sort((a, b) => b.buyPriceCents - a.buyPriceCents || a.key.localeCompare(b.key))
-    }
-    groups.sort((a, b) => {
-      if (a.sellPriceCents == null && b.sellPriceCents == null) return a.key.localeCompare(b.key)
-      if (a.sellPriceCents == null) return 1
-      if (b.sellPriceCents == null) return -1
-      return b.sellPriceCents - a.sellPriceCents
-    })
-    return groups
-  }, [orders, executions, view.targets, effectiveStock])
   /** V9.58：越界档无法成交，折叠行只报数量与价格界 */
   const outSummary = (rows: readonly { priceCents: number; qty: number }[]) => {
     const lo = Math.min(...rows.map((r) => r.priceCents))
@@ -424,7 +376,7 @@ export function OrdersPage({
       excluded: excludedBuyPlans.includes(r),
     }, merged ? null : plan?.priceCents, merged ? null : plan?.qty)
   }
-  const buySuggestionLine = (r: BuySuggestion) => {
+  const buySuggestionLine = (group: 'must' | 'bonus') => (r: BuySuggestion) => {
     const link = tradeSourceLink(r.stockName, r.sources.filter(source => source.qty > 0).map(source => source.row), sourceIndex)
     const baseTBuy = isTMode(r.strategyMode) || r.sources.some(source => source.kind === 'order' && isTMode(source.strategyMode))
     const chainOpen = r.sources.some((source) => openChainRows.rows.has(source.row))
@@ -472,7 +424,7 @@ export function OrdersPage({
             openExec(order, split, r)
           }}>记成交</Button>
         </div>
-        <details className="order-details tiny muted" data-order-disclosure={`buy:${r.key}`}>
+        {group === 'must' && <details className="order-details tiny muted" data-order-disclosure={`buy:${r.key}`}>
           <summary>{link.query ? link.rows.length : r.sources.length} 笔明细</summary>
           {r.sources.map((v) => {
             const single = tradeSourceLink(r.stockName, [v.row], sourceIndex)
@@ -490,7 +442,7 @@ export function OrdersPage({
               </div>
             )
           })}
-        </details>
+        </details>}
       </div>
     )
   }
@@ -910,7 +862,7 @@ export function OrdersPage({
       </div>
 
       <Card data-testid="should-sell-card">
-        <OrderHeading title="应该卖出" color="app-orange" rows={sellShown} amountLabel="预计卖出总额" amountTestId="sell-total" />
+        <OrderHeading title="应该卖出" rows={sellShown} summary={{ color: 'app-orange', label: '预计卖出总额', testId: 'sell-total' }} />
         {sellShown.length === 0 ? (
           <div className="empty-box">
             今日没有可挂的卖单
@@ -929,7 +881,7 @@ export function OrdersPage({
 
       {/* 3. 应该买入：普通网格受成本限制，用户的买回目标单独判断。 */}
       <Card data-testid="must-buy-card">
-        <OrderHeading title="应该买入" color="app-red" rows={mustToday} amountLabel="预计所需资金" amountTestId="must-buy-total" />
+        <OrderHeading title="应该买入" rows={mustToday} summary={{ color: 'app-red', label: '预计所需资金', testId: 'must-buy-total' }} />
         <div className="order-guidance tiny muted" data-testid="buy-guidance">
           <span>{buyRangeText}</span>
           {buyWindow.referenceCents !== null && <span>最低持仓成本 {price(buyWindow.referenceCents)} 元</span>}
@@ -938,7 +890,7 @@ export function OrdersPage({
         {mustToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
-          <div className="data-block">{mustToday.map(buySuggestionLine)}</div>
+          <div className="data-block">{mustToday.map(buySuggestionLine('must'))}</div>
         )}
         {/* 保留已回补的价量供派生核对，避免与今日可操作的档位混排。 */}
         {chainDoneBuys.length > 0 && (
@@ -953,7 +905,7 @@ export function OrdersPage({
         {mustOut.length > 0 && (
           <details className="divider-top" data-testid="must-out" data-order-disclosure="must-out">
             <summary className="tiny muted">区间外 · {outSummary(mustOut)}</summary>
-            <div className="data-block">{mustOut.map(buySuggestionLine)}</div>
+            <div className="data-block">{mustOut.map(buySuggestionLine('must'))}</div>
           </details>
         )}
         {summary && summary.exposureQty > 0 && (
@@ -965,64 +917,16 @@ export function OrdersPage({
 
       {/* 4. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
       <Card data-testid="bonus-card">
-        <OrderHeading title="锦上添花" color="app-blue" rows={bonusToday} amountLabel="预计所需总额" amountTestId="bonus-total" />
+        <OrderHeading title="锦上添花" rows={bonusToday} />
         {bonusToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('bonus')}</div>
         ) : (
-          <div className="data-block">{bonusToday.map(buySuggestionLine)}</div>
+          <div className="data-block">{bonusToday.map(buySuggestionLine('bonus'))}</div>
         )}
         {bonusOut.length > 0 && (
           <details className="divider-top" data-testid="bonus-out" data-order-disclosure="bonus-out">
-            <summary className="tiny muted">区间外 · {outSummary(bonusOut)}</summary>
-            <div className="data-block">{bonusOut.map(buySuggestionLine)}</div>
-          </details>
-        )}
-        {baseTDonePriceGroups.length > 0 && (
-          <details className="divider-top base-t-done-section" data-testid="base-t-done-section" data-order-disclosure="base-t-done-section">
-            <summary className="tiny muted">已完成底仓做T · {baseTDonePriceGroups.length} 轮</summary>
-            <div className="data-block">
-              {baseTDonePriceGroups.map((g) => {
-                const oneToOne = g.buyLegs.length === 1 && g.sellPriceCents != null
-                return (
-                  <div key={g.key} className="base-t-done-group" data-testid="base-t-done-group">
-                    {oneToOne ? (
-                      <div className="line wrap-row base-t-done" data-kind="baseT">
-                        <div className="left">
-                          <div className="t1 num">
-                            {price(g.sellPriceCents as number)}卖出{qty(g.sellQty)} · {price(g.buyLegs[0].buyPriceCents)}买入
-                            {qty(g.buyLegs[0].qty)}
-                          </div>
-                        </div>
-                        <div className="right num">{signedMoney(g.buyLegs[0].profitCents)}</div>
-                      </div>
-                    ) : (
-                      <>
-                        {g.sellPriceCents != null && (
-                          <div className="line base-t-done base-t-done-head" data-kind="baseT">
-                            <div className="left">
-                              <div className="t1 num">
-                                {price(g.sellPriceCents)}卖出{qty(g.sellQty)}
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                        {g.buyLegs.map((b) => (
-                          <div key={b.key} className="line wrap-row base-t-done base-t-done-buy" data-kind="baseT">
-                            <div className="left">
-                              <div className="t1 num">
-                                - {price(b.buyPriceCents)}买入{qty(b.qty)}
-                              </div>
-                              <div className="t2">{b.date}</div>
-                            </div>
-                            <div className="right num">{signedMoney(b.profitCents)}</div>
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+            <summary className="tiny muted">区间外</summary>
+            <div className="data-block">{bonusOut.map(buySuggestionLine('bonus'))}</div>
           </details>
         )}
       </Card>

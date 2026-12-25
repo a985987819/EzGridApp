@@ -7,6 +7,7 @@ import { IconChart, IconGear, IconGrid, IconList, IconTag } from './ui/icons'
 import { navigate, navigateManage, parseHash, type Tab, type TradesQuery } from './ui/nav'
 import { transitionView } from './ui/transitions'
 import { usePageMotion } from './ui/pageMotion'
+import { trackUpdateActivity, useAutoUpdateHold, withAutoUpdateHold } from './ui/appUpdateSafety'
 import { saveTextWithNotice } from './ui/saveFileNotice'
 import { SaveFilePanel } from './ui/SaveFilePanel'
 import { PageErrorBoundary } from './components/PageErrorBoundary'
@@ -92,8 +93,10 @@ function Shell() {
       history.scrollRestoration = previousRestoration
     }
   }, [])
-  const { ready, ledger, exportBackup, markBackupDelivered } = useApp()
+  const { ready, ledger, preview, exportBackup, markBackupDelivered } = useApp()
   const [switched, setSwitched] = useState(false)
+  useEffect(trackUpdateActivity, [])
+  useAutoUpdateHold(!ready || switched || !!preview)
   useEffect(() => watchLedgerSwitch(() => setSwitched(true)), [])
   const retryPage = () => {
     setPages(createPages())
@@ -139,7 +142,7 @@ function Shell() {
           <SyncSignal inSettings={route.tab === 'manage' && route.manage?.section === 'sync'} />
         </Suspense>}
         {route.tab !== 'overview' && <LedgerHealthAlert checks={ledger.checks} />}
-        <PageErrorBoundary resetKey={`${JSON.stringify(route)}:${pageAttempt}`} onRetry={retryPage} onBackup={backupAfterError}>
+        <PageErrorBoundary resetKey={`${JSON.stringify(route)}:${pageAttempt}`} onRetry={retryPage} onBackup={() => withAutoUpdateHold(backupAfterError)}>
         {!ready ? (
           <div className="empty-box">初始化本地库…</div>
         ) : route.tab === 'overview' ? (

@@ -24,6 +24,7 @@ import { normalizeRecordIds } from '../ui/recordIds'
 import { centsToYuan, toCents } from '../domain/money'
 import { toCsv } from '../ui/csv'
 import { saveBytesWithNotice, saveTextWithNotice } from '../ui/saveFileNotice'
+import { withAutoUpdateHold } from '../ui/appUpdateSafety'
 import { exportRecordsWorkbook } from '../io/parseWorkbook'
 import { exportLedgerWorkbook } from '../io/ledgerWorkbook'
 import { useFlashOnAppear } from '../ui/motion'
@@ -46,10 +47,10 @@ import { BaseTChildModal, type BaseTChildEditing } from '../components/BaseTChil
 import { SellTargetEditor } from '../components/SellTargetEditor'
 import { RebuyTargetEditor } from '../components/RebuyTargetEditor'
 import { SellModeSwitch } from '../components/SellModeSwitch'
-import { openBuyTargets, type RebuyDraft } from '../domain/rebuyTargets'
+import { completedStepTChildren, openBuyTargets, type RebuyDraft } from '../domain/rebuyTargets'
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
-import { baseTRowSummary, tFillProfit, DEFAULT_SELL_FIRST_MODE, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, type SellFirstMode } from '../domain/gridStrategy'
+import { baseTRowSummary, tFillProfit, DEFAULT_SELL_FIRST_MODE, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, sellModeHedge, type SellFirstMode } from '../domain/gridStrategy'
 import { TRADE_KIND_LABEL, resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
 import { resolveTradeDisplayProfit, sumTradeDisplayProfit } from '../domain/tradeDisplayProfit'
 
@@ -569,6 +570,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const currentTSummary = current?.sell && currentIsT ? baseTRowSummary(current.sell) : null
   const currentTDone = currentIsT && current.done
   const currentTChildren = currentIsT ? executions.filter(e => e.sellExecId === current.sell?.id).sort((a, b) => a.at - b.at) : []
+  const completedChildren = currentSellMode === 'stepT' ? completedStepTChildren(ledger.buySplits, currentTChildren) : null
   const currentBuyTargets = current ? buyTargetsByRow.get(current.rec.sourceRow) : undefined
   const independentT = currentIsT && extraTargets.some(t => isOwnBaseTMarker(t, current.rec.sourceRow))
   const currentProfitDisplay = current === null ? null : resolveTradeDisplayProfit(current, {
@@ -590,6 +592,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   /** 可切换模式：先卖后买、不是来源批次的子卖出、未删除、未自动判定为单纯做T（已完整买回） */
   const canSwitchMode = current !== null && !current.rec.deletedAt && !current.rec.soldLotId
     && current.sell?.sellBeforeBuy === true && !currentPureT && !currentConversions && current.rec.rebuyPriceSource !== 'repaid'
+  const modeHedge = canSwitchMode && current?.sell ? sellModeHedge(ledger, current.sell, extraTargets) : undefined
 
   async function confirmChainConversion() {
     if (!conversionPreview || converting) return
@@ -607,18 +610,20 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   }
 
   async function switchSellMode(mode: SellFirstMode) {
-    if (current === null || modeBusy || currentSellMode === mode) return
-    if (currentSellMode === 'repair' && !window.confirm(
-      mode === 'stepT'
+    const detach = mode === 'stepT' && modeHedge?.linked
+    if (current === null || modeBusy || (currentSellMode === mode && !detach)) return
+    const confirmation = currentSellMode === 'repair'
+      ? mode === 'stepT'
         ? '切换为碎步T？将解除这笔卖单的全部高位关联，退出回本链。保留实际成交和买入目标，重算原链进度和显示盈亏。切换后不能切回回本链。'
-        : '将这笔卖出切换为' + GRID_MODE_LABEL[mode] + '？这笔将退出回本链，原链进度会重算，切换后不能切回。只改买入目标可直接点「拆分」。',
-    )) return
+        : '将这笔卖出切换为' + GRID_MODE_LABEL[mode] + '？这笔将退出回本链，原链进度会重算，切换后不能切回。只改买入目标可直接点「拆分」。'
+      : detach ? '解除这笔卖单的高位挂钩，按碎步T处理？保留实际成交和买入目标，买回后按本次卖价挂卖。原高位库存恢复可卖，显示盈亏会重算。' : ''
+    if (confirmation && !window.confirm(confirmation)) return
     setModeBusy(true)
     try {
       await setSellGridMode(current.rec.sourceRow, mode)
       notificationOpen({
-        message: '已切到' + GRID_MODE_LABEL[mode],
-        description: '只调整当前记录的模式，原卖出价量和已成交买入不变',
+        message: detach ? '已解除高位挂钩，按碎步T处理' : '已切到' + GRID_MODE_LABEL[mode],
+        description: '原卖出价量和已成交买入不变',
         type: 'success',
       })
     } catch (e) {
@@ -843,7 +848,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         .join(' '),
       '查看用；恢复请用完整台账',
     ])
-    void saveTextWithNotice('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8', { description: `${visible.length} 行 · 盈利能力列为原始卖出记录口径，页面合计按展示口径` })
+    return saveTextWithNotice('交易明细.csv', toCsv([head, ...body]), 'text/csv;charset=utf-8', { description: `${visible.length} 行 · 盈利能力列为原始卖出记录口径，页面合计按展示口径` })
   }
 
   /** 当前筛选仅供查看；账务恢复必须使用包含全部关联的完整台账。 */
@@ -995,11 +1000,11 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
           </div>
           <div id="trade-export" hidden={tools !== 'export'}>
             <div className="row trade-export-actions">
-              <Button size="small" type="primary" data-action="export-full-ledger" onClick={() => void exportFullExcel()}>完整台账 Excel（可恢复）</Button>
-              <Button size="small" data-action="export-excel" onClick={() => void exportExcel()}>
+              <Button size="small" type="primary" data-action="export-full-ledger" onClick={() => void withAutoUpdateHold(exportFullExcel)}>完整台账 Excel（可恢复）</Button>
+              <Button size="small" data-action="export-excel" onClick={() => void withAutoUpdateHold(exportExcel)}>
                 明细 Excel（查看）
               </Button>
-              <Button size="small" onClick={exportCsv}>明细 CSV（查看）</Button>
+              <Button size="small" onClick={() => void withAutoUpdateHold(exportCsv)}>明细 CSV（查看）</Button>
             </div>
           </div>
           <div className="trades-collapse trades-filters">
@@ -1464,7 +1469,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                   </div>
                 )}
                 {canSwitchMode && (
-                  <SellModeSwitch row={current.rec.sourceRow} value={currentSellMode} busy={modeBusy} onChange={mode => void switchSellMode(mode)} />
+                  <SellModeSwitch row={current.rec.sourceRow} value={currentSellMode} busy={modeBusy}
+                    linked={modeHedge?.linked} hideBaseT={!currentIsT && modeHedge?.linked && !modeHedge.baseTLot}
+                    onChange={mode => void switchSellMode(mode)} />
                 )}
                 {!currentConversions && !current.rec.deletedAt && current.sell && currentBuyTargets && (currentIsT || current.sell.sellBeforeBuy) && (
                   <RebuyTargetEditor
@@ -1519,7 +1526,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                       <div className="spacer" />
                       <span className="sec-sub">{currentTSummary.fillCount} 笔 · 盈利 {signedMoney(currentTSummary.profitCents)}</span>
                     </div>
-                    {/* 子单列表：只挂在父记录详情里，不进明细列表，默认已完成 */}
+                    {/* 成交逐笔列出，碎步T的每个买回档独立判断完成。 */}
                     <div className="data-block" data-testid="related-executions">
                       {currentTChildren.length === 0 && <p className="tiny muted" style={{ margin: 0 }}>已按原记录的实际买入配对。</p>}
                       {currentTChildren.map(e => {
@@ -1532,7 +1539,7 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                                 {date || '日期未填'} · {price(e.priceCents)} × {qty(e.qty)}
                               </div>
                               <div className="t2">
-                                已完成 · 做T价差 {money(profit)}
+                                {completedChildren ? (completedChildren.has(e.id) ? '子单已完成' : '已成交') : '已完成'} · 做T价差 {money(profit)}
                               </div>
                             </div>
                             {/* V9.79：子单填错了要能改（尤其日期），不必撤销重记 */}

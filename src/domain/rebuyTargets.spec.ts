@@ -3,7 +3,7 @@ import { buildLedger } from './ledger'
 import { baseTMarker, baseTRowSummary, manualSellMode, sellFirstMode } from './gridStrategy'
 import { buildManualRecord } from './manual'
 import { buildTradingStatistics } from './statistics'
-import { changeRebuyTarget, checkRebuyDate, openBuyTargets } from './rebuyTargets'
+import { changeRebuyTarget, checkRebuyDate, completedStepTChildren, openBuyTargets } from './rebuyTargets'
 import { parseTradeAmount } from './money'
 import { resolveTradeDisplayProfit } from './tradeDisplayProfit'
 import { isDone } from './tradeState'
@@ -41,6 +41,29 @@ const targets = before.change(before.open[0], goal)
 const targetId = targets[0].id
 
 describe('碎步T目标与成交彼此独立', () => {
+  it('同价子单按来源独立完成，部分成交、撤销及无来源的旧成交都不标满档', () => {
+    const two = book(targets).change(book(targets).open[0], { priceCents: 791, qty: 400 })
+    const first = exec(100, 789, two[1].id)
+    const second = { ...exec(300, 790, two[1].id, 'exec:2'), stepTargetFilled: true }
+    const third = { ...exec(1600, 791, targetId, 'exec:3'), stepTargetFilled: true }
+    const done = (...fills: RebuyExecution[]) => completedStepTChildren(book(two, fills).ledger.buySplits, fills)
+    expect(done()).toEqual(new Set())
+    expect(done(first)).toEqual(new Set())
+    expect(done(first, second)).toEqual(new Set([second.id]))
+    expect(done(first, second, third)).toEqual(new Set([second.id, third.id]))
+    expect(done(first, third)).toEqual(new Set([third.id]))
+    expect(done(exec(2000, 791))).toEqual(new Set())
+  })
+  it('默认档与手动档同价也能分别标记完成，未买齐不标父单', () => {
+    const plans = before.change(before.open[0], { priceCents: 751, qty: 400 })
+    const fill = { ...exec(1600, 750, 'default:rb:sell:2'), stepTargetFilled: true }
+    const partial = book(plans, [fill])
+    expect(partial.done).toBe(false)
+    expect(partial.open).toMatchObject([{ targetId: plans[0].id, qty: 400 }])
+    expect(completedStepTChildren(partial.ledger.buySplits, [fill])).toEqual(new Set([fill.id]))
+    expect(completedStepTChildren(partial.ledger.buySplits, [{ ...fill, stepTargetFilled: false }])).toEqual(new Set())
+    expect(completedStepTChildren(partial.ledger.buySplits, [{ ...fill, stepTargetFilled: undefined }])).toEqual(new Set())
+  })
   it('默认值只在新建手工先卖单时生效，历史未标记、旧底仓和原链追加各自保留', () => {
     expect(manualSellMode(rec)).toBe('stepT')
     expect(manualSellMode(rec, 'repair')).toBe('repair')

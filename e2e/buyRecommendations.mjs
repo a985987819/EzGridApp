@@ -121,6 +121,18 @@ try {
     document.querySelector('[data-tag=limit-down]').textContent.includes('7.20')
     && document.querySelector('[data-tag=limit-up]').textContent.includes('8.80')`))
   check('两组今日推荐只包含欠股7.60与下一轮7.50',JSON.stringify(await prices())==='[760,750]',await prices())
+  const simpleBonus = () => run(`(() => {
+    const card = document.querySelector('[data-testid=bonus-card]')
+    const rows = [...card.querySelectorAll('.pending-buy')]
+    return card.querySelector('.sec-sub')?.textContent === '100 股'
+      && !card.querySelector('.order-head-total, .order-details, [data-testid=base-t-done-section]')
+      && !/预计所需|笔明细|下一轮|已完成底仓做T|含奖励/.test(card.textContent)
+      && rows.map(row => row.querySelector('.t1').textContent).join() === '买 7.50 × 100,买 7.00 × 100'
+      && rows.every(row => ['view-sources','suggestion-plan','suggestion-buy'].every(action => row.querySelector('button[data-action="' + action + '"]:enabled')))
+  })()`)
+  await click('[data-testid=bonus-out] > summary')
+  check('锦上添花只列买价和数量，区间外展开也没有来源明细，保留筛选、改单和记成交',await simpleBonus())
+  await click('[data-testid=bonus-out] > summary')
   check('买单展开时股数所在行不被右侧按钮挤窄', await run(`(async () => {
     const details = document.querySelector('[data-testid=must-buy-card] .order-details')
     const width = details.clientWidth
@@ -183,6 +195,7 @@ try {
   await shot('orders-390')
   await send('Emulation.setDeviceMetricsOverride',{width:320,height:740,deviceScaleFactor:1,mobile:true});await pause(250)
   check('320px窄屏昨收及列表无横向溢出',await noOverflow())
+  check('320px 锦上添花改回原价后仍只显示买价和数量',await simpleBonus())
   await shot('orders-320')
   await setClose('1234.56')
   check('320px四位数股价也能显示完整，涨跌停价和刷新图标保持同排',await run(`(() => {

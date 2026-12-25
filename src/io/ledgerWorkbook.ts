@@ -31,7 +31,7 @@ const cols = (spec: string): Column[] => spec.split(';').map((s) => {
 const TABLES = [
   { key: 'records', name: '交易数据', columns: cols('sourceRow|记录ID|i;excelRow|原Excel行号|i?;soldLotId|卖出来源批次ID|s?;nextRoundOfRow|下一轮来源记录ID|i?;stockName|股票|s;buyDateSerial|买入日期序列值|n~;buyPriceCents|买入价（分）|i~;buyQtyRaw|买入股数|i~;qtyNeedsDerive|推定买入股数|b;targetPriceCents|目标或成交售价（分）|i~;targetNeedsDerive|推定售价|b;soldQty|卖出股数|i~;sellDateSerial|卖出日期序列值|n~;earlyBuyPriceCents|回补价（分）|i~;rebuyPriceSource|回补价来源|s?|custom,lot,p,sellMinusInterval,repaid;rawProfitCents|原表盈利（分）|i~;importKey|原始身份键|s;origin|录入来源|s?|excel,manual;deletedAt|软删除时间戳|i?~;editedAt|编辑时间戳|i?~;buyDateNeedsToday|原买入日期为TODAY|b?;sellDateNeedsToday|原卖出日期为TODAY|b?;batchId|导入批次ID|s?~;soldTargetId|卖出来源档ID|s?;profitRewardQty|盈利奖励股数|i?;profitRewardGroupKey|盈利奖励原价组|s?') },
   { key: 'stocks', name: '股票设置', columns: cols('id|股票ID|s;name|股票|s;code|代码|t?;intervalCents|默认间隔（分）|i;priceLimitType|涨跌幅类型|s|main_10,gem_20,star_20,bse_30,st_5,custom,unknown;customLimitPct|自定义百分比|n?~;note|备注|t?;order|排序|i?;enabled|启用|b?') },
-  { key: 'rebuyExecutions', name: '回补成交', columns: cols('id|成交ID|s;orderId|订单ID|s;sellExecId|卖出成交ID|s;stockId|股票ID|s;stockName|股票|s;qty|成交股数|i;priceCents|成交价（分）|i;rewardQty|奖励股数|i;groupKeyAtExecution|原奖励价组|t;at|成交时间戳|i;note|备注|t?;buyTargetId|买入来源档ID|s?') },
+  { key: 'rebuyExecutions', name: '回补成交', columns: cols('id|成交ID|s;orderId|订单ID|s;sellExecId|卖出成交ID|s;stockId|股票ID|s;stockName|股票|s;qty|成交股数|i;priceCents|成交价（分）|i;rewardQty|奖励股数|i;groupKeyAtExecution|原奖励价组|t;at|成交时间戳|i;note|备注|t?;buyTargetId|买入来源档ID|s?;stepTargetFilled|碎步T子单已完成|b?') },
   { key: 'hedges', name: '人工高位关联', columns: cols('id|关联ID|s;sellRow|卖出记录ID|i;at|设置时间戳|i') },
   { key: 'hedgeItems', name: '人工高位分配', columns: cols('parentId|关联ID|s;row|买入记录ID|i;qty|分配股数|i') },
   { key: 'chainLinks', name: '人工回本链', columns: cols('id|关联ID|s;anchorRow|锚点记录ID|i;stockName|股票|s;closedAt|结束时间戳|i~;at|设置时间戳|i') },
@@ -194,6 +194,7 @@ export async function parseLedgerWorkbook(buffer: ArrayBuffer | Uint8Array): Pro
     const columns = [{ key: '__order', label: ORDER, type: 'i' }, ...t.columns]
     const indices = columns.map((c) => {
       const index = headers.indexOf(c.label)
+      if (index < 0 && c.key === 'stepTargetFilled') return -1
       if (index < 0 && c.key === 'strategyJson' && Number(meta.get('备份结构版本') ?? 11) < 13) return -1
       if (index < 0 && ['profitRewardQty','profitRewardGroupKey'].includes(c.key) && Number(meta.get('备份结构版本') ?? 11) < 14) return -1
       if (index < 0 && meta.get('计算口径版本') === 1 && ['soldTargetId', 'buyTargetId'].includes(c.key)) return -1

@@ -105,12 +105,14 @@ export function BaseTChildModal({ split, initial, editing, onClose }: Props) {
         </div>
       }
     >
-      <div className="stack tight" onKeyDown={enterSubmit(() => void save())}>
+      <div className="stack tight" onKeyDown={split?.strategyMode === 'stepT' ? undefined : enterSubmit(() => void save())}>
         <BookingCheck check={check} compact />
         <p className="tiny muted" style={{ margin: 0 }}>
           {isEdit
             ? '修改成交后，持仓、做T价差与统计日历会重新计算。'
-            : (soldAt ? '卖出日 ' + soldAt + '。' : '') + '确认后按实际买入价和份数更新持仓及做T盈利。'}
+            : split.strategyMode === 'stepT'
+              ? '本档待买 ' + qty(split.baseRemainingQty) + ' 股。确认成交后按实际份数扣减，买齐才完成。'
+              : (soldAt ? '卖出日 ' + soldAt + '。' : '') + '确认后按实际买入价和份数更新持仓及做T盈利。'}
         </p>
         <div className="form-grid">
           <label>

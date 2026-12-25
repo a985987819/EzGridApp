@@ -36,10 +36,32 @@ export function baseTMarker(mode: TMode, row: number, sellPrice: number | null, 
       groupId: id, sellRow: row, rebuyPriceCents: rebuyPrice, nextSellPriceCents: nextSellPrice } }
 }
 
+function isTMarker(target: ExtraTarget, row: number): boolean {
+  return target.qty === 0 && target.strategy?.mode === 'baseT' && target.strategy.sellRow === row
+    && target.id === `grid-mode:${row}`
+}
+
 /** 自身的零股标记跟随软删除和恢复，不是另一笔对库存的占用。 */
 export function isOwnBaseTMarker(target: ExtraTarget, row: number): boolean {
-  return target.qty === 0 && target.strategy?.mode === 'baseT' && target.strategy.sellRow === row
-    && target.id === `grid-mode:${row}` && target.lotId === `lot:${row}`
+  return isTMarker(target, row) && target.lotId === `lot:${row}`
+}
+
+/** 回本链仅能把完整单批转作原底仓。碎步T可释放全部挂钩，包括旧模式档指向的外部批次。 */
+export function sellModeHedge(ledger: Pick<Ledger, 'effectiveHedges' | 'sells' | 'lots'>, sell: SellExecution,
+  targets: readonly ExtraTarget[]): { linked: boolean; baseTLot?: Lot } {
+  const row = sell.sourceRow
+  if (isTMode(sell.strategyMode)) {
+    // 只允许解绑先卖后买的零股标记，不能重写来源批次上的普通拆档策略。
+    return { linked: targets.some(t => isTMarker(t, row) && t.lotId !== `lot:${row}`) }
+  }
+  const link = ledger.effectiveHedges.find(h => h.sellRow === row && h.items.length > 0)
+  if (!link) return { linked: false }
+  if (link.items.length !== 1 || link.items[0].qty !== sell.qty) return { linked: true }
+  const item = link.items[0]
+  // 已回补和待回补可形成两段实际分配，合计仍须完整覆盖本单。
+  const allocated = ledger.sells.reduce((sum, s) => sum + (s.hedgedFromSellRow === row && s.sourceRow === item.row ? s.qty : 0), 0)
+  const baseTLot = allocated === sell.qty ? ledger.lots.find(lot => lot.id === `lot:${item.row}`) : undefined
+  return { linked: true, baseTLot }
 }
 
 export const GRID_MODE_LABEL = { repair: '低位回本', baseT: '底仓做T', stepT: '碎步T' } as const satisfies Record<SellFirstMode, string>

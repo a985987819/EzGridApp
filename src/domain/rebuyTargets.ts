@@ -1,6 +1,6 @@
 import type { TradeAmount } from './money'
 import { isTMode } from './gridStrategy'
-import type { BuySplit, ExtraBuyTarget, Ledger, RebuyOrder, TradePlan } from './types'
+import type { BuySplit, ExtraBuyTarget, Ledger, RebuyExecution, RebuyOrder, TradePlan } from './types'
 
 export function compareBuyPrice(a: { priceCents: number }, b: { priceCents: number }): number {
   return b.priceCents - a.priceCents
@@ -27,6 +27,26 @@ export function openBuyTargets(splits: readonly BuySplit[]) {
   }
   for (const list of byRow.values()) list.sort(compareBuyPrice)
   return byRow
+}
+
+/** 同时核对确认时和当前的份额，避免拆走余量把历史部分成交变成完成。 */
+export function completedStepTChildren(splits: readonly BuySplit[], fillsByDate: readonly RebuyExecution[]): Set<string> {
+  const completed = new Set<string>()
+  if (!fillsByDate.length) return completed
+  const filled = new Map<string, BuySplit>()
+  for (const split of splits) {
+    if (split.strategyMode === 'stepT' && split.plannedQty > 0 && split.executedQty === split.plannedQty && split.baseRemainingQty === 0) {
+      filled.set(split.targetId ?? 'default:' + split.orderId, split)
+    }
+  }
+  for (let i = fillsByDate.length - 1; i >= 0; --i) {
+    const { id, buyTargetId, orderId, qty, rewardQty, stepTargetFilled } = fillsByDate[i]
+    if (stepTargetFilled && buyTargetId && qty > rewardQty && filled.get(buyTargetId)?.orderId === orderId) {
+      completed.add(id)
+      filled.delete(buyTargetId)
+    }
+  }
+  return completed
 }
 
 /** 所有买回入口使用同一时间约束，合并成交只校验实际分配到的来源。 */

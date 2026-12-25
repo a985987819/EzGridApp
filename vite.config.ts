@@ -44,7 +44,7 @@ export default defineConfig(({ mode }) => {
   base,
   resolve: { alias: { '@': fileURLToPath(new URL('./src/asset-planner', import.meta.url)) } },
   plugins: [react(), stripChineseFontFaces(), release.plugin, VitePWA({
-    // 保持手动启用；注册、SKIP_WAITING与刷新后核对统一由ui/appUpdate管理。
+    // 由 ui/appUpdate 在各标签页空闲时启用更新，避免插件直接重载编辑中的页面。
     registerType: 'prompt',
     injectRegister: false,
     includeAssets: ['pwa-192.png', 'pwa-512.png', 'pwa-maskable-512.png', 'apple-touch-icon.png', 'favicon.png'],

@@ -19,6 +19,7 @@ import { planPurchase, valuationAnchors, valueRatio, type ValueLevel } from '../
 import { ValuationBand } from '../../components/ValuationBand'
 import { money, price } from '../../ui/format'
 import { useApp } from '../../store/useApp'
+import { useAutoUpdateHold } from '../../ui/appUpdateSafety'
 
 const MONEY_KEY = 'ezgrid.moneyPlan'
 
@@ -60,6 +61,7 @@ export function ManageMoney() {
   })
   /** 每只股票的昨收编辑草稿（不直接落会话，点确认才写） */
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  useAutoUpdateHold(Object.keys(drafts).length > 0)
 
   useEffect(() => {
     let on = true

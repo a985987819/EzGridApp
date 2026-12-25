@@ -107,7 +107,7 @@ try {
     value?.main === '买 5.00 × 500' && value.amount === undefined && value.progress === undefined && value.summary === '1 笔明细', value)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
   check('卖单主行只显示价量，预期盈利留在点开明细中', value?.main === '卖 7.00 × 500' && value.amount === undefined && value.progress === undefined && !/预期|预计卖出|本次计划|批次累计/.test(value.text) && value.profit.includes('+¥500.00'), value)
-  check('三组卡头直接显示预计合计金额', await run(`
+  check('应该卖出和应该买入卡头直接显示预计合计金额', await run(`
     document.querySelector('[data-testid=sell-total]')?.textContent.trim() === '预计卖出总额 ¥3,500.00' &&
     document.querySelector('[data-testid=must-buy-total]')?.textContent.trim() === '预计所需资金 ¥2,500.00'
   `))
@@ -259,6 +259,28 @@ try {
       row.scrollWidth <= row.clientWidth && document.documentElement.scrollWidth <= innerWidth
   })()`))
   await shot('orders-320')
+  await reset()
+  await act(`await testApp.addManualRecord({kind:'sell',sellFirstMode:'baseT',stockName:'T',date:'2026-10-21',price:'7',qty:'100',rebuyPrice:'6'})`)
+  await act(`await testApp.recordRebuy(testApp.ledger.orders[0],100,600,0,undefined,undefined,undefined,'2026-10-22')`)
+  check('已完成底仓做T保留真实成交及再卖目标，锦上添花不再列历史买卖明细', await run(`
+    testApp.executions.length === 1 && testApp.ledger.orders[0].remainingQty === 0 &&
+    document.querySelector('#original-orders-test .pending-sell')?.textContent.includes('卖 7.00 × 100') &&
+    !document.querySelector('[data-testid=bonus-card] details') && !document.querySelector('[data-testid=bonus-card]').textContent.includes('已完成底仓做T')
+  `))
+  await act(`const buys=[]
+    for(const qty of [100,200]) {
+      const row=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-23',price:'5.5',qty:String(qty),targetPrice:'6'})
+      buys.push({lotId:'lot:'+row,qty})
+    }
+    await testApp.recordLotSales(buys,300,600,'2026-10-24')`)
+  check('320px 锦上添花同价两笔合并只显示买价与总股数，来源仍可筛选，操作不越界', await run(`(() => {
+    const card = document.querySelector('[data-testid=bonus-card]')
+    const rows = card.querySelectorAll('.pending-buy')
+    return rows.length === 1 && rows[0].querySelector('.t1')?.textContent === '买 5.50 × 300'
+      && card.querySelector('.sec-sub')?.textContent === '300 股' && !card.querySelector('details, .order-head-total')
+      && rows[0].querySelector('[data-action=view-sources]')?.dataset.sourceCount === '2'
+      && rows[0].scrollWidth <= rows[0].clientWidth && document.documentElement.scrollWidth <= innerWidth
+  })()`), await run(`document.querySelector('[data-testid=bonus-card]').innerText`))
   check('无浏览器运行时错误或React警告', problems.length === 0, problems)
   console.log(`\nORDER ORIGINAL E2E PASS (${passed})`)
 } finally {

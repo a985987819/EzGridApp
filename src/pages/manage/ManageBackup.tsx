@@ -5,6 +5,7 @@ import { usingCloud } from '../../store/sync/replica'
 import { saveBytesWithNotice, saveDeliveryLabel, saveTextWithNotice } from '../../ui/saveFileNotice'
 import { backupBeforeRestore } from '../../ui/backupBeforeRestore'
 import { FilePicker } from '../../ui/FilePicker'
+import { withAutoUpdateHold } from '../../ui/appUpdateSafety'
 import { readFileAsArrayBuffer, readFileAsText } from '../../ui/readFile'
 import { IconDownload, IconUpload } from '../../ui/icons'
 
@@ -40,14 +41,14 @@ export function ManageBackup() {
           <p className="hint-block">导出全部交易、成交、配置、人工关联与操作历史，以及自动关联和回本链的核对快照。可编辑数据后整库恢复；明细页也可导出完整台账，另有仅供查看的明细 Excel/CSV。</p>
           <Button block type="primary" disabled={excelBusy} data-action="export-ledger" onClick={() => {
             setExcelBusy(true)
-            void (async () => {
+            void withAutoUpdateHold(async () => {
               try {
                 const snapshot = JSON.parse(await exportBackup()) as LedgerSnapshot
                 const data = await exportLedgerWorkbook(snapshot)
                 await saveBytesWithNotice(`网格完整台账-${new Date().toISOString().slice(0, 10)}.xlsx`, data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { onDelivered: markBackupDelivered })
               } catch (e) { notificationOpen({ message: '导出失败', description: e instanceof Error ? e.message : String(e), type: 'error' }) }
               finally { setExcelBusy(false) }
-            })()
+            })
           }}><IconDownload /> 导出完整台账 Excel</Button>
           <FilePicker id="ledger-file-input" label="从完整 Excel 恢复" format="xlsx" disabled={excelBusy}
             onFile={async file => {
@@ -79,7 +80,7 @@ export function ManageBackup() {
             data-action="export-json"
             onClick={() => {
               setJsonBusy(true)
-              void (async () => {
+              void withAutoUpdateHold(async () => {
                 try {
                   const json = await exportBackup()
                   const stamp = new Date().toISOString().slice(0, 10)
@@ -87,7 +88,7 @@ export function ManageBackup() {
                 } catch (e) {
                   notificationOpen({ message: '导出失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
                 } finally { setJsonBusy(false) }
-              })()
+              })
             }}
           >
             <IconDownload /> 导出全量 JSON
@@ -116,7 +117,7 @@ export function ManageBackup() {
             danger
             onClick={() => {
               if (!window.confirm('清空本地交易记录与审计？股票配置保留。建议先导出备份。')) return
-              void resetAll()
+              void withAutoUpdateHold(resetAll)
                 .then(() => notificationOpen({ message: '已清空', type: 'info' }))
                 .catch(() => notificationOpen({ message: '清空未完成', description: '当前台账已保留，请重试。', type: 'error' }))
             }}
@@ -164,7 +165,7 @@ export function ManageBackup() {
                   data-action="restore-daily-snapshot"
                   onClick={() => {
                     if (!window.confirm(`恢复 ${s.date} 的每日快照？会整库覆盖当前数据，建议先导出备份。`)) return
-                    void (async () => {
+                    void withAutoUpdateHold(async () => {
                       try {
                         const snapshot = await readDailySnapshot(s.date)
                         const backup = await backupBeforeRestore({ exportBackup, markBackupDelivered })
@@ -175,7 +176,7 @@ export function ManageBackup() {
                       } catch (err) {
                         notificationOpen({ message: '恢复每日快照失败', description: err instanceof Error ? err.message : String(err), type: 'error' })
                       }
-                    })()
+                    })
                   }}
                 >
                   恢复

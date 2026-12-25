@@ -37,7 +37,7 @@ export const documents: readonly GuideDocument[] = [
   { id: 'boundaries', title: '操作边界与核对', file: '操作边界与核对.md', summary: '本次复核、当前处理办法与修复状态', kind: 'guide', body: boundaries },
   { id: 'manual', title: '使用手册', file: '使用手册.md', summary: '交易的一生、日常操作和数字口径', kind: 'guide', body: manual },
   { id: 'booking', title: '成交记录与核对', file: '成交记录与核对.md', summary: '一次记账、防重提示、来源分配和凭据核对', kind: 'guide', body: booking },
-  { id: 'updates', title: '版本检查与更新', file: '版本检查与更新.md', summary: '固定版本比较、手动刷新与强制更新结果', kind: 'guide', body: updates },
+  { id: 'updates', title: '版本检查与更新', file: '版本检查与更新.md', summary: '自动更新时间、编辑保护与手动重试', kind: 'guide', body: updates },
   { id: 'valuation', title: '估值温度带', file: '估值温度带.md', summary: '股价/PE/PB 近 5 年百分位、数据刷新与判读', kind: 'guide', body: valuation },
   { id: 'money-plan', title: '规划用钱', file: '规划用钱.md', summary: '可用资金、整手可买、值博率口径与排序', kind: 'guide', body: moneyPlan },
   { id: 'grid-sync', title: '主台账云同步', file: '主台账云同步.md', summary: '固定 9 位码、设备审批、自动同步、差异合并与历史恢复', kind: 'guide', body: sync },

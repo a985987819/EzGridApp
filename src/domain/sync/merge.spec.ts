@@ -332,13 +332,13 @@ describe('共同版本三方合并', () => {
       s.buyTargets.push({ id:'buytarget:100002:goal:a', sellRow:100002, priceCents:791, qty:2000, at:2 })
       s.rebuyExecutions.push({ id:'exec:local', orderId:'rb:sell:100002', sellExecId:'sell:100002', stockId:'stock:柳工',
         stockName:'柳工', qty:400, priceCents:791, rewardQty:0, groupKeyAtExecution:'stock:柳工|810',
-        buyTargetId:'buytarget:100002:goal:a', at:Date.UTC(2026,11,24,4) })
+        buyTargetId:'buytarget:100002:goal:a', stepTargetFilled:false, at:Date.UTC(2026,11,24,4) })
     })
     const b = change(d, s => s.records.push(buy(100002,'8.12')))
     const merged = mergeDocuments(d,a,b).document!.snapshot
     expect(merged.extraTargets).toMatchObject([{ id:'grid-mode:100003', lotId:'lot:100003',
       strategy:{ groupId:'grid-mode:100003', sellRow:100003, variant:'stepT' } }])
-    expect(merged.rebuyExecutions[0].buyTargetId).toBe('buytarget:100003:goal:a')
+    expect(merged.rebuyExecutions[0]).toMatchObject({ buyTargetId:'buytarget:100003:goal:a', stepTargetFilled:false })
     expect(ledgerForSync(merged).buySplits).toMatchObject([{ sourceRow:100003, strategyMode:'stepT', qty:1600 }])
   })
   it('撞号迁移时碎步T标记中的旧高位分配随卖单和买入来源移动', () => {

@@ -137,6 +137,7 @@ function checkExecutions(list: unknown[]): string | null {
     if (!isNum(e.at)) return `rebuyExecutions[${i}] 缺 at`
     if (typeof e.groupKeyAtExecution !== 'string') return `rebuyExecutions[${i}] 缺 groupKeyAtExecution`
     if (e.buyTargetId !== undefined && (typeof e.buyTargetId !== 'string' || e.buyTargetId === '')) return `rebuyExecutions[${i}] 买入来源档不合法`
+    if (e.stepTargetFilled !== undefined && typeof e.stepTargetFilled !== 'boolean') return `rebuyExecutions[${i}] stepTargetFilled 必须是布尔值`
     if (!Number.isSafeInteger(e.qty) || (e.qty as number) <= 0 || !Number.isSafeInteger(e.priceCents) || (e.priceCents as number) <= 0 || !Number.isSafeInteger(e.rewardQty) || (e.rewardQty as number) < 0 || (e.rewardQty as number) > (e.qty as number) || (e.rewardQty as number) % 100 !== 0) return `rebuyExecutions[${i}] 股数、价格或奖励不合法`
     if (!isTime(e.at) || typeof e.stockName !== 'string' || !e.stockName.trim() || typeof e.stockId !== 'string' || !e.stockId || typeof e.groupKeyAtExecution !== 'string' || !Number.isSafeInteger((e.qty as number) * (e.priceCents as number))) return `rebuyExecutions[${i}] 股票、时间或成交金额不合法`
     if ((e.note !== undefined && typeof e.note !== 'string') || (e.buyTargetId !== undefined && (typeof e.buyTargetId !== 'string' || !e.buyTargetId.trim()))) return `rebuyExecutions[${i}] 备注或买入来源档不合法`

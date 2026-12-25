@@ -11,6 +11,7 @@ import { exportWatchlistToFile } from '@/lib/watchlistExport';
 import type { WatchlistItem } from '@/types';
 import { PageHeader, EmptyState } from '@/components/ui/Common';
 import { FilePicker } from '../../ui/FilePicker';
+import { withAutoUpdateHold } from '../../ui/appUpdateSafety';
 import { Modal } from '@/components/ui/Modal';
 
 interface WatchlistForm {
@@ -166,7 +167,7 @@ export default function WatchlistPage() {
               {importing ? '读取中' : '导入'}
             </FilePicker>
             <button
-              onClick={handleExport}
+              onClick={() => void withAutoUpdateHold(handleExport)}
               disabled={exporting || watchlist.length === 0}
               className="btn-secondary text-sm"
             >

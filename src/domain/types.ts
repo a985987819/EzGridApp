@@ -479,6 +479,8 @@ export interface RebuyExecution {
   note?: string
   /** 成交来源买入档；默认档为 default:<orderId>，删档后仍保留历史身份。 */
   buyTargetId?: string
+  /** 碎步T本次成交是否买齐当时的来源档。旧成交和无来源成交不填。 */
+  stepTargetFilled?: boolean
 }
 
 export interface RebuyOrder {

@@ -41,6 +41,7 @@ function TargetForm({ selected, editable, sellPrice, soldQty, onSelect, onExecut
   const remaining = selected.baseRemainingQty - Number(targetQty)
   const enteredPrice = toCents(targetPrice)
   const changed = enteredPrice !== selected.priceCents || Number(targetQty) !== selected.baseRemainingQty
+  const stepT = selected.strategyMode === 'stepT'
 
   function clearInput() {
     setPriceText(null)
@@ -83,13 +84,17 @@ function TargetForm({ selected, editable, sellPrice, soldQty, onSelect, onExecut
     <section className="rebuy-targets" data-testid="buy-split-section" aria-label="买入目标">
       <div className="stack tight">
         <div className="tiny muted">卖出 {price(sellPrice)} × {qty(soldQty)} 股 · 待买回 {qty(editable.reduce((sum, t) => sum + t.baseRemainingQty, 0))} 股</div>
-        {editable.length > 1 && editable.map(t => (
+        {(editable.length > 1 || stepT) && editable.map(t => (
           <div className="row rebuy-target" data-buy-split={t.key} data-price={t.priceCents} key={t.key}>
-            <strong className="num">挂买 {price(t.priceCents)} × {qty(t.baseRemainingQty)}</strong>
+            <strong className="num">{stepT ? '待买' : '挂买'} {price(t.priceCents)} × {qty(t.baseRemainingQty)}</strong>
             <div className="acts">
-              <Button size="small" disabled={saving || selected.key === t.key} data-action="select-buy-target" onClick={() => onSelect(t.targetId)}>
+              {editable.length > 1 && <Button size="small" disabled={saving || selected.key === t.key} data-action="select-buy-target" onClick={() => onSelect(t.targetId)}>
                 {selected.key === t.key ? '已选' : '选此档'}
-              </Button>
+              </Button>}
+              {stepT && <Button size="small" data-action="complete-step-child" disabled={saving}
+                onClick={() => onExecute({ split: t, initial: { priceCents: t.priceCents, qty: t.baseRemainingQty } })}>
+                标记完成
+              </Button>}
             </div>
           </div>
         ))}
@@ -111,7 +116,7 @@ function TargetForm({ selected, editable, sellPrice, soldQty, onSelect, onExecut
         <div className="tiny muted" aria-live="polite">
           {Number.isInteger(remaining) && remaining > 0 && remaining < selected.baseRemainingQty
             ? <>其余 {qty(remaining)} 股仍挂 {price(selected.priceCents)} 元。</>
-            : <>拆分只改挂买目标，成交后才入账。</>}
+            : <>拆分只保存目标，确认成交后才入账。</>}
           {sellPrice != null && enteredPrice != null && enteredPrice >= sellPrice && ' 目标买入价不低于原卖出价。'}
         </div>
         <div className="row rebuy-actions">

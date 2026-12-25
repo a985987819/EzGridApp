@@ -595,21 +595,6 @@ button { font-family: inherit; }
   border-radius: 0 6px 6px 0;
 }
 
-/* V9.99 锦上添花「已完成底仓做T」小节：买入/卖出两腿用底仓做T青色左条标记 */
-.line.base-t-done {
-  border-left: 3px solid #0f9aa6;
-  border-radius: 0 6px 6px 0;
-  padding-left: 8px;
-}
-.base-t-done-section > summary { cursor: pointer; }
-.base-t-done-group + .base-t-done-group {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-strong, #cdbfa6);
-}
-.line.base-t-done-head .t1 { font-weight: 600; }
-.line.base-t-done-buy { border-left: none; padding-left: 18px; }
-
 /* 裸卖待挂钩入口标签（V9.30）：点一下弹绑定面板，给个手型光标提示可点 */
 .hedge-entry { cursor: pointer; }
 
@@ -1612,20 +1597,22 @@ button { font-family: inherit; }
 
 .trade-range-filter p { margin: 5px 0 0; line-height: 1.5; }
 
-/* V9.69 先卖后买模式滑块：默认左侧回本链（蓝），右侧底仓做T（红）。 */
+/* 多批或部分高位的回本链只有“回本链”和“解绑转碎步T”两个可用选项。 */
 .sell-mode-row { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
 .sell-mode-caption { flex: 0 0 auto; font-size: 11px; color: #8c7d67; }
 .sell-mode-switch {
-  position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 1; min-width: 0; max-width: 320px;
+  --mode-count: 3;
+  position: relative; display: grid; grid-template-columns: repeat(var(--mode-count), minmax(0, 1fr)); flex: 1; min-width: 0; max-width: 320px;
   padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: #efe9de;
 }
 .sell-mode-thumb {
-  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 999px;
+  position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--mode-count)); border-radius: 999px;
   background: var(--buy); box-shadow: 0 1px 3px rgba(47, 111, 214, 0.28);
   transition: transform var(--dur-2) var(--ease-soft), background-color var(--dur-2) var(--ease-soft);
 }
 .sell-mode-switch[data-mode='baseT'] .sell-mode-thumb { transform: translateX(100%); background: var(--up); box-shadow: 0 1px 3px rgba(208, 69, 63, 0.28); }
-.sell-mode-switch[data-mode='stepT'] .sell-mode-thumb { transform: translateX(200%); background: #3577a0; }
+.sell-mode-switch[data-options='2'] { --mode-count: 2; }
+.sell-mode-switch[data-mode='stepT'] .sell-mode-thumb { transform: translateX(calc((var(--mode-count) - 1) * 100%)); background: #3577a0; }
 .sell-mode-option {
   position: relative; z-index: 1; padding: 7px 2px; border: 0; border-radius: 999px; background: transparent;
   color: #6f6250; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;

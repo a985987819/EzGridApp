@@ -30,7 +30,7 @@ import { describeDailySnapshotChange, type DailySnapshotInfo } from '../domain/d
 import { listDailySnapshots, readDailySnapshot, syncDailySnapshot } from './dailySnapshot'
 import { serialToIso } from '../domain/defaults'
 import { buildLedger, stripAccountPrefix } from '../domain/ledger'
-import { baseTMarker, buildLadder, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, manualSellMode, sellFirstMode, strategySales, type SellFirstMode, type LadderInput } from '../domain/gridStrategy'
+import { baseTMarker, buildLadder, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, manualSellMode, sellFirstMode, sellModeHedge, strategySales, type SellFirstMode, type LadderInput } from '../domain/gridStrategy'
 import { buildRecordNoIndex, recordNoLabel, type RecordNoIndex } from '../domain/recordNo'
 import { cleanupRowLinks, updatedHedgeMarkers } from '../domain/unlink'
 import { DEFAULT_STOCKS } from '../domain/defaults'
@@ -122,6 +122,14 @@ const LEDGER_TX_TABLES = () => [
 
 async function assertConversionSourcesEditable(rows: readonly number[], executions: readonly string[] = []) {
   if (isConversionSource(await db.chainConversions.toArray(), rows, executions)) throw new Error('这笔成交是已转换底仓做T的来源，历史成交已锁定')
+}
+
+/** 记录成交时的来源和买齐状态。修改数量时先把本笔原基础股还回该档。 */
+function rebuyExecutionSource(split: BuySplit | undefined, baseQty: number, previousBaseQty = 0): Pick<RebuyExecution, 'buyTargetId' | 'stepTargetFilled'> {
+  if (!split) return {}
+  const buyTargetId = split.targetId ?? 'default:' + split.orderId
+  if (split.strategyMode !== 'stepT') return { buyTargetId }
+  return { buyTargetId, stepTargetFilled: baseQty > 0 && baseQty === split.baseRemainingQty + previousBaseQty }
 }
 
 /** `sell:12` → 12；合成卖出（sell:hedged:* / sell:closed:*）与沙盒行认不出 → null */
@@ -969,7 +977,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           checkRebuyDate(l, o, dayIso)
           validateExecutionInput(q,priceCents,reward,o.remainingQty,Math.max(0,o.rewardQty-o.doneRewardQty))
           spendReward(o.groupKey,reward,priceCents)
-          const e:RebuyExecution={id:`exec:${o.id}:${timestamp}:${row++}`,orderId:o.id,sellExecId:o.sellExecId,stockId:o.stockId,stockName:o.stockName,qty:q,priceCents,rewardQty:reward,groupKeyAtExecution:o.groupKey,at:atNoon,...(split?{buyTargetId:split.targetId??`default:${o.id}`}:{})}
+          const e:RebuyExecution={id:`exec:${o.id}:${timestamp}:${row++}`,orderId:o.id,sellExecId:o.sellExecId,stockId:o.stockId,stockName:o.stockName,qty:q,priceCents,rewardQty:reward,groupKeyAtExecution:o.groupKey,at:atNoon,...rebuyExecutionSource(split, q - reward)}
           await db.rebuyExecutions.add(e)
           await db.auditLogs.add(audit(o.id,'记回补成交','',`${q} 股 @ ${priceCents/100}`,'rebuy','order'))
           // 仅更新本事务的派生副本，后面的同订单来源必须使用剩余额度。
@@ -1017,7 +1025,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // 指定回补日时（底仓做T子单）让 at 落在那天中午：虚拟批次的 buyDate 与统计来源都与所选日期一致。
         const execAt = dateIso ? new Date(`${date}T12:00:00`).getTime() : Date.now()
         if (!Number.isFinite(execAt)) throw new Error('回补日期不合法')
-        const exec:RebuyExecution={id:`exec:${fresh.id}:${crypto.randomUUID()}`,orderId:fresh.id,sellExecId:fresh.sellExecId,stockId:fresh.stockId,stockName:fresh.stockName,qty,priceCents,rewardQty,groupKeyAtExecution:fresh.groupKey,at:execAt,note,...(split?{buyTargetId:split.targetId??`default:${fresh.id}`}:{})}
+        const exec:RebuyExecution={id:`exec:${fresh.id}:${crypto.randomUUID()}`,orderId:fresh.id,sellExecId:fresh.sellExecId,stockId:fresh.stockId,stockName:fresh.stockName,qty,priceCents,rewardQty,groupKeyAtExecution:fresh.groupKey,at:execAt,note,...rebuyExecutionSource(split, qty - rewardQty)}
         await db.rebuyExecutions.add(exec)
         await db.auditLogs.add(audit(fresh.id,'记回补成交',`已回补 ${fresh.execQty}`,`已回补 ${fresh.execQty+qty}（${qty} 股 @ ${(priceCents/100).toFixed(2)}）`,'rebuy','order'))
       })
@@ -1072,14 +1080,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
         checkRebuyDate(l, order, dateIso)
-        if (nextQty > exec.qty) {
+        const next: RebuyExecution = { ...exec, qty: nextQty, priceCents: nextPrice, at: execAt }
+        if (nextQty !== exec.qty && exec.buyTargetId) {
           const active = l.buySplits.find(split => split.orderId === exec.orderId &&
             (split.targetId ?? 'default:' + split.orderId) === exec.buyTargetId)
           if (active && nextQty - exec.qty > active.baseRemainingQty) {
             throw new Error('修改后的股数超过本档剩余额度，请分档记成交')
           }
+          delete next.stepTargetFilled
+          Object.assign(next, rebuyExecutionSource(active, nextQty - exec.rewardQty, exec.qty - exec.rewardQty))
         }
-        const next: RebuyExecution = { ...exec, qty: nextQty, priceCents: nextPrice, at: execAt }
         await db.rebuyExecutions.put(next)
         if (receipt) await db.bookingReceipts.put({ ...receipt, qty: nextQty, priceCents: nextPrice, date: dateIso, reviewedAt: undefined })
         const problem = validateFinancialTotals(await db.records.toArray(), await db.rebuyExecutions.toArray())
@@ -1200,24 +1210,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const l = buildLedger(records, stocks, options)
       const sell = l.sells.find(s => s.sourceRow === row && s.hedgedFromSellRow === undefined)
       if (!sell?.sellBeforeBuy || rec.rebuyPriceSource === 'repaid') throw new Error('只支持有买回计划的先卖后买记录')
-      if (mode === prior) return
+      const hedge = sellModeHedge(l, sell, targets)
+      const detach = mode === 'stepT' && hedge.linked
+      if (mode === prior && !detach) return
       if (!isTMode(mode)) throw new Error('已选择做T，不能再切回回本链')
-      if (marker?.strategy && isTMode(prior)) {
-        // 两种做T共用同一库存和成本，切换仅改变操作方式，保留原批次及下一轮售价。
+      if (marker?.strategy && isTMode(prior) && !detach) {
+        // 独立做T之间切换保留原标记。仍绑定高位的旧单必须走下方解绑流程。
         const strategy = { ...marker.strategy }
         if (mode === 'stepT') strategy.variant = 'stepT'
         else delete strategy.variant
         await db.extraTargets.put({ ...marker, strategy })
       } else {
-        const actual = l.sells.filter(s => s.hedgedFromSellRow === row)
-        const singleHedge = mode === 'baseT'
-          ? l.effectiveHedges.find(h=>h.sellRow===row&&h.items.length>0)
-          : undefined
-        const hedgeLot = singleHedge && singleHedge.items.length === 1 && singleHedge.items[0].qty === sell.qty
-          && actual.reduce((sum, s) => sum + s.qty, 0) === sell.qty
-          ? l.lots.find(lot => lot.id === `lot:${singleHedge.items[0].row}`)
-          : undefined
-        if (singleHedge && !hedgeLot) throw new Error('这笔卖出关联了多批或部分高位库存。可选择碎步T，解除本笔高位关联。')
+        const hedgeLot = mode === 'baseT' ? hedge.baseTLot : undefined
+        if (mode === 'baseT' && hedge.linked && !hedgeLot) throw new Error('底仓做T需要完整关联一个批次。请重新打开明细选择「解绑转碎步T」。')
         const lotId = hedgeLot?.id ?? `lot:${row}`
         const order=l.orders.find(o=>o.sourceRow===row)
         const sellPrice=rec.targetPriceCents ?? sell?.priceCents ?? null
@@ -1240,16 +1245,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const nextSellPrice=hedgeLot?.targetPriceCents ?? sellPrice
         // 模式档只做身份标记（qty 0）：买回后按原目标价恢复底仓，不写回本链。
         const nextMarker = baseTMarker(mode, row, sellPrice, rebuyPrice, Date.now(), lotId, nextSellPrice)
-        if (mode === 'stepT' && nextMarker.strategy && l.effectiveHedges.some(link => link.sellRow === row && link.items.length > 0)) {
+        if (detach && nextMarker.strategy) {
           const strategy = nextMarker.strategy
           const otherTargets = targets.filter(target => target.id !== id)
           const otherHedges = options.hedges.filter(link => link.sellRow !== row)
+          const previous = marker?.strategy?.preservedHedges ?? []
           const preserved = preserveReassignedHedges(l.effectiveHedges, row, preservedHedges => {
             return buildLedger(records, stocks, { ...options, hedges: otherHedges,
-              extraTargets: [...otherTargets, { ...nextMarker, strategy: { ...strategy, preservedHedges } }],
+              extraTargets: [...otherTargets, { ...nextMarker, strategy: { ...strategy, preservedHedges: [...previous, ...preservedHedges] } }],
             }).effectiveHedges
           })
-          if (preserved.length) strategy.preservedHedges = preserved
+          if (previous.length || preserved.length) strategy.preservedHedges = [...previous, ...preserved]
+          if (isTMode(prior) && marker) await db.auditLogs.add(audit(id, '解除高位挂钩', marker.lotId, lotId, 'grid', 'order'))
         }
         await db.extraTargets.put(nextMarker)
         await db.hedges.where('sellRow').equals(row).delete()
@@ -1267,7 +1274,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      await db.auditLogs.add(audit(`grid-mode:${row}`,'先卖后买模式',GRID_MODE_LABEL[prior],GRID_MODE_LABEL[mode],'grid','order'))
+      if (mode !== prior) await db.auditLogs.add(audit(id,'先卖后买模式',GRID_MODE_LABEL[prior],GRID_MODE_LABEL[mode],'grid','order'))
     })
     await reloadRecords()
   }

@@ -4,12 +4,15 @@ import { exportLedgerWorkbook, type LedgerWorkbookPreview } from '../io/ledgerWo
 import { useApp } from '../store/useApp'
 import { saveBytesWithNotice, saveDeliveryLabel } from '../ui/saveFileNotice'
 import { backupBeforeRestore } from '../ui/backupBeforeRestore'
+import { useAutoUpdateHold, withAutoUpdateHold } from '../ui/appUpdateSafety'
 import { money } from '../ui/format'
 
 /** 预览不写库，最终恢复沿用唯一写库入口与原子事务。 */
 export function LedgerRestorePreview({ preview, onClose }: { preview: LedgerWorkbookPreview; onClose: () => void }) {
   const { exportBackup, markBackupDelivered, restoreBackup } = useApp()
   const [busy, setBusy] = useState(false)
+  // 取消恢复或写入失败仍需保留预览；恢复任务自身还可能跨页面继续执行。
+  useAutoUpdateHold(true)
   const s = preview.snapshot
   const totals = preview.views['核对_合计'][0]
   async function restore() {
@@ -41,9 +44,12 @@ export function LedgerRestorePreview({ preview, onClose }: { preview: LedgerWork
       </details>
       <div className="row">
         <Button disabled={busy} onClick={() => {
-          void exportLedgerWorkbook(s).then((bytes) => saveBytesWithNotice('完整台账-重算核对.xlsx', bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).catch((err: unknown) => notificationOpen({ message: '导出重算结果失败', description: String(err), type: 'error' }))
+          void withAutoUpdateHold(async () => {
+            const bytes = await exportLedgerWorkbook(s)
+            await saveBytesWithNotice('完整台账-重算核对.xlsx', bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+          }).catch((err: unknown) => notificationOpen({ message: '导出重算结果失败', description: String(err), type: 'error' }))
         }}>下载重算核对表</Button>
-        <Button type="primary" data-emphasis="true" danger disabled={busy} data-action="restore-ledger-confirm" onClick={() => void restore()}>{busy ? '正在恢复…' : '确认整库替换并恢复'}</Button>
+        <Button type="primary" data-emphasis="true" danger disabled={busy} data-action="restore-ledger-confirm" onClick={() => void withAutoUpdateHold(restore)}>{busy ? '正在恢复…' : '确认整库替换并恢复'}</Button>
         <Button disabled={busy} onClick={onClose}>取消</Button>
       </div>
     </div>

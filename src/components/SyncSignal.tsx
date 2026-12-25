@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { pauseForReview, startAutomatic, subscribeStatus, syncStatus } from '../store/sync/automatic'
 import { useApp } from '../store/useApp'
 import { navigateManage } from '../ui/nav'
+import { useAutoUpdateHold } from '../ui/appUpdateSafety'
 
 const inForm = () => 'pageScrollHeld' in document.documentElement.dataset ||
   !!document.activeElement?.matches('input, select, textarea, [contenteditable=true]')
@@ -11,6 +12,7 @@ export default function SyncSignal({ inSettings }: { inSettings: boolean }) {
   const editing = useRef(false)
   editing.current = !!preview
   const status = useSyncExternalStore(subscribeStatus,syncStatus)
+  useAutoUpdateHold(status.phase === 'syncing')
   useEffect(()=>startAutomatic(()=>editing.current || inForm()),[])
   useEffect(()=>preview ? pauseForReview() : undefined,[preview])
   useEffect(()=>{

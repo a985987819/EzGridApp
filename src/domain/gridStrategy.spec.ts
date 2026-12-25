@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildLedger } from './ledger'
-import { baseTMarker, buildLadder, baseTRowSummary, gridStatuses, type GridMode } from './gridStrategy'
+import { baseTMarker, buildLadder, baseTRowSummary, gridStatuses, sellModeHedge, type GridMode } from './gridStrategy'
 import { mergeTargetRows } from './merge'
 import { validateBackup } from './backup'
 import { preserveReassignedHedges } from './sellFirst'
@@ -21,6 +21,38 @@ const exec = (qty = 500): RebuyExecution => ({ id:'e1', orderId:'rb:sell:3',sell
 const balanced = (l: ReturnType<typeof buildLedger>) => expect(l.checks.filter(c => !c.ok)).toEqual([])
 
 describe('连续拆档与双模式', () => {
+  it('自动或手工挂钩仅完整单批可沿用底仓，多批、部分或实际不足应直接解绑转碎步T', () => {
+    const naked = row(3, { buyDateSerial:null, buyPriceCents:null, buyQtyRaw:null, soldQty:500,
+      sellDateSerial:46001, targetPriceCents:700, earlyBuyPriceCents:500 })
+    const resolve = (highs: RawRecord[], items?: HedgeLink['items']) => {
+      const ledger = buildLedger([...highs, naked], [stock], { executions:[exec(100)],
+        hedges:items && [{ id:'hedge:3', sellRow:3, items, at:1 }] })
+      return sellModeHedge(ledger, ledger.sells.find(s => s.id === 'sell:3')!, [])
+    }
+    const partial = row(2, { buyQtyRaw:300 })
+    expect(resolve(base)).toMatchObject({ linked:true, baseTLot:{ id:'lot:2' } })
+    expect(resolve(base, [])).toEqual({ linked:false })
+    expect(resolve([partial])).toEqual({ linked:true })
+    expect(resolve([partial, row(4, { buyQtyRaw:200 })])).toEqual({ linked:true })
+    expect(resolve([partial], [{ row:2, qty:500 }]).baseTLot).toBeUndefined()
+    expect(resolve(base, [{ row:2, qty:200 }])).toEqual({ linked:true })
+  })
+
+  it('旧底仓、带旧挂钩的碎步T可手动解绑，独立记录和普通拆档策略不受影响', () => {
+    const root = row(3, { buyPriceCents:null, buyQtyRaw:null, buyDateSerial:null, soldQty:500,
+      sellDateSerial:46001, targetPriceCents:700, earlyBuyPriceCents:500 })
+    for (const mode of ['baseT', 'stepT'] as const) {
+      for (const lotId of ['lot:2', 'lot:3']) {
+        const extraTargets = [baseTMarker(mode, 3, 700, 500, 1, lotId)]
+        const ledger = buildLedger([...base, root], [stock], { extraTargets, executions:[exec(100)] })
+        expect(sellModeHedge(ledger, ledger.sells.find(s => s.id === 'sell:3')!, extraTargets).linked).toBe(lotId === 'lot:2')
+      }
+    }
+    const targets = make('baseT')
+    const ledger = buildLedger([...base, sale(3, 'target:' + targets[0].id)], [stock], { extraTargets:targets })
+    expect(sellModeHedge(ledger, ledger.sells.find(s => s.id === 'sell:3')!, targets)).toEqual({ linked:false })
+  })
+
   it('释放高位时保留多笔旧卖单的原分配，新卖出仍可用释放股数', () => {
     const sell = (id: number, price: number) => row(id, { buyDateSerial: null, buyPriceCents: null, buyQtyRaw: null,
       sellDateSerial: 46000 + id, targetPriceCents: price, soldQty: 100, earlyBuyPriceCents: price - 30 })

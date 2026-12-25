@@ -38,6 +38,30 @@ describe('完整台账 Excel 往返', () => {
     const ledger = buildLedger(snapshot.records, snapshot.stocks, { ...snapshot, executions:snapshot.rebuyExecutions })
     expect(ledger.buySplits).toMatchObject([{ strategyMode:'stepT', qty:1600, priceCents:791, executedQty:400 }])
   })
+  it('碎步T子单的完成标记在 JSON 和完整 Excel 往返，兼容缺列的历史文件', async () => {
+    const { record } = buildManualRecord({ kind: 'sell', stockName: '柳工', date: '2026-12-23', price: '8.08', qty: '2000', rebuyPrice: '7.51' }, 100000)
+    const target = { id: 'buytarget:100000:goal:a', sellRow: 100000, priceCents: 791, qty: 2000, at: 2 }
+    const execution = { orderId: 'rb:sell:100000', sellExecId: 'sell:100000', stockId: 'stock:柳工', stockName: '柳工',
+      priceCents: 789, rewardQty: 0, groupKeyAtExecution: 'stock:柳工|751', buyTargetId: target.id, at: Date.UTC(2026, 11, 24, 4) }
+    const first = { ...execution, id: 'exec:a', qty: 400 }
+    const last = { ...execution, id: 'exec:b', qty: 1600, at: execution.at + 1 }
+    const book = prepareBackup({ records: [record], extraTargets: [baseTMarker('stepT', 100000, 808, 751, 1)], buyTargets: [target],
+      rebuyExecutions: [{ ...first, stepTargetFilled: false }, { ...last, stepTargetFilled: true }] })
+    expect(prepareBackup(JSON.parse(JSON.stringify(book))).rebuyExecutions).toEqual(book.rebuyExecutions)
+    expect((await parse(book)).snapshot.rebuyExecutions).toEqual(book.rebuyExecutions)
+    for (const stepTargetFilled of [null, 1, 'false']) {
+      expect(() => prepareBackup({ ...book, rebuyExecutions: [{ ...first, stepTargetFilled }] })).toThrow('stepTargetFilled')
+    }
+    const modify = (remove: boolean) => edit((wb, X) => {
+      const rows = X.utils.sheet_to_json<unknown[]>(wb.Sheets['回补成交'], { header: 1, raw: true, defval: null })
+      const column = rows[0].indexOf('碎步T子单已完成')
+      expect(column).toBeGreaterThan(0)
+      if (remove) wb.Sheets['回补成交'] = X.utils.aoa_to_sheet(rows.map(row => row.filter((_, i) => i !== column)))
+      else wb.Sheets['回补成交'][X.utils.encode_cell({ r: 1, c: column })] = { t: 'n', v: 1 }
+    }, book)
+    expect((await parseLedgerWorkbook(await modify(true)))!.snapshot.rebuyExecutions).toEqual([first, last])
+    await expect(parseLedgerWorkbook(await modify(false))).rejects.toThrow('碎步T子单已完成')
+  })
   it('完整Excel恢复碎步T保留的高位分配，其他卖单仍关联原批次', async () => {
     const stockName = '柳工'
     const high = buildManualRecord({ kind: 'buy', stockName, date: '2026-12-21', price: '12', qty: '100' }, 100000).record

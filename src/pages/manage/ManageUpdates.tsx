@@ -6,7 +6,7 @@ import { releaseLabel } from '../../ui/release'
 const RESULTS = {
   updated: '更新成功，已核对当前运行版本。',
   refreshed: '刷新完成，运行版本已校验。',
-  mismatch: '刷新后仍未切换到目标版本，请再次更新。',
+  mismatch: '刷新后仍未切换到目标版本，稍后会自动重试，也可手动更新。',
 }
 
 export function ManageUpdates() {
@@ -15,7 +15,7 @@ export function ManageUpdates() {
   const development = update.phase === 'development'
   const available = update.verified && !!update.latest && update.latest.buildId !== CURRENT_RELEASE.buildId
   // 新的检查失败优先显示，不清掉刷新回执（再次成功检查后仍可核对）。
-  const result = !busy && update.phase !== 'error' ? update.result : null
+  const result = update.phase === 'current' || (update.phase === 'available' && update.result === 'mismatch') ? update.result : null
   const status = development ? '本地开发版，不能检查线上版本。'
     : result ? RESULTS[result]
       : update.message || '联网检查后才能确认是否最新。'
@@ -33,7 +33,7 @@ export function ManageUpdates() {
         <Button disabled={busy || development} onClick={() => void checkLatestVersion()} data-action="check-version">{update.phase === 'checking' ? '检查中…' : '检查最新版本'}</Button>
         <Button type="primary" data-emphasis="true" disabled={busy || development} onClick={() => void updateToLatest(true)} data-action="apply-update">{update.phase === 'updating' ? '准备中…' : available ? '更新并刷新' : '刷新并校验'}</Button>
       </div>
-      <p className="tiny muted">只刷新本页。请先保存正在编辑的内容。</p>
+      {!development && <p className="tiny muted">空闲时自动更新，手动刷新前请先保存。</p>}
     </div>
   </Card>
 }

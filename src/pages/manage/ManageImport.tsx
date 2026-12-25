@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button, Card, Tag, notificationOpen } from '../../ui/kit'
+import { withAutoUpdateHold } from '../../ui/appUpdateSafety'
 import { useApp } from '../../store/useApp'
 import { buildTemplateWorkbook, parseWorkbook, parseCsvBuffer } from '../../io/parseWorkbook'
 import { parseLedgerWorkbook, type LedgerWorkbookPreview } from '../../io/ledgerWorkbook'
@@ -117,7 +118,7 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
     if (!preview || busy) return
     setBusy(true)
     try {
-      const out = await commitImport(preview, lastFile, choices)
+      const out = await withAutoUpdateHold(() => commitImport(preview, lastFile, choices))
       setPreview(null)
       notificationOpen({
         message: '已写入本地',
@@ -159,7 +160,10 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
             size="small"
             data-action="download-template"
             onClick={() => {
-              void buildTemplateWorkbook().then((data) => saveBytesWithNotice('网格交易导入模板.xlsx', data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: '【交易记录】表填数据，【填写说明】看格式，存成 .xlsx 再导入' }))
+              void withAutoUpdateHold(async () => {
+                const data = await buildTemplateWorkbook()
+                await saveBytesWithNotice('网格交易导入模板.xlsx', data, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', { description: '【交易记录】表填数据，【填写说明】看格式，存成 .xlsx 再导入' })
+              })
             }}
           >
             <IconDownload /> 下载 Excel 模板
@@ -369,7 +373,7 @@ export function ManageImport({ goTrades }: { goTrades: (q: TradesQuery) => void 
                     )
                       return
                     // V9.56：加了「这批还有回补成交 → 先撤销」的拦截，错误必须冒出来，别静默失败
-                    void rollbackBatch(b.id)
+                    void withAutoUpdateHold(() => rollbackBatch(b.id))
                       .then((n) => notificationOpen({ message: `已回滚 ${n} 行`, type: 'info' }))
                       .catch((e) =>
                         notificationOpen({

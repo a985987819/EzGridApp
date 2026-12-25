@@ -112,6 +112,17 @@ try {
   await send('Runtime.enable')
   await send('Log.enable')
   await send('Page.enable')
+  // 策略使用固定测试价格，隔离后台行情请求，防止行情变动或断网干扰断言。
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const actualFetch = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (['push2his.eastmoney.com', 'push2.eastmoney.com', 'web.ifzq.gtimg.cn'].includes(url.hostname)) {
+        return Promise.resolve(new Response(null, { status: 503 }))
+      }
+      return actualFetch(input, init)
+    }
+  ` })
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
 
   const evaluate = async (expression) => {

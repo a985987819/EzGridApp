@@ -1386,12 +1386,12 @@ try {
 
   // V9.47：卖完的老批次也排「下一轮应买」；V9.58 起它作为「锦上添花」档直接可记成交
   const nrRaw = await evaluate(`(() => {
-    const rows = [...document.querySelectorAll('[data-buy-level]')]
+    const rows = [...document.querySelectorAll('[data-testid="bonus-card"] [data-buy-level]')]
     return JSON.stringify({
       card: Boolean(document.querySelector('[data-testid="bonus-card"]')),
       count: rows.length,
       levels: rows.map((el) => Number(el.getAttribute('data-buy-level'))),
-      chip: rows.length > 0 && rows[0].textContent.includes('下一轮'),
+      simple: rows.every(row => !row.querySelector('details') && !/下一轮|笔明细|含奖励/.test(row.textContent)),
       label: rows[0] ? (rows[0].querySelector('.t1')?.textContent.trim() ?? '') : '',
       exec: rows.some((el) => [...el.querySelectorAll('button')].some((b) => b.textContent.trim() === '记成交')),
     })
@@ -1401,7 +1401,7 @@ try {
   check('锦上添花卡存在', nr.card, nrRaw)
   check('卖完的老批次排出档位（≥5 档）', nr.count >= 5, String(nr.count))
   check('挂单页提供同价汇总成交入口', await evaluate(`Boolean(document.querySelector('[data-action="suggestion-buy"]'))`), nrRaw)
-  check('档位行标「下一轮」并给出买价 × 股数', nr.chip && /买\s*[\d.]+\s*×\s*[\d,]+/.test(nr.label), nr.label)
+  check('锦上添花档位只列买价 × 股数及操作', nr.simple && /买\s*[\d.]+\s*×\s*[\d,]+/.test(nr.label), nrRaw)
   check('还没回补完的行不重复提示（R60-63 不在其中）', ![60, 61, 62, 63].some((r) => nr.levels.includes(r)), JSON.stringify(nr.levels))
   check('下一轮档可直接记成交（V9.58 起锦上添花档即建议行）', nr.exec, nrRaw)
 

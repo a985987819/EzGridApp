@@ -20,6 +20,7 @@ import { pullNow, pushNow, activateSync, deactivateSync } from '@/lib/sync';
 import { hasIdentity, getSyncUserId, setSyncIdentity, clearSyncIdentity } from '@/lib/syncIdentity';
 import { readFileAsText } from '../../ui/readFile';
 import { FilePicker } from '../../ui/FilePicker';
+import { useAutoUpdateHold, withAutoUpdateHold } from '../../ui/appUpdateSafety';
 import { historyUsage } from '../lib/assetStorage';
 import { buildDocument, importDocument } from '@/lib/dataDocument';
 import { migrateLegacyData } from '@/lib/dataMigration';
@@ -56,6 +57,7 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
   const [pin, setPin] = useState('');
   const [editingIdentity, setEditingIdentity] = useState(false);
   const [identityError, setIdentityError] = useState('');
+  useAutoUpdateHold(!!pin || syncStatus === 'syncing');
 
   const checkCategoryInAssets = (categoryId: string): boolean => {
     const { basePortfolios, dcaPortfolios } = usePortfolioStore.getState();
@@ -65,7 +67,7 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
 
   const handleExport = () => {
     const json = JSON.stringify(buildDocument(), null, 2);
-    void saveTextWithNotice(
+    return saveTextWithNotice(
       `asset-planner-backup-${new Date().toISOString().split('T')[0]}.json`,
       json,
       'application/json',
@@ -310,7 +312,7 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
             本机历史约 {(usage.bytes / 1024).toFixed(1)} KB，含 {usage.count} 份增量。导出的 JSON 包含完整历史。
           </p>}
 
-          <button data-action="export-assets-json" onClick={handleExport} className="btn-secondary w-full justify-between">
+          <button data-action="export-assets-json" onClick={() => void withAutoUpdateHold(handleExport)} className="btn-secondary w-full justify-between">
             <span className="flex items-center gap-2">
               {exported ? <Check size={16} className="text-green-500" /> : <Download size={16} />}
               {exported ? '已交付' : '导出 JSON'}
@@ -365,7 +367,7 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
               placeholder="输入密码（至少 4 位）"
             />
             {identityError && <div className="text-xs text-red-500">{identityError}</div>}
-            <button onClick={handleSetIdentity} className="btn-primary w-full text-sm">
+            <button onClick={() => void withAutoUpdateHold(handleSetIdentity)} className="btn-primary w-full text-sm">
               {hasIdentity() ? '切换身份' : '启用同步'}
             </button>
             {hasIdentity() && (
@@ -422,11 +424,11 @@ export default function SettingsPage({ onOpenWatchlist }: { onOpenWatchlist?: ()
             数据自动同步：任何修改自动上传，打开或切回页面时自动拉取，多台设备实时同步。
           </p>
           <div className="flex gap-2">
-            <button onClick={() => pullNow()} disabled={syncStatus === 'syncing'} className="btn-primary flex-1 text-sm">
+            <button onClick={() => void withAutoUpdateHold(pullNow)} disabled={syncStatus === 'syncing'} className="btn-primary flex-1 text-sm">
               <RefreshCw size={16} className={syncStatus === 'syncing' ? 'animate-spin' : ''} />
               {syncStatus === 'syncing' ? '同步中...' : '立即同步'}
             </button>
-            <button onClick={() => pushNow()} disabled={syncStatus === 'syncing'} className="btn-secondary text-sm">
+            <button onClick={() => void withAutoUpdateHold(pushNow)} disabled={syncStatus === 'syncing'} className="btn-secondary text-sm">
               <Cloud size={16} /> 上传
             </button>
           </div>

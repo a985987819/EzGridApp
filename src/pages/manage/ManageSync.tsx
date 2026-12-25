@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Card } from '../../ui/kit'
 import { buildManageHash } from '../../ui/nav'
+import { useAutoUpdateHold, withAutoUpdateHold } from '../../ui/appUpdateSafety'
 import { saveTextWithNotice } from '../../ui/saveFileNotice'
 import { content, ledgerForSync, validCode, type CloudVersion, type SyncDocument } from '../../domain/sync/document'
 import { SyncMerge } from './SyncMerge'
@@ -26,7 +27,7 @@ function useAction() {
     lock.current = true
     setBusy(true)
     setNotice('正在处理…')
-    try { setNotice((await action()) || '') } catch (error) { setNotice(message(error)) }
+    try { setNotice((await withAutoUpdateHold(action)) || '') } catch (error) { setNotice(message(error)) }
     finally { lock.current = false; setBusy(false) }
   }
   return { busy, run, setNotice, status: notice && <p className="sync-notice" role="status">{notice}</p> }
@@ -36,6 +37,7 @@ function Connect() {
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [code, setCode] = useState('')
+  useAutoUpdateHold(!!(name || code))
   const { busy, run, status } = useAction()
   const connect = (create: boolean) => run(async () => {
     setId(await identify())
@@ -155,6 +157,7 @@ function Connected() {
   const { busy, run, status, setNotice } = useAction()
   const auto = useSyncExternalStore(subscribeStatus,syncStatus)
   const reviewing = busy || !!review
+  useAutoUpdateHold(!!review)
   useEffect(() => reviewing ? pauseForReview() : undefined,[reviewing])
   useEffect(() => observeReplica(setView,error => setNotice(message(error))),[setNotice])
   const toggle = () => run(async () => {
