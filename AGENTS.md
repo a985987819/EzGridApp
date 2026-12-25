@@ -51,6 +51,9 @@
 
 ## 命令
 
+- 常规全量单测优先用 `npm run test:fast`（最多 4 个 worker，保留文件隔离）。排查时序或资源争用时用 `npm test` 串行复核，保留并行失败记录。改动期间先跑关联 spec，收尾由一个 Agent 统一跑全量验证。
+- 多行代码编辑优先用 `apply_patch`，避免 JavaScript、PowerShell、Python 多层嵌套转义。Windows 下用 `rg -g 'vite*.ts' 模式 .` 过滤文件名，字面量用 `rg -F`。命令已退出后若会话停顿，接续时先核对最后工具结果和工作区，避免重复跑已通过且输入未变的命令。
+
 版本更新（2026-12-25，V10.4.0）由 `scripts/buildVersion.ts` 同时生成编译内版本、`version.json` 和带构建号的 SW 消息脚本。`ui/appUpdate.ts` 在启动、回到前台、恢复联网和前台每 5 分钟按完整构建号检查。保持 Workbox `skipWaiting: false`，由应用在目标资源就绪后按标签页决定何时接管。自动接管和刷新前都要通过 `ui/appUpdateSafety.ts` 检查。弹层沿用共用滚动锁，页内未保存草稿用 `useAutoUpdateHold`，跨页面异步任务用 `withAutoUpdateHold`。禁止后台强制重载所有标签，或用清空 IndexedDB、整站数据实现更新。我的 → 应用设置 → 版本与更新保留手动重试。说明见 `docs/版本检查与更新.md`，回归用 `node e2e/updates.mjs` 验证真实生产包多标签切换。
 
 记账流程（2026-10-29）：`domain/booking.ts` 投影真实成交；`bookingReceipts` 保存一次操作和多份分配，JSON schemaVersion 12 / Dexie v11。新成交复用 `ui/bookingDraft.ts` 的草稿编号，写入统一走 store 的 `saveBooking`；不把合成高位卖出或生成的库存当新成交。欠股与可选再买使用分开的 `buy:cover` / `buy:optional` 身份，来源贡献同步缩量；合并改单与成交均原子保存。管理 → 成交流水提供凭据核对与整笔撤销；有后续成交或软删除历史引用时阻止删除来源。普通导入歧义需要显式选择，禁止按队列猜更新。操作说明见 `docs/成交记录与核对.md`；专项回归 `node e2e/booking.mjs http://127.0.0.1:5173`。

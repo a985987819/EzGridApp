@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run --no-file-parallelism",
+    "test:fast": "vitest run --maxWorkers=4 --minWorkers=1",
     "test:watch": "vitest",
     "lint": "eslint .",
     "refresh-valuation": "node scripts/fetchValuation.mjs",
