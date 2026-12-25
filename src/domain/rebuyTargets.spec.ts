@@ -29,8 +29,8 @@ function book(targets: ExtraBuyTarget[] = [], executions: RebuyExecution[] = [])
   return {
     ledger, open, done: isDone(row), summary: baseTRowSummary(sell), display: resolveTradeDisplayProfit(row),
     stats: buildTradingStatistics(ledger, [rec]),
-    change(selected: BuySplit, next: typeof goal | null, plans: TradePlan[] = []) {
-      const result = changeRebuyTarget({ selected, splits: ledger.buySplits, targets, plans, goal: next,
+    change(selected: BuySplit, next: typeof goal | null, plans: TradePlan[] = [], editTarget = false) {
+      const result = changeRebuyTarget({ selected, splits: ledger.buySplits, targets, plans, goal: next, editTarget,
         uid: String(targets.length + 1), at: targets.length + 1 })
       return [...targets.filter(t => t.id !== result.remove && !result.put.some(v => v.id === t.id)), ...result.put]
     },
@@ -41,6 +41,18 @@ const targets = before.change(before.open[0], goal)
 const targetId = targets[0].id
 
 describe('碎步T目标与成交彼此独立', () => {
+  it('已部分成交的子单只编辑余量，保留已成交来源并能重新分配未规划股数', () => {
+    const one = before.change(before.open[0], {priceCents:781, qty:800})
+    const fill = exec(100, 780, one[0].id)
+    const partial = book(one, [fill])
+    const revise = (qty: number) => partial.change(partial.open[0], {priceCents:780, qty}, [], true)
+    expect(() => revise(1901)).toThrow('最多可安排 1900')
+    const changed = revise(900)
+    const after = book(changed, [fill])
+    expect(after.open.map(t => [t.priceCents,t.qty])).toEqual([[780,900],[751,1000]])
+    expect(after.stats.events).toEqual(partial.stats.events)
+    expect(book(changed).open.map(t => [t.priceCents,t.qty])).toEqual([[781,100],[780,900],[751,1000]])
+  })
   it('同价子单按来源独立完成，部分成交、撤销及无来源的旧成交都不标满档', () => {
     const two = book(targets).change(book(targets).open[0], { priceCents: 791, qty: 400 })
     const first = exec(100, 789, two[1].id)

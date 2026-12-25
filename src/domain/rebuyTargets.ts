@@ -71,6 +71,12 @@ export function currentRebuyTarget(selected: BuySplit, splits: readonly BuySplit
   return fresh
 }
 
+/** 修改回补子单时，只能调配该档余量和同一卖单的未规划份额。 */
+export function rebuyTargetLimit(selected: BuySplit, splits: readonly BuySplit[]): number {
+  const free = splits.find(s => s.orderId === selected.orderId && s.targetId === null)
+  return selected.baseRemainingQty + (selected.targetId ? free?.baseRemainingQty ?? 0 : 0)
+}
+
 /** 只调整所选档的未成交基础股。留在原档的成交仍沿用原 ID，撤销后回到原价。 */
 export function changeRebuyTarget(input: {
   selected: BuySplit
@@ -81,18 +87,22 @@ export function changeRebuyTarget(input: {
   at: number
   uid: string
   defaultPrice?: number
+  editTarget?: boolean
 }): { put: ExtraBuyTarget[]; remove?: string } {
   const { selected, splits, targets, plans, goal, at, uid } = input
   const fresh = currentRebuyTarget(selected, splits)
   if (fresh.baseRemainingQty <= 0) throw new Error('本档已全部买回')
   const source = targets.find(t => t.id === fresh.targetId)
+  const editing = input.editTarget === true
+  if (editing && !source) throw new Error('请选择已规划的子单')
   if (fresh.targetId && (!source || source.sellRow !== fresh.sourceRow || source.qty !== fresh.plannedQty || source.priceCents !== fresh.priceCents)) {
     throw new Error('原待买档与剩余份数不一致，请先核对挂单')
   }
   if (goal) {
     if (!Number.isSafeInteger(goal.priceCents) || goal.priceCents <= 0) throw new Error('目标买入价须大于 0')
     if (!Number.isSafeInteger(goal.qty) || goal.qty <= 0) throw new Error('买入份数须为正整数')
-    if (goal.qty > fresh.baseRemainingQty) throw new Error(`本档最多可安排 ${fresh.baseRemainingQty} 股`)
+    const limit = editing ? rebuyTargetLimit(fresh, splits) : fresh.baseRemainingQty
+    if (goal.qty > limit) throw new Error('本档最多可安排 ' + limit + ' 股')
     if (!Number.isSafeInteger(goal.qty * goal.priceCents)) throw new Error('目标买入金额超出可精确计算的范围')
   } else if (!source) throw new Error('默认档无需撤销')
 
@@ -103,7 +113,9 @@ export function changeRebuyTarget(input: {
   const defaultPrice = input.defaultPrice ?? splits.find(s => s.orderId === fresh.orderId && !s.targetId)?.originalPriceCents
   const refs = new Set([fresh.orderId, buyPlanRef(fresh.stockName, fresh.priceCents, purpose, mode, fromGoal)])
   if (goal) refs.add(buyPlanRef(fresh.stockName, goal.priceCents, purpose, mode, true))
-  else if (defaultPrice) refs.add(buyPlanRef(fresh.stockName, defaultPrice, purpose, mode))
+  if (defaultPrice && (!goal || (editing && goal.qty !== fresh.baseRemainingQty))) {
+    refs.add(buyPlanRef(fresh.stockName, defaultPrice, purpose, mode))
+  }
   if (!mode && !fromGoal) refs.add('buy:' + fresh.stockName + ':' + fresh.priceCents)
   if (plans.some(p => p.kind === 'buy' && refs.has(p.refId))) {
     throw new Error('该价位已有挂单页的改单，请先在「挂单 → 改单」清除原计划，再设置目标')
@@ -112,7 +124,10 @@ export function changeRebuyTarget(input: {
   const change: { put: ExtraBuyTarget[]; remove?: string } = { put: [] }
   if (source) {
     if (goal?.priceCents === fresh.priceCents && goal.qty === fresh.baseRemainingQty && isRebuyGoal(source.id)) return change
-    const left = source.qty - (goal?.qty ?? fresh.baseRemainingQty)
+    if (editing && goal && !fresh.executedQty && isRebuyGoal(source.id)) {
+      return { put: [{ ...source, ...goal }] }
+    }
+    const left = source.qty - (editing ? fresh.baseRemainingQty : goal?.qty ?? fresh.baseRemainingQty)
     if (left > 0) change.put.push({ ...source, qty: left })
     else if (goal && isRebuyGoal(source.id)) return { put: [{ ...source, priceCents: goal.priceCents }] }
     else change.remove = source.id

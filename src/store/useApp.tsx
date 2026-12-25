@@ -13,7 +13,7 @@ import type { UiSkin } from '../ui/kit/types'
 import Dexie, { liveQuery } from 'dexie'
 import { readLedgerInputs, readLedgerSnapshot, readStoredAppState } from './readSnapshot'
 import { changeRebuyTarget, checkRebuyDate, currentRebuyTarget } from '../domain/rebuyTargets'
-import { availableSellSplit } from '../domain/sellTargets'
+import { availableSellSplit, editSellTarget } from '../domain/sellTargets'
 import { bookingPayload, similarFacts, tradeFacts, type BookingOptions, type BookingReceipt } from '../domain/booking'
 import { db, type ImportBatch } from './db'
 import { requireSyncReview, writeSnapshot } from './writeSnapshot'
@@ -47,6 +47,7 @@ import type {
   AuditLog,
   ChainToBaseTConversion,
   ExtraTarget,
+  SellTarget,
   BuySplit,
   ExtraBuyTarget,
   HedgeLink,
@@ -193,9 +194,9 @@ interface AppContextValue {
   addManualRecord: (input: ManualInput, options?: BookingOptions) => Promise<number>
   reorderStocks: (orderedIds: string[]) => Promise<void>
   setStockEnabled: (id: string, enabled: boolean) => Promise<void>
-  recordLotSales: (sources: {lotId:string;targetId?:string;qty:number}[], qty:number, priceCents:number, date:string, options?: BookingOptions) => Promise<BookingReceipt>
+  recordLotSales: (sources: {lotId:string;targetId?:string;qty:number;expectedPriceCents?:number}[], qty:number, priceCents:number, date:string, options?: BookingOptions) => Promise<BookingReceipt>
   recordBuySuggestion: (sources: BuySource[], qty:number, priceCents:number, date:string, options?: BookingOptions) => Promise<BookingReceipt>
-  recordRebuy: (order: RebuyOrder, qty: number, priceCents: number, rewardQty: number, note?: string, target?: string | BuySplit, options?: BookingOptions, date?: string) => Promise<BookingReceipt>
+  recordRebuy: (order: RebuyOrder, qty: number, priceCents: number, rewardQty: number, note?: string, target?: string | BuySplit, options?: BookingOptions, date?: string, expandTarget?: boolean) => Promise<BookingReceipt>
   /** V9.79：改一笔已记录的回补成交（底仓做T子单填错时用），日期允许晚于卖出日 */
   editRebuy: (id: string, patch: { qty: number; priceCents: number; dateIso: string }) => Promise<void>
   removeRebuy: (id: string) => Promise<void>
@@ -215,14 +216,14 @@ interface AppContextValue {
   /** 人为结束这条链（保留全部历史；之后再开新的独立交易） */
   closeRepairChain: (anchorRow: number) => Promise<void>
   reopenRepairChain: (anchorRow: number) => Promise<void>
-  addExtraTarget: (lotId: string, priceCents: number, qty: number) => Promise<void>
+  addExtraTarget: (lotId: string, priceCents: number, qty: number, selected?: SellTarget) => Promise<void>
   saveGridLadder: (input: LadderInput, commandId: string) => Promise<void>
   setSellGridMode: (row: number, mode: SellFirstMode) => Promise<void>
   convertChainToBaseT: (preview: Omit<ChainToBaseTConversion, 'at'>) => Promise<void>
   removeExtraTarget: (id: string) => Promise<void>
   /** V9.50 卖单拆买：给一笔先卖后买拆出一档买入（超欠量由 ledger 截断） */
   addBuyTarget: (sellRow: number, priceCents: number, qty: number) => Promise<void>
-  saveRebuyTarget: (selected: BuySplit, goal: TradeAmount | null) => Promise<string | null>
+  saveRebuyTarget: (selected: BuySplit, goal: TradeAmount | null, editTarget?: boolean) => Promise<string | null>
   removeBuyTarget: (id: string) => Promise<void>
   historyOf: (sourceRow: number) => AuditLog[]
   updateStock: (s: StockConfig) => Promise<void>
@@ -884,7 +885,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 
 
-  const recordLotSales = async (sources:{lotId:string;targetId?:string;qty:number}[], qty:number, priceCents:number, date:string, options?: BookingOptions) => {
+  const recordLotSales = async (sources:{lotId:string;targetId?:string;qty:number;expectedPriceCents?:number}[], qty:number, priceCents:number, date:string, options?: BookingOptions) => {
     if(!Number.isInteger(qty)||qty<=0||!Number.isInteger(priceCents)||priceCents<=0||isoToSerial(date)===null)throw new Error('成交数量、价格或日期不合法')
     const sourceId = sources[0]?.lotId ?? ''
     const source = sourceId.startsWith('lot:exec:')
@@ -908,6 +909,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const lot=l.lots.find((v)=>v.id===source.lotId)
         const target=source.targetId?l.targets.find((t)=>t.id===source.targetId&&t.lotId===source.lotId):undefined
         if(!Number.isInteger(source.qty)||source.qty<=0||!lot || lot.remainingQty-(usedByLot.get(lot.id)??0)<source.qty || (source.targetId&&(!target||target.qty<source.qty)))throw new Error('批次剩余已变化，请关闭弹窗后重试')
+        if (source.expectedPriceCents != null && (target?.priceCents !== source.expectedPriceCents || target.qty !== source.qty)) throw new Error('待卖目标已变化，请重新打开明细')
         const q=Math.min(left,source.qty)
         usedByLot.set(lot.id,(usedByLot.get(lot.id)??0)+q)
         const grid = source.targetId ? await db.extraTargets.get(source.targetId.replace(/^target:/, '')) : undefined
@@ -1004,20 +1006,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })
   }
 
+  const saveRebuyTarget = useCallback(async (selected: BuySplit, goal: TradeAmount | null, editTarget = false) => {
+    const source = records.find(r => r.sourceRow === selected.sourceRow)
+    const targetId = await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
+      await assertConversionSourcesEditable([selected.sourceRow])
+      const input = await readLedgerInputs()
+      const fresh = input.records.find(r => r.sourceRow === selected.sourceRow && !r.deletedAt)
+      if (!source || !fresh || fresh.importKey !== source.importKey) throw new Error('卖出来源已变化，请重新选择记录')
+      const current = buildLedger(input.records, input.stocks, input.options)
+      const change = changeRebuyTarget({
+        selected, goal, editTarget, splits: current.buySplits, targets: input.options.buyTargets ?? [],
+        plans: input.options.plans, at: Date.now(), uid: crypto.randomUUID(),
+        defaultPrice: current.orders.find(o => o.id === selected.orderId)?.rebuyPriceCents,
+      })
+      if (change.put.length === 0 && !change.remove) return selected.targetId
+      if (change.remove) await db.buyTargets.delete(change.remove)
+      if (change.put.length) await db.buyTargets.bulkPut(change.put)
+      await db.auditLogs.add(audit(selected.orderId, '目标买入价',
+        `${centsToYuan(selected.priceCents)} × ${selected.baseRemainingQty}`,
+        goal ? `${centsToYuan(goal.priceCents)} × ${goal.qty}` : '恢复默认目标', 'grid', 'order'))
+      return goal ? change.put.at(-1)!.id : null
+    })
+    if (!Dexie.currentTransaction) await reloadRecords()
+    return targetId
+  }, [records, reloadRecords])
+
   const recordRebuy = useCallback(
-    async (order: RebuyOrder, qty: number, priceCents: number, rewardQty: number, note?: string, target?: string | BuySplit, options?: BookingOptions, dateIso?: string) => {
+    async (order: RebuyOrder, qty: number, priceCents: number, rewardQty: number, note?: string, target?: string | BuySplit, options?: BookingOptions, dateIso?: string, expandTarget = false) => {
       const splitKey = typeof target === 'string' ? target : target?.key
       const date = dateIso === undefined ? new Date().toLocaleDateString('sv-SE') : serialToIso(isoToSerial(dateIso))
       if (!date) throw new Error('回补日期不合法')
       const payload = { orderId: order.id, qty, priceCents, rewardQty, splitKey, ...(dateIso ? { date } : {}) }
       return saveBooking({ kind: 'buy', stockName: order.stockName, qty, priceCents, date }, payload, options, async()=>{
+        // 编辑时扩大子单，与成交共用事务，任何校验失败都回滚计划。
+        let expandedId: string | null = null
+        if (expandTarget && typeof target === 'object' && target.targetId && qty - rewardQty > target.baseRemainingQty) {
+          expandedId = await saveRebuyTarget(target, { priceCents, qty: qty - rewardQty }, true)
+          if (!expandedId) throw new Error('未找到调整后的买回目标')
+        }
         const {ledger:l}=await currentLedger()
         const fresh=l.orders.find((o)=>o.id===order.id)
         if(!fresh || fresh.strategyMode !== order.strategyMode) throw new Error('待买单已变化，请刷新后重试')
         checkRebuyDate(l, fresh, date)
         validateExecutionInput(qty,priceCents,rewardQty,fresh.remainingQty,Math.max(0,fresh.rewardQty-fresh.doneRewardQty))
         rewardBudget(l.groups)(fresh.groupKey,rewardQty,priceCents)
-        const split = typeof target === 'object' ? currentRebuyTarget(target, l.buySplits)
+        const split = expandedId ? l.buySplits.find(b => b.targetId === expandedId)
+          : typeof target === 'object' ? currentRebuyTarget(target, l.buySplits)
           : splitKey ? l.buySplits.find(b => b.orderId === fresh.id && b.key === splitKey) : undefined
         if (split && split.orderId !== fresh.id) throw new Error('所选档位与待买单不匹配')
         if(splitKey&&(!split||qty>split.qty||qty-rewardQty>split.baseRemainingQty||rewardQty>split.qty-split.baseRemainingQty))throw new Error('成交数量或奖励超过此档剩余额度，请核对后重试')
@@ -1030,7 +1064,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         await db.auditLogs.add(audit(fresh.id,'记回补成交',`已回补 ${fresh.execQty}`,`已回补 ${fresh.execQty+qty}（${qty} 股 @ ${(priceCents/100).toFixed(2)}）`,'rebuy','order'))
       })
     },
-    [saveBooking,currentLedger],
+    [saveBooking,currentLedger,saveRebuyTarget],
   )
 
   /**
@@ -1305,13 +1339,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   const addExtraTarget = useCallback(
-    async (lotId: string, priceCents: number, qty: number) => {
+    async (lotId: string, priceCents: number, qty: number, selected?: SellTarget) => {
       if (!Number.isSafeInteger(priceCents) || priceCents <= 0) throw new Error('目标价不合法')
       if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(qty * priceCents)) throw new Error('目标股数或金额不合法')
       await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
         const { ledger } = await currentLedger()
         const lot = ledger.lots.find(l => l.id === lotId)
-        if (!lot || qty > availableSellSplit(lot, ledger.targets)) throw new Error('可拆份额已变化，请重新选择份数')
+        if (!lot) throw new Error('可拆份额已变化，请重新选择份数')
+        const free = availableSellSplit(lot, ledger.targets)
+        if (selected) {
+          const fresh = ledger.targets.find(t => t.id === selected.id && t.lotId === lotId)
+          const original = await db.extraTargets.get(selected.id.replace(/^target:/, ''))
+          if (!fresh || fresh.autoGenerated || !original || isRestoredBaseTTarget(selected.id) || fresh.priceCents !== selected.priceCents || fresh.qty !== selected.qty) {
+            throw new Error('待卖目标已变化，请重新打开明细')
+          }
+          const changes = editSellTarget(original, fresh, { priceCents, qty }, free, 'et:' + lotId + ':' + crypto.randomUUID())
+          await db.extraTargets.bulkPut(changes)
+          const after = (await currentLedger()).ledger.targets
+          const next = after.find(t => t.id === 'target:' + changes.at(-1)!.id)
+          if (next?.qty !== qty || ledger.targets.some(t => t.lotId === lotId && !t.autoGenerated && t.id !== selected.id && after.find(a => a.id === t.id)?.qty !== t.qty)) {
+            throw new Error('修改会影响历史成交或其他目标，请先核对拆单')
+          }
+          await db.auditLogs.add(audit('record:' + lot.sourceRow, '修改卖出目标', centsToYuan(fresh.priceCents) + ' × ' + fresh.qty, centsToYuan(priceCents) + ' × ' + qty, 'grid'))
+          return
+        }
+        if (qty > free) throw new Error('可拆份额已变化，请重新选择份数')
         const at = Date.now()
         await db.extraTargets.add({ id: 'et:' + lotId + ':' + at, lotId, priceCents, qty, at })
         await db.auditLogs.add(audit('record:' + lot.sourceRow, '拆分卖出目标', '', centsToYuan(priceCents) + ' × ' + qty + ' 股', 'grid'))
@@ -1331,31 +1383,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     })
     await reloadRecords()
   }, [reloadRecords])
-
-  const saveRebuyTarget = useCallback(async (selected: BuySplit, goal: TradeAmount | null) => {
-    const source = records.find(r => r.sourceRow === selected.sourceRow)
-    const targetId = await db.transaction('rw', LEDGER_TX_TABLES(), async () => {
-      await assertConversionSourcesEditable([selected.sourceRow])
-      const input = await readLedgerInputs()
-      const fresh = input.records.find(r => r.sourceRow === selected.sourceRow && !r.deletedAt)
-      if (!source || !fresh || fresh.importKey !== source.importKey) throw new Error('卖出来源已变化，请重新选择记录')
-      const current = buildLedger(input.records, input.stocks, input.options)
-      const change = changeRebuyTarget({
-        selected, goal, splits: current.buySplits, targets: input.options.buyTargets ?? [],
-        plans: input.options.plans, at: Date.now(), uid: crypto.randomUUID(),
-        defaultPrice: current.orders.find(o => o.id === selected.orderId)?.rebuyPriceCents,
-      })
-      if (change.put.length === 0 && !change.remove) return selected.targetId
-      if (change.remove) await db.buyTargets.delete(change.remove)
-      if (change.put.length) await db.buyTargets.bulkPut(change.put)
-      await db.auditLogs.add(audit(selected.orderId, '目标买入价',
-        `${centsToYuan(selected.priceCents)} × ${selected.baseRemainingQty}`,
-        goal ? `${centsToYuan(goal.priceCents)} × ${goal.qty}` : '恢复默认目标', 'grid', 'order'))
-      return goal ? change.put.at(-1)!.id : null
-    })
-    await reloadRecords()
-    return targetId
-  }, [records, reloadRecords])
 
   /** V9.50 卖单拆买：给一笔先卖后买拆出一档买入（总量超出欠量时由 ledger 截断并标异常） */
   const addBuyTarget = useCallback(async (sellRow: number, priceCents: number, qty: number) => {

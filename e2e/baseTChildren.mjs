@@ -171,16 +171,17 @@ try {
   await setInput('input[data-field="target-buy-qty"]', '400')
   check('拆分保存400股计划', await click('[data-action="save-buy-target"]'))
   check('只拆分不会记成交，尚有两档共1000股待买回', await evaluate(`testApp.executions.length === 0 && testApp.ledger.buySplits.length === 2 && testApp.ledger.orders[0].remainingQty === 1000 && !document.querySelector('[data-action="base-t-child-save"]')`))
-  check('点成交才打开实际买入弹窗', await click('[data-action="split-exec"]'))
+  check('已规划档显示编辑和完成，下一档剩600股', await evaluate(`!!document.querySelector('[data-action="complete-step-child"]') && document.querySelector('input[data-field="target-buy-qty"]').value==='600'`))
+  await click('[data-action="edit-step-child"]')
   check('带入所选档的股数和目标价，日期可改', await evaluate(`(() => {
-    const q = document.querySelector('input[data-field="base-t-child-qty"]')?.value
-    const p = document.querySelector('input[data-field="base-t-child-price"]')?.value
-    const d = document.querySelector('input[data-field="base-t-child-date"]')?.value
+    const q = document.querySelector('input[data-field="target-buy-qty"]')?.value
+    const p = document.querySelector('input[data-field="target-buy-price"]')?.value
+    const d = document.querySelector('input[data-field="target-buy-date"]')?.value
     return q === '400' && p === '9.00' && !!d
   })()`))
-  await setInput('input[data-field="base-t-child-price"]', '9')
-  await setInput('input[data-field="base-t-child-date"]', '2026-10-22')
-  await click('[data-action="base-t-child-save"]')
+  await setInput('input[data-field="target-buy-price"]', '9')
+  await setInput('input[data-field="target-buy-date"]', '2026-10-22')
+  await click('[data-action="split-exec"]')
   await sleep(350)
 
   let v = await evaluate(`(() => {
@@ -191,7 +192,7 @@ try {
       childInList: !!document.querySelector('.trade-item [data-base-t-child]'),
     }
   })()`)
-  check('确认后生成一笔400股@9元真实回补（非固定200）', v.execs.length === 1 && v.execs[0].qty === 400 && v.execs[0].priceCents === 900, JSON.stringify(v.execs))
+  check('编辑后直接成交一笔400股@9元真实回补（非固定200）', v.execs.length === 1 && v.execs[0].qty === 400 && v.execs[0].priceCents === 900, JSON.stringify(v.execs))
   check('子单日期取所选日期', await evaluate(`new Date(testApp.executions.find(e => e.sellExecId === 'sell:' + baseRow).at).toISOString().slice(0,10) === '2026-10-22'`))
   check('子单不进明细列表，部分回补父行无 ✅', !v.childInList && await evaluate(`
     !!document.querySelector('.trade-item[data-row="' + baseRow + '"]:not([data-done])') &&
@@ -244,16 +245,14 @@ try {
   // 父行在抽屉内完成，关闭前显示 ✅，子单仍可修改。
   await click(`.trade-item[data-row="${await evaluate('baseRow')}"]`)
   await setInput('input[data-field="target-buy-qty"]', '400')
+  await setInput('input[data-field="target-buy-price"]', '9')
+  await setInput('input[data-field="target-buy-date"]', '2026-10-23')
   await click('[data-action="split-exec"]')
-  await setInput('input[data-field="base-t-child-price"]', '9')
-  await setInput('input[data-field="base-t-child-date"]', '2026-10-23')
-  await click('[data-action="base-t-child-save"]')
   await sleep(300)
   await setInput('input[data-field="target-buy-qty"]', '200')
+  await setInput('input[data-field="target-buy-price"]', '8')
+  await setInput('input[data-field="target-buy-date"]', '2026-10-24')
   await click('[data-action="split-exec"]')
-  await setInput('input[data-field="base-t-child-price"]', '8')
-  await setInput('input[data-field="base-t-child-date"]', '2026-10-24')
-  await click('[data-action="base-t-child-save"]')
   await sleep(400)
 
   check('三笔回补全部入账，数量合计1000', await evaluate(`testApp.executions.filter(e => e.sellExecId === 'sell:' + baseRow).reduce((a, e) => a + e.qty, 0) === 1000`))

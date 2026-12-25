@@ -24,3 +24,15 @@ export function remainingSellTargets(targets: readonly ExtraTarget[], records: r
   }
   return rows
 }
+
+/** 只调整目标的待卖部分，历史成交仍占原档，撤销时恢复原价。 */
+export function editSellTarget(original: ExtraTarget, target: SellTarget, goal: { priceCents: number; qty: number }, free: number, newId: string): ExtraTarget[] {
+  if (target.id !== 'target:' + original.id || target.lotId !== original.lotId || target.priceCents !== original.priceCents || target.qty > original.qty || target.qty <= 0) {
+    throw new Error('待卖目标已变化，请重新打开明细')
+  }
+  if (target.planPriceCents != null || target.planQty != null) throw new Error('请先在挂单页清除本档改单')
+  if (goal.qty > target.qty + free) throw new Error('本档最多可安排 ' + (target.qty + free) + ' 股')
+  const consumed = original.qty - target.qty
+  if (!consumed || goal.priceCents === target.priceCents) return [{ ...original, ...goal, qty: consumed + goal.qty }]
+  return [{ ...original, qty: consumed }, { ...original, ...goal, id: newId }]
+}

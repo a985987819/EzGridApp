@@ -42,12 +42,11 @@ import { ChainConversionDetail } from '../components/ChainConversionDetail'
 import { ManageActivity } from './manage/ManageActivity'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { TradeFilterTools } from '../components/TradeFilterTools'
-import { SplitExecModal } from '../components/SplitExecModal'
 import { BaseTChildModal, type BaseTChildEditing } from '../components/BaseTChildModal'
 import { SellTargetEditor } from '../components/SellTargetEditor'
 import { RebuyTargetEditor } from '../components/RebuyTargetEditor'
 import { SellModeSwitch } from '../components/SellModeSwitch'
-import { completedStepTChildren, openBuyTargets, type RebuyDraft } from '../domain/rebuyTargets'
+import { completedStepTChildren, openBuyTargets } from '../domain/rebuyTargets'
 import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, tFillProfit, DEFAULT_SELL_FIRST_MODE, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, sellModeHedge, type SellFirstMode } from '../domain/gridStrategy'
@@ -238,8 +237,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   /** V9.46：从回本链点的「＋ 新增一笔」——新行落库后自动归入这条链 */
   const [pendingChainAnchor, setPendingChainAnchor] = useState<number | null>(null)
 
-  /** 按待买档记成交。关掉弹窗后仍可继续处理其它档。 */
-  const [execSplit, setExecSplit] = useState<RebuyDraft | null>(null)
   const [conversionPreview, setConversionPreview] = useState<Omit<ChainToBaseTConversion, 'at'> | null>(null)
   const [converting, setConverting] = useState(false)
   const [conversionError, setConversionError] = useState('')
@@ -1479,7 +1476,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                     targets={currentBuyTargets}
                     sellPrice={current.sell.priceCents}
                     soldQty={current.sell.qty}
-                    onExecute={setExecSplit}
                   />
                 )}
                 {!currentPureT && !currentIsT && levelProfitOf(current) && !current.rec.deletedAt && <LevelProfit {...levelProfitOf(current)!} />}
@@ -1867,9 +1863,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         </div>
       </Modal>
 
-      {execSplit && (isTMode(execSplit.split.strategyMode)
-        ? <BaseTChildModal {...execSplit} onClose={() => setExecSplit(null)} />
-        : <SplitExecModal {...execSplit} onClose={() => setExecSplit(null)} />)}
       {baseTChildEdit && <BaseTChildModal editing={baseTChildEdit} onClose={() => setBaseTChildEdit(null)} />}
       {/* 先卖后买回补成交：改价改量或删掉重挂 */}
       {execEdit && <RebuyExecModal editing={execEdit} startDelete={execEditDelete} onClose={() => { setExecEdit(null); setExecEditDelete(false) }} />}
