@@ -240,7 +240,7 @@ try {
   await until(`!!window.guideCsv`)
   check('O01 挂单CSV只导出当前股票数量', await run(`window.guideCsv.includes('500') && !window.guideCsv.includes('600')`))
   await click('[data-action="suggestion-buy"]')
-  check('O01 成交弹窗明确股票与实际500股默认值', await run(`(() => {const e=document.querySelector('[data-field="execQty"]');return e && (e.value||e.placeholder)==='500' && document.querySelector('.hint-block').textContent.includes('柳工')})()`))
+  check('O01 行内成交表单明确股票与实际500股默认值', await run(`(() => {const e=document.querySelector('[data-field="execQty"]');return e && (e.value||e.placeholder)==='500' && document.querySelector('.hint-block').textContent.includes('柳工')})()`))
   await run(`[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='取消').click()`)
   await pause(450)
   await input('[aria-label="昨收价"]', '5')

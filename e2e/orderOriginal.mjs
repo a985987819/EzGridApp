@@ -93,7 +93,7 @@ try {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
       input.dispatchEvent(new Event('input', { bubbles:true }))
     }`)
-    await click('[role=dialog] button[data-emphasis=true]')
+    await click('.order-inline-editor button[data-emphasis=true]')
   }
   const clearMergedSell = async () => {
     await click('#original-orders-test .pending-sell[data-merge-group] [data-action=sell-plan]')
@@ -120,15 +120,15 @@ try {
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
   check('卖单改价减量后主行只显示当前价量，点开可查对应预期盈利', value?.main === '卖 7.20 × 200' && value.profit.includes('+¥240.00') && value.amount === undefined && value.progress === undefined && value.change === undefined && !/预期|已改单|改单前|预计卖出|本次计划|批次累计/.test(value.text), value)
   await click('[data-testid=buy-suggestion][data-price="480"] [data-action=suggestion-plan]')
-  check('改单弹窗只保留当前价量输入且不显示改单前对照', await run(`(() => {
-    const dialog = document.querySelector('[role=dialog]')
+  check('行内改单只保留当前价量输入且不显示改单前对照', await run(`(() => {
+    const dialog = document.querySelector('.order-inline-editor')
     const text = dialog?.innerText ?? ''
-    return dialog?.querySelector('input[data-field=planPrice]')?.value === '4.80'
+    return !document.querySelector('[role=dialog]') && dialog?.closest('[data-testid=buy-suggestion]') && dialog?.querySelector('input[data-field=planPrice]')?.value === '4.80'
       && dialog?.querySelector('input[data-field=planQty]')?.value === '200'
       && !!dialog?.querySelector('[data-action=clear-order-plan]')
       && !text.includes('改单前') && !text.includes('原价')
   })()`))
-  await run(`(()=>{const dialog=document.querySelector('[role=dialog]');[...dialog.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`)
+  await run(`(()=>{const dialog=document.querySelector('.order-inline-editor');[...dialog.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`)
   await pause(250)
   check('原始交易记录未改', await run('JSON.stringify(testApp.records)===originalRecords'))
   await run(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedOrders=text}}});window.csvBlobs=[];URL.createObjectURL=blob=>{csvBlobs.push(blob);return 'blob:order-original-test'};HTMLAnchorElement.prototype.click=function(){}`)
@@ -137,8 +137,8 @@ try {
   const output = await run(`(async()=>({copy:copiedOrders,csv:await csvBlobs.at(-1).text()}))()`)
   check('复制和CSV继续使用改单后的实际挂单价量，没有混入原推荐', output.copy.includes('4.80 × 200') && output.copy.includes('7.20 × 200') && output.csv.includes('4.80,200,960.00') && output.csv.includes('7.20,200,1440.00') && !output.csv.includes('原推荐'), output)
   await click('[data-testid=buy-suggestion][data-price="480"] [data-action=suggestion-buy]')
-  check('买入成交弹窗默认仍采用改单后4.80与200股', await run(`document.querySelector('[data-field=tradeQty]')?.placeholder==='200'&&document.querySelector('[data-field=tradePrice]')?.placeholder==='4.80'||document.querySelector('[data-field=execQty]')?.placeholder==='200'&&document.querySelector('[data-field=execPrice]')?.placeholder==='4.80'`))
-  await run(`(()=>{const modal=document.querySelector('[role=dialog]');[...modal.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`);await pause(250)
+  check('买入行内成交表单默认仍采用改单后4.80与200股', await run(`document.querySelector('[data-field=tradeQty]')?.placeholder==='200'&&document.querySelector('[data-field=tradePrice]')?.placeholder==='4.80'||document.querySelector('[data-field=execQty]')?.placeholder==='200'&&document.querySelector('[data-field=execPrice]')?.placeholder==='4.80'`))
+  await run(`(()=>{const modal=document.querySelector('.order-inline-editor');[...modal.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`);await pause(250)
   await act(`await testApp.recordLotSales([{lotId:'lot:'+sellLot,qty:100}],100,720,'2026-10-22')`)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
   check('部分卖出100后保留实际计划量，隐藏逐笔进度', value?.main === '卖 7.20 × 200' && value.progress === undefined && value.amount === undefined && !/剩余|批次累计/.test(value.text), value)
@@ -162,11 +162,12 @@ try {
   await act(`await testApp.savePlans('sell',currentSells().map(row=>({key:row.key,priceCents:720,qty:row.lotRows.includes(sellA)?200:100})))`)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-merge-group]')`)
   check('不同成本卖单合并后按贡献数量合计预期盈利', value?.main === '卖 7.20 × 300' && value.summary === '2 笔明细' && value.profit.includes('+¥350.00'), value)
-  await click('.pending-sell[data-merge-group] summary')
+  await click('#original-orders-test .pending-sell[data-merge-group] .order-details > summary')
+  await until(`!!document.querySelector('#original-orders-test [data-testid=sell-merge-members][open]')`)
   check('合并卖单展开后保留两笔成本和数量', await run(`(() => {
-    const d = document.querySelector('[data-testid=sell-merge-members][open]')
+    const d = document.querySelector('#original-orders-test [data-testid=sell-merge-members][open]')
     return d?.innerText.includes('买入 6.00 · 200 股') && d.innerText.includes('买入 6.10 · 100 股')
-  })()`))
+  })()`), await run(`document.querySelector('#original-orders-test [data-testid=sell-merge-members]')?.innerText`))
   await editSell('7.25', '300')
   check('不同原价的合并卖单再次改单仍保留两笔来源和各自数量', await run(`currentSells().length===1 && currentSells()[0].priceCents===725 && currentSells()[0].targets.map(target=>target.qty).join()==='200,100'`))
   await clearMergedSell()

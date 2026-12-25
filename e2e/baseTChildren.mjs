@@ -168,11 +168,11 @@ try {
   // 打开父记录详情抽屉
   check('打开底仓做T父记录详情', await click(`.trade-item[data-row="${await evaluate('baseRow')}"]`))
   await click('[data-action=open-buy-split]')
-  check('父详情同时显示拆分和成交', await evaluate(`['save-buy-target','split-exec'].every((a,i) => document.querySelector('[data-action="'+a+'"]')?.textContent.trim() === ['拆分','成交'][i])`))
+  check('父详情原位显示拆分和成交', await evaluate(`['save-buy-target','split-exec'].every((a,i) => document.querySelector('[data-action="'+a+'"]')?.textContent.trim() === ['拆分','成交'][i])`))
   await setInput('input[data-field="target-buy-qty"]', '400')
   check('拆分保存400股计划', await click('[data-action="save-buy-target"]'))
   check('只拆分不会记成交，尚有两档共1000股待买回', await evaluate(`testApp.executions.length === 0 && testApp.ledger.buySplits.length === 2 && testApp.ledger.orders[0].remainingQty === 1000 && !document.querySelector('[data-action="base-t-child-save"]')`))
-  check('已规划档显示编辑和完成，下一档剩600股', await evaluate(`!!document.querySelector('[data-action="complete-step-child"]') && document.querySelector('input[data-field="target-buy-qty"]').value==='600'`))
+  check('已规划档显示编辑和完成，下一档剩600股', await evaluate(`!!document.querySelector('[data-action="complete-step-child"]') && document.querySelector('input[data-field="target-buy-qty"]').placeholder==='600'`))
   await click('[data-action=cancel-split]')
   await click('[data-action="edit-step-child"]')
   check('带入所选档的股数和目标价，日期可改', await evaluate(`(() => {
@@ -268,12 +268,18 @@ try {
   })()`))
   // V9.79：子单可以改（尤其日期），改完父行仍是 ✅，统计日历按新日期重算
   await click('[data-action="base-t-child-edit"]')
-  check('点「修改」打开子单弹窗并预填现值', await evaluate(`(() => {
+  check('点「修改」原位编辑子单并预填价量、金额与日期', await evaluate(`(() => {
     const q = document.querySelector('input[data-field="base-t-child-qty"]')?.value
     const p = document.querySelector('input[data-field="base-t-child-price"]')?.value
     const d = document.querySelector('input[data-field="base-t-child-date"]')?.value
-    return q === '400' && p === '9.00' && d === '2026-10-22'
+    const total = document.querySelector('[data-base-t-child] [data-testid=rebuy-exec-editor] input[data-field=base-t-child-total]')
+    return q === '400' && p === '9.00' && d === '2026-10-22' && total?.value === '3600.00'
   })()`))
+  await setInput('input[data-field="base-t-child-total"]', '3600.01')
+  await click('[data-action="base-t-child-save"]')
+  check('不能整分分摊时保留输入且不修改原成交', await evaluate(`document.querySelector('[data-base-t-child] [role=alert]') &&
+    document.querySelector('input[data-field=base-t-child-total]').value === '3600.01' && testApp.executions.length === 3`))
+  await setInput('input[data-field="base-t-child-total"]', '3600')
   await setInput('input[data-field="base-t-child-date"]', '2026-10-25')
   await click('[data-action="base-t-child-save"]')
   await sleep(400)

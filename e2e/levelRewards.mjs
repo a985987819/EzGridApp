@@ -149,7 +149,7 @@ try {
   await click('[data-testid=buy-suggestion][data-price="500"] [data-action=suggestion-buy]')
   check('真实成交弹窗默认包含700股推荐总量', await run(`document.querySelector('[data-field=tradeQty]')?.placeholder==='700'&&document.querySelector('[data-field=tradePrice]')?.placeholder==='5.00'`))
   await input('[data-field=tradeQty]', '600')
-  await run(`(()=>{const dialog=document.querySelector('[role=dialog]');[...dialog.querySelectorAll('button')].find(button=>button.textContent.trim()==='保存成交').click()})()`)
+  await run(`(()=>{const dialog=document.querySelector('.order-inline-editor');[...dialog.querySelectorAll('button')].find(button=>button.textContent.trim()==='保存成交').click()})()`)
   await until(`!document.querySelector('[data-field=tradeQty]')`)
   await refresh('#/trades?stock=T&showDone=1')
   const saved = await run(`rewardApp.records.find(record=>record.nextRoundOfRow===2&&!record.deletedAt)`)

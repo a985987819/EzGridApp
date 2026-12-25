@@ -157,7 +157,7 @@ try {
   check('CSV买档和页面一致，无同价/高价/跌停外推荐',await run(`(()=>{const rows=window.buyCsv.split(String.fromCharCode(10)).filter(r=>r.startsWith('应该买入,')||r.startsWith('锦上添花,'));return rows.length===2&&rows.every(r=>r.includes(',7.60,')||r.includes(',7.50,'))})()`),await run('window.buyCsv'))
   await click('[data-testid=bonus-card] [data-price="750"] [data-action=suggestion-plan]')
   await input('[data-field=planPrice]','8.00')
-  await run(`[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='保存').click()`)
+  await run(`[...document.querySelectorAll('.order-inline-editor button')].find(b=>b.textContent.trim()==='保存').click()`)
   await pause(600)
   check('改单提高到8.00立即退出推荐',JSON.stringify(await prices())==='[760]',await prices())
   check('未纳入推荐的改单仍有调整入口且没有成交按钮',await run(`!!document.querySelector('[data-action=excluded-buy-plan]')&&!document.querySelector('[data-testid=excluded-buy-plans] [data-action=suggestion-buy]')`))
@@ -168,8 +168,8 @@ try {
       && box.innerText.includes('买入 柳工 8.00 × 100 股') && box.innerText.includes('7.71')
   })()`))
   await click('[data-action=excluded-buy-plan]')
-  check('区间外调整弹窗显示区间外原因与今日买价范围，不含改单前对照',await run(`(()=>{
-    const dialog=document.querySelector('[role=dialog]')
+  check('区间外行内调整显示区间外原因与今日买价范围，不含改单前对照',await run(`(()=>{
+    const dialog=document.querySelector('.order-inline-editor')
     const text=dialog.textContent
     return !!document.querySelector('[data-testid=plan-excluded-reason]')
       && ['未纳入推荐','7.20～7.70','买入价（元）','数量（股）'].every(s=>text.includes(s))
@@ -178,7 +178,7 @@ try {
       && !text.includes('改单前') && !text.includes('原价')
   })()`))
   await input('[data-field=planPrice]','7.50')
-  await run(`[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='保存').click()`)
+  await run(`[...document.querySelectorAll('.order-inline-editor button')].find(b=>b.textContent.trim()==='保存').click()`)
   await pause(500)
   check('调低后重新进入推荐',JSON.stringify(await prices())==='[760,750]')
   await click('[aria-label=选择股票]')

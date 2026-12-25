@@ -7,7 +7,7 @@ import { useApp } from '../store/useApp'
 import { bookingDraft, clearBookingDraft } from '../ui/bookingDraft'
 import { price, qty, todayIso } from '../ui/format'
 import { Button, notificationOpen } from '../ui/kit'
-import { SplitModal } from './SplitModal'
+import { SplitRow } from './SplitRow'
 
 export function RebuyTargetEditor({ targets, sellPrice, soldQty }: {
   targets: readonly BuySplit[]
@@ -43,10 +43,23 @@ export function RebuyTargetEditor({ targets, sellPrice, soldQty }: {
     } finally { setBusy(false) }
   }
 
+  const form = selected && <SplitRow key={JSON.stringify([selected.key, selected.priceCents, selected.baseRemainingQty, selected.executedQty, selected.strategyMode])}
+      side="buy" stockName={selected.stockName} targetKey={selected.key} editing={!!selected.targetId}
+      initialPrice={selected.priceCents} initialQty={selected.baseRemainingQty} limit={rebuyTargetLimit(selected, editable)}
+      sellPrice={sellPrice} rewardLimit={selected.qty - selected.baseRemainingQty} onClose={close}
+      onSave={async amount => {
+        await saveRebuyTarget(selected, amount, !!selected.targetId)
+      }}
+      onReset={selected.targetId ? async () => {
+        await saveRebuyTarget(selected, null, true)
+        notificationOpen({ message: '已恢复默认买入价', type: 'success' })
+      } : undefined}
+      onExecute={(amount, date, options, reward) => execute(selected, amount, date, options, reward)} />
+
   return (
     <section className="rebuy-targets" data-testid="buy-split-section" aria-label="买入目标">
       <div className="tiny muted">卖出 {price(sellPrice)} × {qty(soldQty)} 股 · 待买回 {qty(editable.reduce((sum, t) => sum + t.baseRemainingQty, 0))} 股</div>
-      {editable.sort((a,b) => Number(!a.targetId) - Number(!b.targetId)).map(t => (
+      {editable.sort((a,b) => Number(!a.targetId) - Number(!b.targetId)).map(t => t === selected ? form : (
         <div key={t.key} className="row rebuy-target" data-buy-split={t.key} data-price={t.priceCents}>
           <strong className="num">{t.targetId ? '待买' : '剩余'} {price(t.priceCents)} × {qty(t.baseRemainingQty)}</strong>
           <div className="acts">
@@ -55,19 +68,6 @@ export function RebuyTargetEditor({ targets, sellPrice, soldQty }: {
           </div>
         </div>
       ))}
-      {selected && <SplitModal key={JSON.stringify([selected.key, selected.priceCents, selected.baseRemainingQty, selected.executedQty, selected.strategyMode])}
-        side="buy" stockName={selected.stockName} targetKey={selected.key} editing={!!selected.targetId}
-        initialPrice={selected.priceCents} initialQty={selected.baseRemainingQty} limit={rebuyTargetLimit(selected, editable)}
-        sellPrice={sellPrice} rewardLimit={selected.qty - selected.baseRemainingQty} onClose={close}
-        onSave={async amount => {
-          await saveRebuyTarget(selected, amount, !!selected.targetId)
-          notificationOpen({ message: '已保存买入目标', description: price(amount.priceCents) + ' × ' + qty(amount.qty) + ' 股，未记成交', type: 'success' })
-        }}
-        onReset={selected.targetId ? async () => {
-          await saveRebuyTarget(selected, null, true)
-          notificationOpen({ message: '已恢复默认买入价', type: 'success' })
-        } : undefined}
-        onExecute={(amount, date, options, reward) => execute(selected, amount, date, options, reward)} />}
     </section>
   )
 }

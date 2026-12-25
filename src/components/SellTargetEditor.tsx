@@ -7,7 +7,7 @@ import type { Lot, SellTarget } from '../domain/types'
 import { useApp } from '../store/useApp'
 import { price, qty, signedMoney, todayIso } from '../ui/format'
 import { Button, notificationOpen } from '../ui/kit'
-import { SplitModal } from './SplitModal'
+import { SplitRow } from './SplitRow'
 import { bookingDraft, bookingFailure, clearBookingDraft } from '../ui/bookingDraft'
 
 /** 先买后卖按档确认。拆分只使用尚未指定手动目标的份额，成交保留原档 ID。 */
@@ -62,13 +62,22 @@ export function SellTargetEditor({ lot }: { lot: Lot }) {
     }
   }
 
+  const form = open && (editing || left > 0) && <SplitRow key={JSON.stringify([selected?.id, selected?.priceCents, left])}
+      side="sell" stockName={lot.stockName} targetKey={selected?.id ?? lot.id} editing={!!editing}
+      initialPrice={editing?.priceCents ?? fallback} initialQty={editing?.qty ?? left}
+      limit={(editing?.qty ?? 0) + (canSave ? left : 0)} onClose={() => { setOpen(false); setEditing(null) }}
+      onSave={canSave ? async amount => {
+        await addExtraTarget(lot.id, amount.priceCents, amount.qty, editing ?? undefined)
+      } : undefined}
+      onExecute={selected ? (amount, date, options) => execute(selected, amount, date, options) : undefined} />
+
   return (
     <section className="divider-top" data-testid="sell-split-section">
       <div className="sec-head sm"><strong>卖出目标</strong><div className="spacer" />
         <span className="sec-sub">批次剩余 {qty(lot.remainingQty)} 股</span>
       </div>
       <div className="data-block">
-        {targets.map(t => (
+        {targets.filter(t => !open || editing || t !== auto).map(t => t.id === editing?.id ? form : (
           <div key={t.id} className="line wrap-row" data-sell-target={t.id}>
             <div className="left">
               <div className="t1 num">{price(t.priceCents)} × {qty(t.qty)}</div>
@@ -87,20 +96,11 @@ export function SellTargetEditor({ lot }: { lot: Lot }) {
           </div>
         ))}
       </div>
-      {left > 0 && <div className="row rebuy-actions">
+      {!open && left > 0 && <div className="row rebuy-actions">
         <Button data-action="open-sell-split" disabled={saving} onClick={() => edit(null)}>拆分 · {qty(left)} 股</Button>
         {auto && <Button data-action="complete-sell-default" disabled={saving} onClick={() => void complete(auto)}>成交</Button>}
       </div>}
-      {open && (editing || left > 0) && <SplitModal key={JSON.stringify([selected?.id, selected?.priceCents, left])}
-        side="sell" stockName={lot.stockName} targetKey={selected?.id ?? lot.id} editing={!!editing}
-        initialPrice={editing?.priceCents ?? fallback} initialQty={editing?.qty ?? left}
-        limit={(editing?.qty ?? 0) + (canSave ? left : 0)} onClose={() => { setOpen(false); setEditing(null) }}
-        onSave={canSave ? async amount => {
-          await addExtraTarget(lot.id, amount.priceCents, amount.qty, editing ?? undefined)
-          notificationOpen({ message: editing ? '已修改卖出目标' : '已拆分卖出目标', type: 'success',
-            description: price(amount.priceCents) + ' × ' + qty(amount.qty) + ' 股，未记成交' })
-        } : undefined}
-        onExecute={selected ? (amount, date, options) => execute(selected, amount, date, options) : undefined} />}
+      {!editing && form}
     </section>
   )
 }

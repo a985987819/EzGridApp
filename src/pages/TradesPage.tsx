@@ -42,12 +42,11 @@ import { ChainConversionDetail } from '../components/ChainConversionDetail'
 import { ManageActivity } from './manage/ManageActivity'
 import { BookingCheck, useBookingCheck } from '../components/BookingCheck'
 import { TradeFilterTools } from '../components/TradeFilterTools'
-import { BaseTChildModal, type BaseTChildEditing } from '../components/BaseTChildModal'
 import { SellTargetEditor } from '../components/SellTargetEditor'
 import { RebuyTargetEditor } from '../components/RebuyTargetEditor'
 import { SellModeSwitch } from '../components/SellModeSwitch'
 import { completedStepTChildren, openBuyTargets } from '../domain/rebuyTargets'
-import { RebuyExecModal, type RebuyExecEditing } from '../components/RebuyExecModal'
+import { RebuyExecRow } from '../components/RebuyExecEditor'
 import { isSimpleT, simpleTProfitCents } from '../domain/simpleT'
 import { baseTRowSummary, tFillProfit, DEFAULT_SELL_FIRST_MODE, GRID_MODE_LABEL, isOwnBaseTMarker, isTMode, sellModeHedge, type SellFirstMode } from '../domain/gridStrategy'
 import { TRADE_KIND_LABEL, resolveTradeKind, sellCountsByLot, sellOrdinalsByRow, type TradeKind } from '../domain/tradeKind'
@@ -241,11 +240,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   const [converting, setConverting] = useState(false)
   const [conversionError, setConversionError] = useState('')
   const [activityOpen, setActivityOpen] = useState(false)
-  /** V9.79：改一笔已有子单（价/量/日期都能改，日期允许晚于卖出日） */
-  const [baseTChildEdit, setBaseTChildEdit] = useState<BaseTChildEditing | null>(null)
-  /** 先卖后买回补成交：行内编辑/删除这一笔 */
-  const [execEdit, setExecEdit] = useState<RebuyExecEditing | null>(null)
-  const [execEditDelete, setExecEditDelete] = useState(false)
   /** V9.69：先卖后买模式切换在途（防止连点写两次标记档） */
   const [modeBusy, setModeBusy] = useState(false)
 
@@ -1530,36 +1524,16 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                         const profit = tFillProfit(current.sell?.priceCents ?? null, e.priceCents, e.qty - e.rewardQty)
                         return (
                           <div key={e.id} className="line wrap-row" data-base-t-child={e.id} data-exec-id={e.id}>
-                            <div className="left">
-                              <div className="t1 num">
-                                {date || '日期未填'} · {price(e.priceCents)} × {qty(e.qty)}
+                            <RebuyExecRow execution={{ ...e, sourceRow: current.rec.sourceRow }} tChild>
+                              <div className="left">
+                                <div className="t1 num">
+                                  {date || '日期未填'} · {price(e.priceCents)} × {qty(e.qty)}
+                                </div>
+                                <div className="t2">
+                                  {completedChildren ? (completedChildren.has(e.id) ? '子单已完成' : '已成交') : '已完成'} · 做T价差 {money(profit)}
+                                </div>
                               </div>
-                              <div className="t2">
-                                {completedChildren ? (completedChildren.has(e.id) ? '子单已完成' : '已成交') : '已完成'} · 做T价差 {money(profit)}
-                              </div>
-                            </div>
-                            {/* V9.79：子单填错了要能改（尤其日期），不必撤销重记 */}
-                            <div className="acts">
-                              <Button
-                                size="small"
-                                data-action="base-t-child-edit"
-                                data-child-id={e.id}
-                                onClick={() => setBaseTChildEdit({
-                                  id: e.id,
-                                  sourceRow: current.rec.sourceRow,
-                                  stockName: current.rec.stockName,
-                                  qty: e.qty,
-                                  priceCents: e.priceCents,
-                                  dateIso: date,
-                                })}
-                              >
-                                修改
-                              </Button>
-                              <Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={() => {
-                                setExecEditDelete(true)
-                                setExecEdit({ ...e, sourceRow: current.rec.sourceRow })
-                              }}>撤销</Button>
-                            </div>
+                            </RebuyExecRow>
                           </div>
                         )
                       })}
@@ -1619,7 +1593,14 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
                 {!currentIsT && <div className="divider-top" data-testid="related-executions">
                   <strong>关联成交</strong>
                   {ledger.sells.filter((v)=>v.lotId===current.lot?.id || v.sourceRow===current.rec.sourceRow).map((v)=><div key={v.id} className="line tiny"><span>{v.soldAt??'未填日期'} · 卖 {price(v.priceCents)} × {qty(v.qty)}{v.hedgedFromSellRow!==undefined?' · 挂钩分配':''}</span><span>{signedMoney(v.profitCents)}</span></div>)}
-                  {executions.filter((e)=>e.sellExecId===`sell:${current.rec.sourceRow}`).map((e)=><div key={e.id} className="line tiny" data-exec-id={e.id}><span>回补 {price(e.priceCents)} × {qty(e.qty)}</span><span>{new Date(e.at).toLocaleDateString()}</span>{!currentConversions && <><Button size="small" type="text" data-action="rebuy-exec-edit" onClick={()=>{setExecEditDelete(false);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>编辑</Button><Button size="small" type="text" danger data-action="rebuy-exec-remove" onClick={()=>{setExecEditDelete(true);setExecEdit({ id: e.id, sourceRow: current.rec.sourceRow, stockName: e.stockName, qty: e.qty, priceCents: e.priceCents, at: e.at })}}>删除</Button></>}</div>)}
+                  {executions.filter(e => e.sellExecId === 'sell:' + current.rec.sourceRow).map(e => (
+                    <div key={e.id} className="line tiny wrap-row" data-exec-id={e.id}>
+                      <RebuyExecRow execution={{ ...e, sourceRow: current.rec.sourceRow }} locked={!!currentConversions}>
+                        <span>回补 {price(e.priceCents)} × {qty(e.qty)}</span>
+                        <span>{new Date(e.at).toLocaleDateString()}</span>
+                      </RebuyExecRow>
+                    </div>
+                  ))}
                   {current.rec.soldLotId && <p className="tiny muted">来源批次 · {current.rec.soldLotId.startsWith('lot:exec:')?'回补批次':rowLabel(Number(current.rec.soldLotId.replace('lot:','')))}</p>}
                 </div>}
                 <div className="divider-top">
@@ -1863,9 +1844,6 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
         </div>
       </Modal>
 
-      {baseTChildEdit && <BaseTChildModal editing={baseTChildEdit} onClose={() => setBaseTChildEdit(null)} />}
-      {/* 先卖后买回补成交：改价改量或删掉重挂 */}
-      {execEdit && <RebuyExecModal editing={execEdit} startDelete={execEditDelete} onClose={() => { setExecEdit(null); setExecEditDelete(false) }} />}
     </div>
   )
 }

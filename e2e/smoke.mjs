@@ -914,7 +914,7 @@ try {
   await sleep(350)
   const splitDefaults = await evaluate(`({
     price: document.querySelector('input[aria-label="拆分目标价"]').value,
-    qty: document.querySelector('input[aria-label="拆分股数"]').value,
+    qty: document.querySelector('input[aria-label="拆分股数"]').placeholder,
   })`)
   check('拆分默认值保存', await clickByText('button', '拆分'))
   await sleep(700)
@@ -1698,8 +1698,8 @@ try {
   console.log('\n[8.2] 挂单改单（计划价量）')
   check('点第一个「改单」', await clickByText('[data-action="sell-plan"]', '改单'))
   await sleep(500)
-  check('计划弹窗显示卖出价量字段且不含改单前对照', await evaluate(`(() => {
-    const dialog = document.querySelector('[role=dialog]')
+  check('行内计划显示卖出价量字段且不含改单前对照', await evaluate(`(() => {
+    const dialog = document.querySelector('.order-inline-editor')
     const text = dialog?.innerText ?? ''
     return dialog?.querySelector('input[data-field="planPrice"]') !== null
       && dialog?.querySelector('input[data-field="planQty"]') !== null
@@ -1721,7 +1721,7 @@ try {
   await setInput('input[data-field="planPrice"]', '7.95')
   await setInput('input[data-field="planQty"]', '300')
   await sleep(200)
-  check('保存前弹窗填写新价量', await evaluate(`document.querySelector('input[data-field="planPrice"]')?.value === '7.95' && document.querySelector('input[data-field="planQty"]')?.value === '300'`))
+  check('保存前原位填写新价量', await evaluate(`document.querySelector('input[data-field="planPrice"]')?.value === '7.95' && document.querySelector('input[data-field="planQty"]')?.value === '300'`))
   check('保存计划', await clickByText('button', '保存'))
   await sleep(800)
   text = await bodyText()
@@ -1745,7 +1745,7 @@ try {
   await sleep(900)
   const planScrollAfter = await evaluate('window.scrollY')
   console.log('  滚动:', { planScrollBefore, planScrollOpen, planScrollAfter })
-  check('改单弹窗关掉后回到原来的滚动位置', planScrollBefore > 100 && Math.abs(planScrollAfter - planScrollBefore) <= 4, `${planScrollBefore} → ${planScrollAfter}`)
+  check('行内改单关掉后回到原来的滚动位置', planScrollBefore > 100 && Math.abs(planScrollAfter - planScrollBefore) <= 4, `${planScrollBefore} → ${planScrollAfter}`)
   await evaluate(`window.scrollTo(0, 0)`)
 
   // V9.65：确认类弹窗（记成交/记卖出/改单/回补/沙盒/新增）按 Enter 直接触发保存
@@ -1772,7 +1772,7 @@ try {
   console.log('\n[8.5] 记回补成交 → 敞口减少 → 撤销')
   check('点第一笔回补的「记成交」', await clickByText('[data-action="rebuy-execution"]', '记成交'))
   await sleep(600)
-  check('弹出记成交窗口', (await bodyText()).includes('本次回补股数'))
+  check('原位展开成交表单', (await bodyText()).includes('本次回补股数'))
   // V9.79：弹窗价量留空、默认值走 placeholder——直接点保存即按建议回补
   check(
     '默认股数走 placeholder',
