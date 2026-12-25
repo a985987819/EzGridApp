@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { buildLedger } from './ledger'
-import { buildLadder, baseTRowSummary, gridStatuses, type GridMode } from './gridStrategy'
+import { baseTMarker, buildLadder, baseTRowSummary, gridStatuses, type GridMode } from './gridStrategy'
 import { mergeTargetRows } from './merge'
 import { validateBackup } from './backup'
+import { preserveReassignedHedges } from './sellFirst'
 import { buildBuySuggestions } from './suggestions'
-import type { RawRecord, RebuyExecution } from './types'
+import type { HedgeLink, RawRecord, RebuyExecution } from './types'
 
 const stock = { id: 'stock:T', name: 'T', intervalCents: 57, priceLimitType: 'main_10' as const }
 const row = (sourceRow: number, patch: Partial<RawRecord>): RawRecord => ({ sourceRow, stockName: 'T',
@@ -20,6 +21,27 @@ const exec = (qty = 500): RebuyExecution => ({ id:'e1', orderId:'rb:sell:3',sell
 const balanced = (l: ReturnType<typeof buildLedger>) => expect(l.checks.filter(c => !c.ok)).toEqual([])
 
 describe('连续拆档与双模式', () => {
+  it('释放高位时保留多笔旧卖单的原分配，新卖出仍可用释放股数', () => {
+    const sell = (id: number, price: number) => row(id, { buyDateSerial: null, buyPriceCents: null, buyQtyRaw: null,
+      sellDateSerial: 46000 + id, targetPriceCents: price, soldQty: 100, earlyBuyPriceCents: price - 30 })
+    const records = [row(2, { buyPriceCents: 1200, buyQtyRaw: 100 }), row(3, { buyPriceCents: 1100, buyQtyRaw: 100 }),
+      sell(4, 900), sell(5, 910), sell(6, 1150)]
+    const marker = baseTMarker('stepT', 4, 900, 870, 1)
+    const make = (preservedHedges: HedgeLink[], input = records) => buildLedger(input, [stock], {
+      extraTargets: [{ ...marker, strategy: { ...marker.strategy!, preservedHedges } }],
+    })
+    const allocations = (ledger: ReturnType<typeof buildLedger>) => ledger.effectiveHedges.map(h => [h.sellRow, h.items.map(item => item.row)])
+    const before = buildLedger(records, [stock])
+    expect(allocations(before)).toEqual([[4, [2]], [5, [3]]])
+    expect(allocations(make([]))).toEqual([[5, [2]]])
+    expect(allocations(make([before.effectiveHedges[1]]))).toEqual([[5, [3]], [6, [2]]])
+    const preserved = preserveReassignedHedges(before.effectiveHedges, 4, links => make(links).effectiveHedges)
+    expect(preserved.map(h => [h.sellRow, h.items])).toEqual([[5, [{ row: 3, qty: 100 }]], [6, []]])
+    expect(allocations(make(preserved))).toEqual([[5, [3]]])
+    expect(allocations(make(preserved, records.map(r => r.sourceRow === 4 ? { ...r, deletedAt: 1 } : r)))).toEqual([[5, [3]]])
+    expect(allocations(make(preserved, [...records, sell(7, 1000)]))).toEqual([[5, [3]], [7, [2]]])
+  })
+
   it('普通先卖后买默认低位回本并自动关联最高剩余高位，原记录不改', () => {
     const root = row(3,{buyPriceCents:null,buyQtyRaw:null,buyDateSerial:null,soldQty:500,sellDateSerial:46001,targetPriceCents:700,earlyBuyPriceCents:500})
     const records = [...base,row(4,{buyPriceCents:1100,buyQtyRaw:500}),root], original = JSON.stringify(records)

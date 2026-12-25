@@ -217,6 +217,8 @@ export interface ExtraTarget {
     groupId: string
     inputSignature?: string
     sellRow?: number
+    /** 切换模式释放高位时，只记录会被重新分配的其他卖单原有的自动挂钩。 */
+    preservedHedges?: HedgeLink[]
   }
 }
 

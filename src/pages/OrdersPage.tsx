@@ -96,33 +96,6 @@ function OrderHeading({ title, color, rows, amountLabel, amountTestId }: {
   )
 }
 
-type PlanAmountRow = {
-  priceCents: number
-  qty: number
-  amountCents: number
-  originalQty?: number
-  originalAmountCents?: number
-}
-
-/** 只展示改单前后同口径的量、均价和金额；缺原推荐时保持静默。 */
-function planChangeText(row: PlanAmountRow, edited: boolean): string | null {
-  if (!edited || row.originalQty === undefined || row.originalQty <= 0 || row.originalAmountCents === undefined) {
-    return null
-  }
-  if (row.originalQty === row.qty && row.originalAmountCents === row.amountCents) return null
-  const originalAverage = Math.round(row.originalAmountCents / row.originalQty)
-  return `改单前 原均价 ${price(originalAverage)} × ${qty(row.originalQty)} 股 / ${money(row.originalAmountCents)} → 现 ${price(row.priceCents)} × ${qty(row.qty)} 股 / ${money(row.amountCents)}`
-}
-
-function OrderFacts({ change, changeTestId }: { change: string | null; changeTestId: string }) {
-  if (!change) return null
-  return (
-    <div className="order-facts tiny muted">
-      <span className="num order-change" data-testid={changeTestId}>{change}</span>
-    </div>
-  )
-}
-
 export interface OrdersViewPosition {
   y: number
   openDisclosures: string[]
@@ -315,7 +288,6 @@ export function OrdersPage({
   const { today: mustToday, outside: mustOut, excluded: mustExcluded } = selectBuyWindow(mustBuy, buyWindow)
   const { today: bonusToday, outside: bonusOut, excluded: bonusExcluded } = selectBuyWindow(bonus, buyWindow)
   const excludedBuyPlans = [...mustExcluded, ...bonusExcluded].filter(r => r.edited)
-  const buyGroup = (r: BuySuggestion) => mustBuy.includes(r) ? '应该买入' : '锦上添花'
   const excludedReason = buyWindow.referenceCents === null ? '' : `计划买价须低于最低持仓成本 ${price(buyWindow.referenceCents)} 元`
   const buyRangeText = buyWindow.todayRange
     ? `普通网格买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
@@ -447,16 +419,9 @@ export function OrdersPage({
     // 撞价合并后使用整行现价现量，成员价量仍按原身份分配保存。
     const merged = (r.members?.length ?? 0) > 1
     openPlan({
-      kind: 'buy', refId: r.key, title: `买入 · ${r.stockName}`, group: buyGroup(r),
+      kind: 'buy', refId: r.key, title: `买入 · ${r.stockName}`,
       suggestPrice: r.priceCents, suggestQty: r.qty, members: r.members, planRefs: r.planRefs,
       excluded: excludedBuyPlans.includes(r),
-      sources: r.sources.map(s => {
-        const split = s.kind === 'order' && buySplits.find(b => b.orderId === s.id && b.key === s.splitKey)
-        const next = s.kind === 'next' && nextRound.find(n => n.key === s.id)
-        const origin = split ? split.originalPriceCents ?? split.priceCents : next ? next.priceCents : null
-        const label = s.kind === 'next' ? '下一轮' : s.sellFirst ? '先卖后买' : '再买'
-        return `${recordNoLabel(s.row, recordNo)} · ${label}${origin != null ? ` · 原价 ${price(origin)}` : ''} · ${qty(s.qty)} 股`
-      }),
     }, merged ? null : plan?.priceCents, merged ? null : plan?.qty)
   }
   const buySuggestionLine = (r: BuySuggestion) => {
@@ -486,21 +451,7 @@ export function OrdersPage({
       >
         <div className="order-main">
           <strong className="left t1 num">买 {price(r.priceCents)} × {qty(r.qty)}</strong>
-          <div className="tag-row">
-            {r.edited && <Tag size="small" variant="soft" color="purple">已改单</Tag>}
-            {r.strategyMode
-              ? <Tag size="small" variant="soft">{GRID_MODE_LABEL[r.strategyMode]}</Tag>
-              : r.sellFirst && <Tag size="small" variant="soft" color="app-teal" data-testid="suggestion-sell-first">先卖后买</Tag>}
-            {!r.sellFirst && (nextOnly
-              ? <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-next-round">下一轮</Tag>
-              : <Tag size="small" variant="soft" color="app-blue" data-testid="suggestion-p-rebuy">再买</Tag>)}
-            {(r.rewardQty ?? 0) > 0 && <span className="tiny" data-testid="suggestion-profit-reward">含奖励 {qty(r.rewardQty)} 股</span>}
-          </div>
         </div>
-        <OrderFacts
-          change={planChangeText(r, Boolean(r.edited))}
-          changeTestId="buy-plan-change"
-        />
         {r.legacyPlanConflict && <Tag size="small" color="app-orange">旧改单身份有歧义，请分别重设</Tag>}
         <div className="acts">
           <SourceDetails link={link} goTrades={goTrades} compact />
@@ -533,8 +484,9 @@ export function OrdersPage({
                   {recordNoLabel(v.row, recordNo)}
                 </Button>
                 {v.kind === 'next' ? '下一轮' : v.sellFirst ? '先卖后买' : '待回补'}
-                {r.mixedStrategy && v.kind === 'order' && v.strategyMode && ` · ${GRID_MODE_LABEL[v.strategyMode]}`}
+                {v.kind === 'order' && v.strategyMode && ` · ${GRID_MODE_LABEL[v.strategyMode]}`}
                 {split > 0 && ` 第 ${split} 档`} · {qty(v.qty)} 股
+                {!!v.rewardQty && ` · 含奖励 ${qty(v.rewardQty)} 股`}
               </div>
             )
           })}
@@ -600,15 +552,7 @@ export function OrdersPage({
       >
         <div className="order-main">
           <strong className="left t1 num">卖 {price(r.priceCents)} × {qty(r.qty)}</strong>
-          {r.planPriceCents != null && <span className="tiny muted">已改单</span>}
-          <strong className={`order-profit num ${tone(r.expectProfitCents)}`}>
-            预期 {signedMoney(r.expectProfitCents)}
-          </strong>
         </div>
-        <OrderFacts
-          change={planChangeText(r, r.planPriceCents != null)}
-          changeTestId="sell-plan-change"
-        />
         <div className="acts">
           <SourceDetails link={link} goTrades={goTrades} compact />
           <Button
@@ -616,9 +560,8 @@ export function OrdersPage({
             data-action="sell-plan"
             onClick={stopWith(() =>
               openPlan({
-                kind: 'sell', refId: r.key, title: `卖出 · ${r.targets[0].stockName}`, group: '应该卖出',
-                suggestPrice: r.priceCents, suggestQty: r.qty, planRefs: r.planRefs,
-                sources: r.targets.map(t => `${lotLabel(t.lotId, recordNo)} · 原目标 ${price(t.priceCents)} · ${qty(t.qty)} 股`),
+                kind: 'sell', refId: r.planMembers[0].key, title: `卖出 · ${r.targets[0].stockName}`,
+                suggestPrice: r.priceCents, suggestQty: r.qty, planRefs: r.planRefs, members: r.planMembers,
               }, r.planPriceCents, r.planQty ?? (r.merged ? r.qty : null)),
             )}
           >
@@ -628,6 +571,7 @@ export function OrdersPage({
         </div>
         <details className="order-details tiny muted" data-testid={r.merged ? 'sell-merge-members' : undefined} data-order-disclosure={`sell:${r.key}`}>
           <summary>{r.targets.length} 笔明细</summary>
+          <div className={`order-profit num ${tone(r.expectProfitCents)}`}>预期 {signedMoney(r.expectProfitCents)}</div>
           {r.targets.map(t => {
             const lot = view.lots.find(l => l.id === t.lotId)
             return (
@@ -645,8 +589,6 @@ export function OrdersPage({
 
   // 记成交
   type PlanDraft = {
-    group: string
-    sources: string[]
     excluded?: boolean
     kind: 'buy' | 'sell'
     refId: string
@@ -654,7 +596,7 @@ export function OrdersPage({
     suggestPrice: number
     suggestQty: number
     /** V9.55：这条推荐是改单撞价合并出来的，改单/清除要按份写回（见 savePlan） */
-    members?: { key: string; qty: number }[]
+    members?: { key: string; qty: number; availableQty?: number }[]
     /** V9.55：卖单行读过的计划身份（含改价后追下去的那串），清除时要一起删 */
     planRefs?: string[]
   }
@@ -689,22 +631,15 @@ export function OrdersPage({
       if (p === null || p <= 0) throw new Error('计划价不合法')
       if (!Number.isInteger(q) || q <= 0) throw new Error('计划量要填正整数')
       const members = planRef.members && planRef.members.length > 1 ? planRef.members : null
-      if (!members) {
-        await savePlans(planRef.kind, [{ key: planRef.refId, priceCents: p, qty: q }], planRef.planRefs)
-      } else {
-        /**
-         * V9.55：合并行要**按份写回**——每条原来的身份各挂一份计划价（同价），数量按各自份额
-         * 分配、合计正好等于填的计划量。否则只有半边动：改完价合并行又会被拆回两行。
-         * 每份至少 1 股（`setPlan` 不收 0），所以计划量比来源条数还小时按条数兜底。
-         */
-        await savePlans(planRef.kind, allocatePlan(members, q).map(m => ({ ...m, priceCents: p })), planRef.planRefs)
-      }
+      const availableQty = planRef.kind === 'sell' ? planRef.members?.[0]?.availableQty : undefined
+      if (!members && availableQty !== undefined && q > availableQty) throw new Error(`计划量最多 ${qty(availableQty)} 股`)
+      const allocated = members ? allocatePlan(q > planRef.suggestQty
+        ? members.map(member => ({ key: member.key, qty: member.availableQty ?? member.qty }))
+        : members, q) : [{ key: planRef.refId, qty: q }]
+      await savePlans(planRef.kind, allocated.map(member => ({ ...member, priceCents: p })),
+        planRef.kind === 'buy' ? planRef.planRefs : undefined)
       setPlanRef(null)
-      notificationOpen({
-        message: '已改单',
-        description: members ? `合并的 ${members.length} 条来源一起改，合计 ${q} 股` : '只改这一条推荐的显示与记成交默认值，来源没动',
-        type: 'success',
-      })
+      notificationOpen({ message: '已更新挂单', type: 'success' })
     } catch (e) {
       notificationOpen({ message: '保存失败', description: e instanceof Error ? e.message : String(e), type: 'error' })
     }
@@ -810,7 +745,7 @@ export function OrdersPage({
       if (outBuys.length) parts.push(`买 ${outBuys.length} 档`)
       if (parts.length) lines.push(`【区间外 · 今日无法成交】${parts.join(' / ')}`)
     } else {
-      lines.push('（未确认涨跌停区间，暂不推荐卖单与买单）')
+      lines.push('（未确认昨收，清单未按涨跌停区间筛选）')
     }
     void navigator.clipboard?.writeText(lines.filter(Boolean).join('\n'))
     notificationOpen({ message: '清单已复制', type: 'success' })
@@ -1099,10 +1034,7 @@ export function OrdersPage({
             <p className="tiny muted">{excludedReason}。{buyRangeText}。</p>
             {excludedBuyPlans.map(r => (
               <div key={r.key} className="line">
-                <div className="left">
-                  <strong className="t1 num">买入 {r.stockName} {price(r.priceCents)} × {qty(r.qty)} 股</strong>
-                  <div className="t2">{buyGroup(r)} · {r.sources.length} 笔来源</div>
-                </div>
+                <strong className="left t1 num">买入 {r.stockName} {price(r.priceCents)} × {qty(r.qty)} 股</strong>
                 <Button size="small" data-action="excluded-buy-plan" onClick={() => editBuyPlan(r)}>调整买单</Button>
               </div>
             ))}
@@ -1252,25 +1184,22 @@ export function OrdersPage({
       >
         {planRef && (
           <div className="stack tight" onKeyDown={enterSubmit(() => void savePlan())}>
-            <div className="hint-block" data-testid="plan-context" style={{ margin: 0 }}>
-              <strong>{planRef.group} · {planRef.kind === 'buy' ? '买入' : '卖出'} {price(planRef.suggestPrice)} × {qty(planRef.suggestQty)} 股</strong>
-              {planRef.excluded && <div>未纳入推荐，{excludedReason}。{buyRangeText}。</div>}
-              {planRef.sources.map((source, index) => <div className="tiny" key={index}>{source}</div>)}
-              {planRef.members && planRef.members.length > 1 && <div>合并改单将按各来源份额分配数量。</div>}
-            </div>
+            {planRef.excluded && <p className="tiny muted" data-testid="plan-excluded-reason" style={{ margin: 0 }}>
+              未纳入推荐，{excludedReason}。{buyRangeText}。
+            </p>}
             <div className="form-grid">
               <label>
-                <span>计划价</span>
-                <Input value={planPrice} placeholder={centsToYuan(planRef.suggestPrice)} onChange={(e) => setPlanPrice(e.target.value)} data-field="planPrice" />
+                <span>{planRef.kind === 'buy' ? '买入价（元）' : '卖出价（元）'}</span>
+                <Input inputMode="decimal" value={planPrice} placeholder={centsToYuan(planRef.suggestPrice)} onChange={(e) => setPlanPrice(e.target.value)} data-field="planPrice" />
               </label>
               <label>
-                <span>计划量（股）</span>
-                <Input value={planQty} placeholder={String(planRef.suggestQty)} onChange={(e) => setPlanQty(e.target.value)} data-field="planQty" />
+                <span>数量（股）</span>
+                <Input inputMode="numeric" value={planQty} placeholder={String(planRef.suggestQty)} onChange={(e) => setPlanQty(e.target.value)} data-field="planQty" />
               </label>
             </div>
-            <p className="tiny muted" style={{ margin: 0 }}>留空沿用框内价量。保存只更新挂单计划，不登记成交。</p>
             <Button
               size="small"
+              data-action="clear-order-plan"
               onClick={() => {
                 if (!planRef) return
                 /**
@@ -1278,9 +1207,10 @@ export function OrdersPage({
                  * 卖单行则要把「改价追下去的那串计划」一起清掉——行 key 是当前价派生的，
                  * 只删当前 key 根本删不到东西（按钮点了没反应）。
                  */
-                const refs = new Set<string>([planRef.refId])
-                if (planRef.members && planRef.members.length > 1) for (const m of planRef.members) refs.add(m.key)
-                for (const ref of planRef.planRefs ?? []) refs.add(ref)
+                const refs = new Set(planRef.planRefs)
+                if (planRef.members && planRef.members.length > 1) {
+                  for (const member of planRef.members) refs.add(member.key)
+                } else refs.add(planRef.refId)
                 void savePlans(planRef.kind, [], [...refs]).then(() => {
                   setPlanRef(null)
                   notificationOpen({ message: '已恢复建议价量', type: 'info' })

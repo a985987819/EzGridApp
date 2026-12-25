@@ -493,9 +493,6 @@ button { font-family: inherit; }
 .order-profit { margin-left: auto; font-size: 15px; font-weight: 700; }
 .order-heading .sec-head { margin-bottom: 4px; }
 .order-head-total { margin-bottom: 8px; font-size: 13px; font-weight: 700; }
-.order-facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 4px; line-height: 1.35; }
-.order-facts > span { min-width: 0; overflow-wrap: anywhere; }
-.order-facts .order-change { flex-basis: 100%; }
 .order-guidance {
   display: flex;
   flex-wrap: wrap;

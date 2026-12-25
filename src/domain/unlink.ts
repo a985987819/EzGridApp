@@ -5,6 +5,7 @@
  *   hedges.sellRow / hedges.items[].row    先卖后买挂钩（会计输入，会改变敞口与盈利）
  *   buyTargets.sellRow                     卖单拆多笔买入（决定挂单价与量）
  *   extraTargets.lotId = lot:<行号>         批次拆多目标（先占待卖额度）
+ *   extraTargets.strategy.preservedHedges  切换碎步T时保留的其他卖单分配
  *   merges.rows[]                          同价买单合并（挂单页合并显示）
  *   chainLinks.anchorRow / memberRows[]    回本链归属（锚点与成员）
  *   plans.refId = target:lot:<行号> / rb:sell:<行号>   改单（计划价量）
@@ -16,7 +17,7 @@
  * 纯函数（不碰 IO），由 `store/useApp` 在事务里落库；挂单/概览/回本链都是派生，
  * 清完之后下一次 buildLedger 自然就对了。
  */
-import type { ExtraBuyTarget, ExtraTarget, HedgeLink, LotMergeLink, RepairChainLink, TradePlan } from './types'
+import type { ExtraBuyTarget, ExtraTarget, HedgeLink, LotMergeLink, RawRecord, RepairChainLink, TradePlan } from './types'
 
 export interface RowLinkTables {
   hedges: readonly HedgeLink[]
@@ -55,6 +56,40 @@ function rowOfPlanRef(refId: string): number | null {
   return null
 }
 
+/** 只清理受影响的自动分配，保留模式本身和用户手动设置的挂钩。 */
+function prunePreservedHedges(target: ExtraTarget, rows: ReadonlySet<number>, reason: 'rollback' | 'edit'): ExtraTarget {
+  const old = target.strategy?.preservedHedges
+  if (!old?.length) return target
+  const remaining: HedgeLink[] = []
+  for (const link of old) {
+    if (rows.has(link.sellRow)) continue
+    const items = link.items.filter(item => !rows.has(item.row))
+    if (items.length === link.items.length) remaining.push(link)
+    // 回滚后不让其他高位替补已删除的批次。更正成交则按新事实重新自动分配。
+    else if (reason === 'rollback') remaining.push({ ...link, items })
+  }
+  if (remaining.length === old.length && remaining.every((link, i) => link === old[i])) return target
+  const strategy = { ...target.strategy! }
+  if (remaining.length) strategy.preservedHedges = remaining
+  else delete strategy.preservedHedges
+  return { ...target, strategy }
+}
+
+/** 只在更正实际成交条件时重算自动挂钩，单改回补计划不影响历史归属。 */
+export function updatedHedgeMarkers(targets: readonly ExtraTarget[], edits: readonly { from: RawRecord; to: RawRecord }[]): ExtraTarget[] {
+  const changed = new Set<number>()
+  for (const { from, to } of edits) {
+    if (from.stockName !== to.stockName || from.soldQty !== to.soldQty || from.sellDateSerial !== to.sellDateSerial ||
+      (from.targetPriceCents !== to.targetPriceCents && (to.soldQty ?? 0) > 0) || from.buyDateSerial !== to.buyDateSerial ||
+      from.buyPriceCents !== to.buyPriceCents || from.buyQtyRaw !== to.buyQtyRaw) changed.add(from.sourceRow)
+  }
+  if (!changed.size) return []
+  return targets.flatMap(target => {
+    const next = prunePreservedHedges(target, changed, 'edit')
+    return next === target ? [] : [next]
+  })
+}
+
 export function cleanupRowLinks(rows: ReadonlySet<number>, tables: RowLinkTables): RowLinkCleanup {
   const changed: Record<keyof RowLinkTables, number> = {
     hedges: 0,
@@ -91,13 +126,17 @@ export function cleanupRowLinks(rows: ReadonlySet<number>, tables: RowLinkTables
     return false
   })
 
-  const extraTargets = tables.extraTargets.filter((t) => {
-    if (t.strategy?.sellRow !== undefined && rows.has(t.strategy.sellRow)) { changed.extraTargets += 1; return false }
+  const extraTargets: ExtraTarget[] = []
+  for (const t of tables.extraTargets) {
     const row = rowOfLotId(t.lotId)
-    if (row === null || !rows.has(row)) return true
-    changed.extraTargets += 1
-    return false
-  })
+    if ((t.strategy?.sellRow !== undefined && rows.has(t.strategy.sellRow)) || (row !== null && rows.has(row))) {
+      changed.extraTargets += 1
+      continue
+    }
+    const next = prunePreservedHedges(t, rows, 'rollback')
+    if (next !== t) changed.extraTargets += 1
+    extraTargets.push(next)
+  }
 
   const merges: LotMergeLink[] = []
   for (const m of tables.merges) {

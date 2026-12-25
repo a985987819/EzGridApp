@@ -569,7 +569,9 @@ export function buildRepairChains(opts: {
   )
   for (const s of sells) if (s.sellBeforeBuy && s.hedgedFromSellRow === undefined) possibleAnchors.add(s.sourceRow)
   const memberAnchors = new Set<number>()
-  for (const link of links) for (const row of link.memberRows) if (row !== link.anchorRow) memberAnchors.add(row)
+  for (const link of links) if (possibleAnchors.has(link.anchorRow)) {
+    for (const row of link.memberRows) if (row !== link.anchorRow) memberAnchors.add(row)
+  }
   for (const l of links) {
     if (!possibleAnchors.has(l.anchorRow)) continue
     if (memberAnchors.has(l.anchorRow)) continue

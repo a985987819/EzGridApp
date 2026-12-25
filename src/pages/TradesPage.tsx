@@ -609,7 +609,9 @@ export function TradesPage({ urlQuery }: { urlQuery: TradesQuery }) {
   async function switchSellMode(mode: SellFirstMode) {
     if (current === null || modeBusy || currentSellMode === mode) return
     if (currentSellMode === 'repair' && !window.confirm(
-      '将这笔卖出切换为' + GRID_MODE_LABEL[mode] + '？这笔将退出回本链，原链进度会重算，切换后不能切回。只改买入目标可直接点「拆分」。',
+      mode === 'stepT'
+        ? '切换为碎步T？将解除这笔卖单的全部高位关联，退出回本链。保留实际成交和买入目标，重算原链进度和显示盈亏。切换后不能切回回本链。'
+        : '将这笔卖出切换为' + GRID_MODE_LABEL[mode] + '？这笔将退出回本链，原链进度会重算，切换后不能切回。只改买入目标可直接点「拆分」。',
     )) return
     setModeBusy(true)
     try {

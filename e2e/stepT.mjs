@@ -107,7 +107,7 @@ try {
   await until(el('[data-testid=must-buy-card] .pending-buy[data-price="791"]'))
   await check('挂单显示7.91目标，不被7.71最低持仓成本隐藏，未重复显示额外金额进度', `(() => {
     const pending = document.querySelector('[data-testid=must-buy-card] .pending-buy[data-price="791"]')
-    return pending.textContent.includes('碎步T') && pending.textContent.includes('7.91 × 2,000') &&
+    return pending.querySelector('details')?.textContent.includes('碎步T') && pending.textContent.includes('7.91 × 2,000') &&
       ![...document.querySelectorAll('.pending-buy,.pending-sell')].some(r => /预计卖出|预计所需|累计尚欠|本次计划|批次累计/.test(r.textContent))
   })()`)
   await click('button[data-nav=trades]')
@@ -178,35 +178,196 @@ try {
   await js('window.confirm = () => true')
   await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
   await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT"')
-  await check('确认后仅切换所选单，保留原卖价、原关联批次和此前其他成交', `testApp.records.find(r=>r.sourceRow===oldRow).targetPriceCents === 808 &&
-    testApp.extraTargets.some(t=>t.id==='grid-mode:'+oldRow && t.lotId==='lot:100002' && t.strategy.nextSellPriceCents===1057) &&
+  await check('旧单切碎步T保留原卖价并解除高位关联，恢复目标取本次卖价', `testApp.records.find(r=>r.sourceRow===oldRow).targetPriceCents === 808 &&
+    testApp.extraTargets.some(t=>t.id==='grid-mode:'+oldRow && t.lotId==='lot:'+oldRow && t.strategy.variant==='stepT' && t.strategy.nextSellPriceCents===808) &&
+    !testApp.ledger.effectiveHedges.some(h=>h.sellRow===oldRow) && !testApp.hedges.some(h=>h.sellRow===oldRow) &&
     order().remainingQty===1900 && testApp.executions.length===1 && testApp.ledger.checks.every(c=>c.ok)`)
   await click(close)
   await pause(350)
-  await js(`
-    await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'11',qty:'150',date:'2026-12-21',targetPrice:'11.57'})
-    await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'12',qty:'150',date:'2026-12-21',targetPrice:'12.57'})
-    window.chainRow = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'柳工',price:'8.10',qty:'300',date:'2026-12-24',rebuyPrice:'7.53'})
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js('await testApp.resetAll()')
+  const caseRows = await js(`
+    const baseTHighRow = await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'10',qty:'200',date:'2026-12-22',targetPrice:'10.57'})
+    const baseTRow = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'柳工',price:'8.08',qty:'200',date:'2026-12-23',rebuyPrice:'7.51'})
+    const highRow1 = await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'11',qty:'150',date:'2026-12-21',targetPrice:'11.57'})
+    const highRow2 = await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'12',qty:'150',date:'2026-12-21',targetPrice:'12.57'})
+    const chainRow = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'柳工',price:'8.10',qty:'300',date:'2026-12-24',rebuyPrice:'7.53'})
+    await testApp.setHedgeLink(baseTRow, [{row:baseTHighRow,qty:200}])
+    await testApp.setHedgeLink(chainRow, [{row:highRow1,qty:150},{row:highRow2,qty:150}])
+    return {baseTRow,baseTHighRow,chainRow,highRow1,highRow2}
+  `)
+  const probeChain = () => js(`
+    Object.assign(window, ${JSON.stringify(caseRows)})
     window.chainOrder = () => testApp.ledger.orders.find(o=>o.sourceRow===chainRow)
     window.chainHedge = () => testApp.ledger.effectiveHedges.find(h=>h.sellRow===chainRow)
+    window.highLotsHave = qty => [highRow1,highRow2].every(row => testApp.ledger.lots.find(lot=>lot.id==='lot:'+row)?.remainingQty===qty)
+    window.baseHedgeKept = () => testApp.ledger.effectiveHedges.some(h=>h.sellRow===baseTRow && h.items.length===1 && h.items[0].row===baseTHighRow && h.items[0].qty===200)
   `)
-  await until('chainHedge()?.items.length === 2')
+  await probeChain()
+  await until('baseHedgeKept() && chainHedge()?.items.length === 2 && highLotsHave(0)')
+  await click('.trade-item[data-row="'+await evaluate('baseTRow')+'"]')
+  await until(el('[data-testid=sell-mode-switch]'))
+  await js('window.confirm = () => true')
+  await click('[data-testid=sell-mode-switch] [data-mode=baseT]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "baseT"')
+  await check('单批完整关联切底仓做T保留原高位 lotId 与下一轮售价', `testApp.extraTargets.some(t=>t.id==='grid-mode:'+baseTRow && t.lotId==='lot:'+baseTHighRow && !t.strategy.variant && t.strategy.nextSellPriceCents===1057) &&
+    baseHedgeKept() &&
+    testApp.records.find(r=>r.sourceRow===baseTRow).targetPriceCents===808 && testApp.ledger.checks.every(c=>c.ok)`)
+  await click(close)
+  await pause(350)
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js('await testApp.recordRebuy(chainOrder(),100,784,0,undefined,undefined,undefined,"2026-12-24")')
+  await until('chainOrder().remainingQty===200 && testApp.executions.length===1')
+  await js('await testApp.saveRebuyTarget(testApp.ledger.buySplits.find(split=>split.sourceRow===chainRow),{priceCents:791,qty:200})')
+  await until('testApp.buyTargets.length===1 && chainHedge()?.items.length===2')
   await click('.trade-item[data-row="'+await evaluate('chainRow')+'"]')
   await until(el('[data-testid=sell-mode-switch]'))
+  await js('window.confirm = message => { window.warning = message; return false }')
   await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
-  await check('关联多批高位时拒绝单笔切模式，两个来源都保留', 'chainOrder().strategyMode==="repair" && chainHedge().items.length===2 && !testApp.extraTargets.some(t=>t.strategy?.sellRow===chainRow)')
-  await input('target-buy-price','7.87')
-  await click(saveTarget)
-  await until('testApp.buyTargets.some(t=>t.sellRow===chainRow && t.priceCents===787 && t.qty===300)')
-  await check('不切换旧回本链也能按目标价拆分，不计入真实买回', 'chainOrder().remainingQty === 300 && chainHedge().items.length===2 && testApp.executions.length===1')
-  await click(deal)
-  await check('原回本链成交也按所选档自动带入价量',     `field('split-exec-price') === '7.87' && field('split-exec-qty') === '300'`)
-  await input('split-exec-date','2026-12-24')
-  await input('split-exec-qty','70')
-  await input('split-exec-price','7.86')
-  await click('[data-action=split-exec-save]')
-  await until('chainOrder()?.remainingQty === 230')
-  await check('旧回本链只冲减70股，剩余230股保留7.87，不改变回本模式', `chainOrder().strategyMode==='repair' && field('target-buy-qty')==='230' && field('target-buy-price')==='7.87' && chainHedge().items.length===2 && testApp.executions.some(e=>e.orderId===chainOrder().id && e.qty===70 && e.priceCents===786)`)
+  await check('关联两批高位时取消切换确认，旧链与两批关联保持原样', `window.warning.includes('解除') && window.warning.includes('回本链') && chainOrder().strategyMode==='repair' &&
+    chainHedge().items.length===2 && !testApp.extraTargets.some(t=>t.strategy?.sellRow===chainRow)`)
+  await js('window.confirm = () => true')
+  await click('[data-testid=sell-mode-switch] [data-mode=baseT]')
+  await until('document.body.textContent.includes("可选择碎步T")')
+  await check('多批关联仍拦截底仓做T，保留回本链并可改选碎步T', `chainOrder()?.strategyMode === 'repair' && chainHedge()?.items.length === 2 &&
+    chainOrder().remainingQty === 200 && !testApp.extraTargets.some(t => t.strategy?.sellRow === chainRow) &&
+    ${el('[data-testid=sell-mode-switch]')}.dataset.mode === 'repair' && !${el('[data-testid=sell-mode-switch] [data-mode=stepT]')}.disabled`)
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT"')
+  await check('确认后切碎步T解除全部高位关联，恢复两批可卖量且另笔底仓关联保留', `chainOrder().strategyMode==='stepT' && !chainHedge() &&
+    !testApp.hedges.some(h=>h.sellRow===chainRow) && highLotsHave(150) && baseHedgeKept()`)
+  await check('切换只改模式，不删改原卖价金额、回补成交、回执与买回目标', `testApp.records.find(r=>r.sourceRow===chainRow).targetPriceCents===810 &&
+    testApp.records.find(r=>r.sourceRow===chainRow).soldQty===300 && testApp.bookingReceipts.some(r=>r.recordRows.includes(chainRow) && r.qty===300 && r.priceCents===810) &&
+    testApp.extraTargets.some(t=>t.id==='grid-mode:'+chainRow && t.lotId==='lot:'+chainRow && t.strategy.variant==='stepT' && t.strategy.nextSellPriceCents===810) &&
+    testApp.executions.length===1 && testApp.executions[0].sellExecId==='sell:'+chainRow && testApp.executions[0].qty===100 && testApp.executions[0].priceCents===784 &&
+    chainOrder().remainingQty===200 && testApp.buyTargets.some(t=>t.sellRow===chainRow && t.priceCents===791 && t.qty===200) && testApp.ledger.checks.every(c=>c.ok)`)
+  await click(close)
+  await pause(350)
+  await send('Page.reload', { ignoreCache:true })
+  await pause(500)
+  await probe()
+  await probeChain()
+  await until('chainOrder()?.strategyMode === "stepT"')
+  await check('刷新后仍是碎步T，不会自动重新挂回两批高位', `chainOrder().strategyMode==='stepT' && !chainHedge() &&
+    highLotsHave(150) && baseHedgeKept() && testApp.ledger.buySplits.some(split=>split.sourceRow===chainRow && split.priceCents===791 && split.qty===200) && testApp.ledger.checks.every(c=>c.ok)`)
+  await js(`
+    window.manualAnchor = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'柳工',price:'8.20',qty:'100',date:'2026-12-24',rebuyPrice:'7.63'})
+    window.manualMember = await testApp.addManualRecord({kind:'buy',stockName:'柳工',price:'6',qty:'100',date:'2026-12-24',targetPrice:'8.20'})
+    await testApp.setChainMembers(manualAnchor, [manualMember])
+  `)
+  await until('testApp.chainLinks.some(l => l.anchorRow === manualAnchor && l.memberRows.includes(manualMember))')
+  await click('.trade-item[data-row="'+await evaluate('manualAnchor')+'"]')
+  await until(el('[data-testid=sell-mode-switch]'))
+  await js('window.confirm = () => true')
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT"')
+  await check('链锚点切碎步T后人工链归属消失，锚点与成员原交易完好', `!testApp.chainLinks.some(l => l.anchorRow === manualAnchor || l.memberRows.includes(manualAnchor)) &&
+    testApp.records.find(r=>r.sourceRow===manualAnchor).targetPriceCents===820 && testApp.records.find(r=>r.sourceRow===manualMember).buyPriceCents===600 &&
+    testApp.extraTargets.some(t=>t.id==='grid-mode:'+manualAnchor && t.lotId==='lot:'+manualAnchor && t.strategy.variant==='stepT') &&
+    !testApp.ledger.effectiveHedges.some(h=>h.sellRow===manualAnchor) && baseHedgeKept() && !chainHedge() && testApp.ledger.checks.every(c=>c.ok)`)
+  await click(close)
+  await pause(350)
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js(`
+    window.memberAnchor = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'三一重工',price:'16',qty:'100',date:'2026-12-24',rebuyPrice:'14.93'})
+    window.partialHigh = await testApp.addManualRecord({kind:'buy',stockName:'三一重工',price:'12.75',qty:'75',date:'2026-12-22'})
+    window.partialMember = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'三一重工',price:'9.30',qty:'150',date:'2026-12-24',rebuyPrice:'8.23'}, {anchorRow:memberAnchor})
+    window.keptMember = await testApp.addManualRecord({kind:'buy',stockName:'三一重工',price:'6.40',qty:'50',date:'2026-12-24'}, {anchorRow:memberAnchor})
+    await testApp.setHedgeLink(partialMember, [{row:partialHigh,qty:75}])
+    window.memberLink = () => testApp.chainLinks.find(l => l.anchorRow === memberAnchor)
+    window.memberChain = () => testApp.ledger.repairChains.find(c => c.anchorRow === memberAnchor)
+    window.partialHedge = () => testApp.ledger.effectiveHedges.find(h => h.sellRow === partialMember)
+    window.partialLot = () => testApp.ledger.lots.find(l => l.id === 'lot:'+partialHigh)
+    window.partialOrder = () => testApp.ledger.orders.find(o => o.sourceRow === partialMember)
+  `)
+  await until('partialHedge()?.items[0].qty === 75 && memberLink()?.memberRows.length === 2')
+  await check('切换前只挂高位75股，150股卖单和另一买入均在原链成员中', `partialHedge().items.length === 1 && partialHedge().items[0].row === partialHigh &&
+    partialLot().remainingQty === 0 && partialOrder().remainingQty === 150 && memberLink().memberRows.includes(partialMember) && memberLink().memberRows.includes(keptMember) && memberChain()?.holdingQty === 50`)
+  await click('.trade-item[data-row="'+await evaluate('partialMember')+'"]')
+  await until(el('[data-testid=sell-mode-switch]'))
+  await click('[data-testid=sell-mode-switch] [data-mode=baseT]')
+  await until('document.body.textContent.includes("可选择碎步T")')
+  await check('部分关联同样拦截底仓做T，保留高位75股和原链成员', `partialOrder().strategyMode === 'repair' && partialHedge()?.items[0].qty === 75 &&
+    memberLink().memberRows.includes(partialMember) && !testApp.extraTargets.some(t => t.strategy?.sellRow === partialMember) &&
+    ${el('[data-testid=sell-mode-switch]')}.dataset.mode === 'repair'`)
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until('partialOrder()?.strategyMode === "stepT" && '+el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT"')
+  await check('部分高位关联的卖单可切为碎步T，释放75股但仍待买150股', `!partialHedge() && !testApp.hedges.some(h => h.sellRow === partialMember) && partialLot().remainingQty === 75 &&
+    partialOrder().remainingQty === 150 && testApp.ledger.buySplits.some(s => s.sourceRow === partialMember && s.priceCents === 823 && s.qty === 150)`)
+  await check('切换链成员只移除本笔归属，保留锚点和另一成员的50股', `!testApp.chainLinks.some(l => l.memberRows.includes(partialMember)) &&
+    memberLink()?.memberRows.length === 1 && memberLink().memberRows[0] === keptMember && memberChain()?.holdingQty === 50 && testApp.ledger.checks.every(c => c.ok)`)
+  await click(close)
+  await pause(350)
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js(`
+    window.coveredHigh = await testApp.addManualRecord({kind:'buy',stockName:'奥佳华',price:'13.20',qty:'150',date:'2026-12-22'})
+    window.coveredRow = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'奥佳华',price:'9.20',qty:'150',date:'2026-12-23',rebuyPrice:'8.83'})
+    await testApp.setHedgeLink(coveredRow, [{row:coveredHigh,qty:150}])
+    window.coveredBuy = await testApp.addManualRecord({kind:'buy',stockName:'奥佳华',price:'8.83',qty:'40',date:'2026-12-24'})
+    window.coveredSell = () => testApp.ledger.sells.find(s => s.id === 'sell:'+coveredRow)
+    window.coveredOrder = () => testApp.ledger.orders.find(o => o.sourceRow === coveredRow)
+    window.coveredState = () => JSON.stringify({ records:testApp.records, hedges:testApp.hedges, chainLinks:testApp.chainLinks,
+      targets:testApp.extraTargets, buyTargets:testApp.buyTargets, executions:testApp.executions, receipts:testApp.bookingReceipts, history:testApp.historyOf(coveredRow) })
+  `)
+  await until('coveredSell()?.actualRebuyQty === 40 && coveredOrder()?.remainingQty === 110')
+  await check('链中独立买入抵扣40股，未登记成可单独配对的回补成交', `coveredSell().ownLotCoverQty === 0 &&
+    coveredSell().actualRebuyFills.some(f => f.sourceLotId === 'lot:'+coveredBuy && f.qty === 40) && !testApp.executions.some(e => e.sellExecId === coveredSell().id)`)
+  const coveredBefore = await evaluate('coveredState()')
+  await click('.trade-item[data-row="'+await evaluate('coveredRow')+'"]')
+  await until(el('[data-testid=sell-mode-switch]'))
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until('document.body.textContent.includes("这笔已有回本链的其他买入抵扣")')
+  await check('无法单独切换时提示原因，原成交、挂钩、目标及待买110股均保留', `coveredState() === ${JSON.stringify(coveredBefore)} && coveredOrder().strategyMode === 'repair' &&
+    coveredOrder().remainingQty === 110 && testApp.ledger.effectiveHedges.some(h => h.sellRow === coveredRow && h.items[0].row === coveredHigh && h.items[0].qty === 150) &&
+    testApp.ledger.checks.every(c => c.ok) && ${el('[data-testid=sell-mode-switch]')}.dataset.mode === 'repair'`)
+  await click(close)
+  await pause(350)
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js(`
+    const { isoToSerial } = await import('/src/domain/edit.ts')
+    const backup = JSON.parse(await testApp.exportBackup())
+    const stock = backup.stocks.find(s => s.name === '安道麦')
+    stock.intervalCents = 17
+    window.sameRow = Math.max(...backup.records.map(r => r.sourceRow)) + 1
+    backup.records.push({ sourceRow:sameRow, stockName:stock.name, buyDateSerial:isoToSerial('2026-12-24'), buyPriceCents:770, buyQtyRaw:1000,
+      qtyNeedsDerive:false, targetPriceCents:808, targetNeedsDerive:false, soldQty:2000, sellDateSerial:isoToSerial('2026-12-23'),
+      earlyBuyPriceCents:null, rawProfitCents:null, importKey:'legacy:same-row-partial', origin:'excel', batchId:null })
+    await testApp.restoreBackup(JSON.stringify(backup))
+    window.sameRecord = () => testApp.records.find(r => r.sourceRow === sameRow)
+    window.sameSell = () => testApp.ledger.sells.find(s => s.id === 'sell:'+sameRow)
+    window.sameTarget = () => testApp.ledger.buySplits.find(s => s.sourceRow === sameRow && s.qty > 0)
+  `)
+  await until('sameSell()?.ownLotCoverQty === 1000 && sameTarget()?.priceCents === 770 && sameTarget().qty === 1000')
+  const sameRecordBefore = await evaluate('JSON.stringify(sameRecord())')
+  await click('.trade-item[data-row="'+await evaluate('sameRow')+'"]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "repair"')
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT" && sameTarget()?.strategyMode === "stepT"')
+  await check('同行已买回1000股且P为空，切换保留原记录与7.70元的剩余1000股目标', `JSON.stringify(sameRecord()) === ${JSON.stringify(sameRecordBefore)} &&
+    sameRecord().earlyBuyPriceCents === null && sameSell().actualRebuyQty === 1000 && sameTarget().priceCents === 770 && sameTarget().qty === 1000 &&
+    testApp.extraTargets.some(t => t.id === 'grid-mode:'+sameRow && t.strategy.rebuyPriceCents === 770 && t.strategy.nextSellPriceCents === 808) &&
+    field('target-buy-price') === '7.70' && field('target-buy-qty') === '1000' && testApp.ledger.checks.every(c => c.ok)`)
+  await click(close)
+  await pause(350)
+  await until('document.querySelectorAll("[data-testid=sell-mode-switch]").length === 0')
+  await js(`
+    window.releasedHigh = await testApp.addManualRecord({kind:'buy',stockName:'安道麦',price:'12',qty:'100',date:'2026-12-22',targetPrice:'12.37'})
+    window.releaseSell = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'安道麦',price:'9.40',qty:'100',date:'2026-12-23',rebuyPrice:'9.23'})
+    window.otherSell = await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'安道麦',price:'9.15',qty:'200',date:'2026-12-24',rebuyPrice:'8.98'})
+    window.effectiveHedge = row => testApp.ledger.effectiveHedges.find(h => h.sellRow === row && h.items.length > 0)
+    window.otherOrder = () => testApp.ledger.orders.find(o => o.sourceRow === otherSell)
+    window.otherMismatch = () => testApp.ledger.anomalies.some(a => a.sourceRow === otherSell && a.kind === 'hedgeMismatch')
+  `)
+  await until('effectiveHedge(releaseSell)?.items[0].row === releasedHigh && otherOrder()?.remainingQty === 200')
+  assert(await evaluate(`effectiveHedge(releaseSell).items[0].qty === 100 && !testApp.hedges.some(h => h.sellRow === releaseSell || h.sellRow === otherSell) &&
+    !effectiveHedge(otherSell) && !otherMismatch()`), '切换前首笔自动独占高位100股，另一笔欠200股且从未挂钩')
+  await click('.trade-item[data-row="'+await evaluate('releaseSell')+'"]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "repair"')
+  await click('[data-testid=sell-mode-switch] [data-mode=stepT]')
+  await until(el('[data-testid=sell-mode-switch]')+'.dataset.mode === "stepT" && testApp.ledger.orders.find(o => o.sourceRow === releaseSell)?.strategyMode === "stepT"')
+  await check('切换后释放的高位100股可卖，另一旧单仍欠200股，无自动挂钩或挂钩异常', `!effectiveHedge(releaseSell) && !effectiveHedge(otherSell) &&
+    otherOrder().strategyMode === 'repair' && otherOrder().remainingQty === 200 && !otherMismatch() &&
+    testApp.ledger.targets.some(t => t.lotId === 'lot:'+releasedHigh && t.priceCents === 1237 && t.qty === 100) && testApp.ledger.checks.every(c => c.ok)`)
   await click(close)
   await pause(350)
   await js(`

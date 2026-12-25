@@ -1,4 +1,5 @@
 import { tradeFacts } from '../booking'
+import { conversionSourceRows } from '../chainToBaseT'
 import { stockIdOf } from '../defaults'
 import type { LedgerSnapshot } from '../ledgerSnapshot'
 import type { SyncTable } from './document'
@@ -37,20 +38,37 @@ export function relations(s: LedgerSnapshot) {
   for (const v of s.extraTargets) {
     const k = key('extraTargets',v.id)
     link(k,lot(v.lotId))
-    if (v.strategy?.sellRow) link(k,record(v.strategy.sellRow))
+    if (v.strategy?.sellRow !== undefined) {
+      link(k,record(v.strategy.sellRow))
+      const modeKey = key('extraTargets','grid-mode:'+v.strategy.sellRow)
+      if (k !== modeKey) link(k,modeKey)
+      // 保留分配依赖原成交。该卖单后续的人工挂钩可独立合并并优先生效。
+      for (const hedge of v.strategy.preservedHedges ?? []) {
+        link(k,record(hedge.sellRow))
+        for (const item of hedge.items) link(k,record(item.row))
+      }
+    }
   }
   for (const v of s.buyTargets) link(key('buyTargets',v.id),record(v.sellRow))
   for (const v of s.hedges) {
     const k = key('hedges',v.id)
     link(k,record(v.sellRow))
+    link(k,key('extraTargets','grid-mode:'+v.sellRow))
     for (const it of v.items) link(k,record(it.row))
   }
   for (const v of s.merges) for (const n of v.rows) link(key('merges',v.id),record(n))
-  for (const v of s.chainLinks) for (const n of [v.anchorRow,...v.memberRows]) link(key('chainLinks',v.id),record(n))
+  for (const v of s.chainLinks) {
+    const chainKey = key('chainLinks',v.id)
+    for (const row of [v.anchorRow,...v.memberRows]) {
+      link(chainKey,record(row))
+      link(chainKey,key('extraTargets','grid-mode:'+row))
+    }
+  }
   for (const v of s.chainConversions ?? []) {
     const k = key('chainConversions',v.id)
     link(k,key('chainLinks','chainlink:'+v.anchorRow))
     link(k,record(v.anchorRow))
+    for (const row of conversionSourceRows(v)) link(k,key('extraTargets','grid-mode:'+row))
     for (const part of v.sellSlices) { link(k,record(part.sourceRow)); link(k,lot(part.highLotId)) }
     for (const part of v.buySlices) { link(k,record(part.sourceRow)); link(k,lot(part.lotId)) }
     for (const h of v.hedges) { link(k,key('hedges',h.id)); for (const it of h.items) link(k,record(it.row)) }
@@ -63,14 +81,20 @@ export function relations(s: LedgerSnapshot) {
   for (const v of s.auditLogs) {
     const k = key('auditLogs',v.id!)
     const id = v.entityId
-    if (v.source === 'booking' || v.source === 'booking-review') link(k,key('bookingReceipts',id))
+    if (v.entity !== 'chain' && (v.source === 'booking' || v.source === 'booking-review')) link(k,key('bookingReceipts',id))
     else if (v.source === 'plan') link(k,key('plans','plan:'+id))
-    else if (id.startsWith('record:')) link(k,record(id.slice(7)))
+    else if (id.startsWith('record:')) {
+      link(k,record(id.slice(7)))
+      if (v.source === 'hedge') link(k,key('hedges','hedge:'+id.slice(7)))
+    }
     else if (id.startsWith('rb:sell:')) link(k,record(id.slice(8)))
     else if (id.startsWith('merge:')) link(k,key('merges',id))
-    else if (id.startsWith('chainlink:')) link(k,key('chainLinks',id))
+    else if (id.startsWith('chainlink:')) link(k,key('chainLinks',id.replace(/^chainlink:chainlink:/,'chainlink:')))
     else if (id.startsWith('chain-base-t:')) link(k,key('chainConversions',id))
-    else if (id.startsWith('grid-mode:')) link(k,record(id.slice(10)))
+    else if (id.startsWith('grid-mode:')) {
+      link(k,record(id.slice(10)))
+      link(k,key('extraTargets',id))
+    }
     else if (id.startsWith('target:')) link(k,target(id))
     else if (id === 'deriveSellPrice') link(k,'settings')
     else if (v.entity === 'stock') link(k,key('stocks',id))

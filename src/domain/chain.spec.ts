@@ -485,6 +485,34 @@ describe('V9.57 统一覆盖模型（cover）', () => {
 })
 
 describe('归属、结束与部分成交', () => {
+  it('历史嵌套归属中，已有有效归属的成员不能再作为锚点占用其他批次', () => {
+    const records = [
+      rec(2, { buy: 1000, qty: 500, sell: 700, soldQty: 500, sellDate: 46012 }),
+      rec(3, { buy: 650, qty: 500, sell: 500, soldQty: 500, sellDate: 46013 }),
+      rec(4, { buy: 450, qty: 500, sell: 400, soldQty: 500, sellDate: 46014 }),
+    ]
+    const chainLinks = [
+      { ...LINK, memberRows: [3] },
+      { ...LINK, id: 'chainlink:3', anchorRow: 3, memberRows: [4] },
+    ]
+    const ledger = buildLedger(records, [STOCK], { chainLinks })
+    expect(ledger.repairChains.map(chain => [chain.anchorRow, chain.netCents])).toEqual([[2, -225000], [4, -25000]])
+  })
+
+  it('历史锚点已不构成回本链时，原成员仍能作为有效锚点保留后续归属', () => {
+    const records = [
+      rec(2, { buy: 1000, qty: 500 }),
+      rec(3, { buy: 650, qty: 500, sell: 500, soldQty: 500, sellDate: 46013 }),
+      rec(4, { buy: 450, qty: 500, sell: 400, soldQty: 500, sellDate: 46014 }),
+    ]
+    const chainLinks = [
+      { ...LINK, memberRows: [3] },
+      { ...LINK, id: 'chainlink:3', anchorRow: 3, memberRows: [4] },
+    ]
+    const ledger = buildLedger(records, [STOCK], { chainLinks })
+    expect(ledger.repairChains.map(chain => [chain.anchorRow, chain.netCents])).toEqual([[3, -100000]])
+  })
+
   it('一笔只能归一条链（先到先得）', () => {
     const recs = [
       rec(2, { buy: 1000, qty: 1000, sell: 700, soldQty: 1000, sellDate: 46010 }),

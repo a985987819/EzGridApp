@@ -178,4 +178,29 @@ describe('mergeTargetRows（挂单提醒的合并显示）', () => {
     expect(step2[0].planRefs).toEqual(['sell:柳工:750', 'sell:柳工:760'])
     expect(step2[0].qty).toBe(1000)
   })
+
+  it('多次改价后只显示一笔时，写回最后生效的组计划并保留上游限量', () => {
+    const rows = mergeTargetRows({
+      targets: [target('lot:16', 750, 500), target('lot:22', 750, 500), target('lot:31', 760, 100)],
+      lots: [lot(16, 700, 500, '2026-01-01'), lot(22, 700, 500, '2026-03-02'), lot(31, 700, 100, '2026-03-03')],
+      merges: [],
+      plans: [
+        { id: 'p1', kind: 'sell', refId: 'sell:柳工:750', priceCents: 760, qty: 600, at: 1 },
+        { id: 'p2', kind: 'sell', refId: 'sell:柳工:760', priceCents: 770, qty: 200, at: 2 },
+      ],
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ key: 'target:lot:16', priceCents: 770, qty: 200, planRefs: ['sell:柳工:750', 'sell:柳工:760'] })
+    expect(rows[0].planMembers).toEqual([{ key: 'sell:柳工:760', qty: 200, availableQty: 700 }])
+  })
+
+  it('给普通同价行首次改单时保留已经独立改到其它价的来源', () => {
+    const samePrice = [16, 22, 31].map(row => target(`lot:${row}`, 1068, 200))
+    const start = mergeTargetRows({
+      targets: samePrice, lots: [...lots, lot(31, 961, 200, '2026-03-03')], merges: [],
+      plans: [{ id: 'p1', kind: 'sell', refId: 'target:lot:31', priceCents: 1078, qty: 100, at: 1 }],
+    })
+    expect(start[0].planMembers.map(member => member.key)).toEqual(['target:lot:16', 'target:lot:22'])
+    expect(start[1].planMembers).toEqual([{ key: 'target:lot:31', qty: 100, availableQty: 200 }])
+  })
 })

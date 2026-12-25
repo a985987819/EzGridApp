@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { validateBackup, type BackupShape } from './backup'
+import { prepareBackup, validateBackup, type BackupShape } from './backup'
+import { baseTMarker } from './gridStrategy'
+import { buildManualRecord } from './manual'
 
 const goodRecord = { sourceRow: 1, importKey: 'k1', stockName: '柳工' }
 const goodStock = { id: 'stock:柳工', name: '柳工', intervalCents: 57 }
@@ -7,6 +9,33 @@ const current = (records: unknown[]): BackupShape => ({ schemaVersion: 14, expor
   records, stocks: [{ ...goodStock, priceLimitType: 'main_10' }], batches: [], auditLogs: [], rebuyExecutions: [], plans: [], extraTargets: [], buyTargets: [], hedges: [], merges: [], chainLinks: [], bookingReceipts: [] })
 
 describe('恢复前的备份内容校验', () => {
+  it('碎步T保留其他卖单的原高位或空关联，允许软删除后恢复，拒绝缺失、异股及错接的成交', () => {
+    const stockName = '柳工'
+    const high = buildManualRecord({ kind: 'buy', stockName, date: '2026-12-21', price: '10', qty: '100' }, 1).record
+    const owner = buildManualRecord({ kind: 'sell', stockName, date: '2026-12-22', price: '8.08', qty: '100', rebuyPrice: '7.91' }, 2).record
+    const kept = buildManualRecord({ kind: 'sell', stockName, date: '2026-12-23', price: '8.11', qty: '100', rebuyPrice: '7.93' }, 3).record
+    const records = [high, owner, kept]
+    const link = { id: 'hedge:3', sellRow: 3, items: [{ row: 1, qty: 100 }], at: 0 }
+    const restore = (rows = records, links = [link]) => {
+      const marker = baseTMarker('stepT', 2, 808, 791, 1)
+      marker.strategy!.preservedHedges = links
+      return prepareBackup({ ...current(rows), schemaVersion: 15, chainConversions: [], extraTargets: [marker] })
+    }
+    expect(restore().extraTargets[0].strategy?.preservedHedges).toEqual([link])
+    expect(restore(records, [{ ...link, items: [] }]).extraTargets[0].strategy?.preservedHedges?.[0].items).toEqual([])
+    expect(restore(records.map(r => ({ ...r, deletedAt: 2 }))).extraTargets[0].strategy?.preservedHedges).toEqual([link])
+    expect(() => restore([high, kept])).toThrow('不存在的批次')
+    expect(() => restore([high, owner])).toThrow('同股票的先卖单')
+    expect(() => restore([owner, kept])).toThrow('同股票的买入批次')
+    expect(() => restore([high, owner, { ...kept, stockName: '三一重工' }])).toThrow('同股票的先卖单')
+    expect(() => restore([{ ...high, stockName: '三一重工' }, owner, kept])).toThrow('同股票的买入批次')
+    expect(() => restore(records, [{ ...link, id: 'hedge:4' }])).toThrow('关联ID')
+    expect(() => restore(records, [{ ...link, items: [{ row: 3, qty: 100 }] }])).toThrow('同股票的买入批次')
+    expect(() => restore(records, [{ ...link, id: 'hedge:1', sellRow: 1, items: [] }])).toThrow('同股票的先卖单')
+    expect(() => restore(records, [link, link])).toThrow('卖出来源重复')
+    expect(() => restore(records, [{ ...link, id: 'hedge:2', sellRow: 2 }])).toThrow('卖出来源重复')
+  })
+
   it('结构14下一轮盈利奖励保留归属，旧13缺省仍兼容', () => {
     const parent = { ...goodRecord, buyPriceCents: 500, buyQtyRaw: 500, buyDateSerial: null, sellDateSerial: null, soldQty: null, earlyBuyPriceCents: null, targetPriceCents: null, rawProfitCents: null, qtyNeedsDerive: false, targetNeedsDerive: false }
     const reward = { ...parent, sourceRow: 2, importKey: 'reward', buyQtyRaw: 700, nextRoundOfRow: 1, profitRewardQty: 200, profitRewardGroupKey: 'stock:柳工|500' }

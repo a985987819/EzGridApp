@@ -78,6 +78,7 @@ export function disambiguate(base: SyncDocument, local: SyncDocument, cloud: Syn
       if (v.strategy?.sellRow) {
         v.strategy.sellRow = row(v.strategy.sellRow)
         v.strategy.groupId = ref(v.strategy.groupId)
+        for (const link of v.strategy.preservedHedges ?? []) hedge(link,row)
       }
     }
     for (const v of s.buyTargets) { v.id = ref(v.id); v.sellRow = row(v.sellRow) }
@@ -96,7 +97,7 @@ export function disambiguate(base: SyncDocument, local: SyncDocument, cloud: Syn
     }
     for (const v of s.bookingReceipts ?? []) v.recordRows = v.recordRows.map(row)
     for (const v of s.auditLogs) {
-      if (v.entity !== 'stock' && v.source !== 'booking-review' && v.source !== 'booking') v.entityId = ref(v.entityId)
+      if (v.entity === 'chain' || (v.entity !== 'stock' && v.source !== 'booking-review' && v.source !== 'booking')) v.entityId = ref(v.entityId)
     }
   }
   // 自增审计主键属于本机，业务记录的 UUID 不随它变化。

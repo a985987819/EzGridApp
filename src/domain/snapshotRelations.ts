@@ -27,7 +27,26 @@ export function validateSnapshotRelations(s: LedgerSnapshot): void {
   const lot = (id: string, location: string) => {
     if (id.startsWith('lot:exec:') ? !execs.has(id.slice(9)) : !/^lot:\d+$/.test(id) || !rows.has(Number(id.slice(4)))) throw new Error(`${location}：批次ID ${id} 不存在`)
   }
-  for (const t of s.extraTargets) lot(t.lotId, `买单拆卖 ${t.id}`)
+  for (const t of s.extraTargets) {
+    lot(t.lotId, `买单拆卖 ${t.id}`)
+    const strategy = t.strategy
+    if (!strategy?.preservedHedges) continue
+    const owner = strategy.sellRow === undefined ? undefined : rows.get(strategy.sellRow)
+    const label = `模式档 ${t.id} 保留的高位关联`
+    if (!owner || !isSellFirst(owner) || stockOfLot(t.lotId) !== owner.stockName) throw new Error(`${label}：所属先卖单缺失或股票不一致`)
+    // 软删除可恢复，核对原成交身份即可，不按当前可用余额判断。
+    for (const h of strategy.preservedHedges) {
+      if (h.id !== `hedge:${h.sellRow}`) throw new Error(`${label}：关联ID ${h.id} 与卖出记录ID 不一致`)
+      const sell = rows.get(h.sellRow)
+      if (!sell || !isSellFirst(sell) || sell.stockName !== owner.stockName) throw new Error(`${label}：记录 ${h.sellRow} 必须为同股票的先卖单`)
+      for (const item of h.items) {
+        const high = rows.get(item.row)
+        if (!high?.buyPriceCents || high.soldLotId || isSellFirst(high) || high.stockName !== owner.stockName) {
+          throw new Error(`${label}：记录 ${item.row} 必须为同股票的买入批次`)
+        }
+      }
+    }
+  }
   for (const p of s.plans) {
     if (p.id !== `plan:${p.refId}`) throw new Error(`挂单计划 ${p.id}：计划ID 与挂单身份不一致`)
     if (p.refId.startsWith('target:lot:')) lot(p.refId.slice(7), `挂单计划 ${p.id}`)

@@ -77,7 +77,6 @@ try {
         main: row.querySelector('.t1')?.textContent.trim(),
         text: row.innerText,
         profit: profit?.textContent,
-        bold: profit && Number(getComputedStyle(profit).fontWeight) >= 700,
         amount: row.querySelector('[data-testid$="-expected-amount"]')?.textContent.trim(),
         progress: row.querySelector('[data-testid$="-progress"]')?.textContent.trim(),
         change: row.querySelector('[data-testid$="-plan-change"]')?.textContent.trim(),
@@ -87,6 +86,19 @@ try {
   })()`)
   await until(`window.testApp?.ready`)
   const reset = async () => act(`await testApp.resetAll();await testApp.addStock({id:'stock:T',name:'T',intervalCents:50,priceLimitType:'main_10',enabled:true,order:-1});testApp.patchOrdersSession({stockName:'T',closes:{T:'6'},confirmedCents:{T:600},overrides:{T:{down:400,up:900}}})`)
+  const editSell = async (price, qty, row = '.pending-sell[data-merge-group]') => {
+    await click('#original-orders-test ' + row + ' [data-action=sell-plan]')
+    await act(`for (const [field, value] of Object.entries(${JSON.stringify({ planPrice: price, planQty: qty })})) {
+      const input = document.querySelector('input[data-field=' + field + ']')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles:true }))
+    }`)
+    await click('[role=dialog] button[data-emphasis=true]')
+  }
+  const clearMergedSell = async () => {
+    await click('#original-orders-test .pending-sell[data-merge-group] [data-action=sell-plan]')
+    await click('[data-action=clear-order-plan]')
+  }
   await reset()
   await act(`window.buyRoot=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});window.sellLot=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'6',qty:'500',targetPrice:'7'})`)
   const buySelector = '[data-testid=buy-suggestion][data-price="500"]'
@@ -94,7 +106,7 @@ try {
   check('买单主行只保留当前价量，不重复显示预计所需和回补进度',
     value?.main === '买 5.00 × 500' && value.amount === undefined && value.progress === undefined && value.summary === '1 笔明细', value)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
-  check('卖单主行只显示价量和加粗预期盈利', value?.main === '卖 7.00 × 500' && value.bold && value.amount === undefined && value.progress === undefined && !/预计卖出|本次计划|批次累计/.test(value.text) && value.profit.includes('+¥500.00'), value)
+  check('卖单主行只显示价量，预期盈利留在点开明细中', value?.main === '卖 7.00 × 500' && value.amount === undefined && value.progress === undefined && !/预期|预计卖出|本次计划|批次累计/.test(value.text) && value.profit.includes('+¥500.00'), value)
   check('三组卡头直接显示预计合计金额', await run(`
     document.querySelector('[data-testid=sell-total]')?.textContent.trim() === '预计卖出总额 ¥3,500.00' &&
     document.querySelector('[data-testid=must-buy-total]')?.textContent.trim() === '预计所需资金 ¥2,500.00'
@@ -107,9 +119,20 @@ try {
   `))
   await act(`window.originalRecords=JSON.stringify(testApp.records);await testApp.savePlans('buy',[{key:currentBuys().find(row=>row.sources.some(source=>source.row===buyRoot)).key,priceCents:480,qty:200}]);await testApp.savePlans('sell',[{key:currentSells().find(row=>row.lotRows.includes(sellLot)).key,priceCents:720,qty:200}])`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="480"]')`)
-  check('买单显示改单后的价量和完整前后对比，不另列预计所需', value?.main === '买 4.80 × 200' && value.text.includes('已改单') && value.amount === undefined && value.progress === undefined && value.change === '改单前 原均价 5.00 × 500 股 / ¥2,500.00 → 现 4.80 × 200 股 / ¥960.00', value)
+  check('买单显示改单后的价量，不含已改单标记与改单前对照', value?.main === '买 4.80 × 200' && value.amount === undefined && value.progress === undefined && value.change === undefined && !/已改单|改单前|预计所需|本次计划/.test(value.text), value)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
-  check('卖单改价减量后保留当前盈利和改单前后对照', value?.main === '卖 7.20 × 200' && value.profit.includes('+¥240.00') && value.amount === undefined && value.progress === undefined && value.change === '改单前 原均价 7.00 × 500 股 / ¥3,500.00 → 现 7.20 × 200 股 / ¥1,440.00', value)
+  check('卖单改价减量后主行只显示当前价量，点开可查对应预期盈利', value?.main === '卖 7.20 × 200' && value.profit.includes('+¥240.00') && value.amount === undefined && value.progress === undefined && value.change === undefined && !/预期|已改单|改单前|预计卖出|本次计划|批次累计/.test(value.text), value)
+  await click('[data-testid=buy-suggestion][data-price="480"] [data-action=suggestion-plan]')
+  check('改单弹窗只保留当前价量输入且不显示改单前对照', await run(`(() => {
+    const dialog = document.querySelector('[role=dialog]')
+    const text = dialog?.innerText ?? ''
+    return dialog?.querySelector('input[data-field=planPrice]')?.value === '4.80'
+      && dialog?.querySelector('input[data-field=planQty]')?.value === '200'
+      && !!dialog?.querySelector('[data-action=clear-order-plan]')
+      && !text.includes('改单前') && !text.includes('原价')
+  })()`))
+  await run(`(()=>{const dialog=document.querySelector('[role=dialog]');[...dialog.querySelectorAll('button')].find(button=>button.textContent.trim()==='取消').click()})()`)
+  await pause(250)
   check('原始交易记录未改', await run('JSON.stringify(testApp.records)===originalRecords'))
   await run(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedOrders=text}}});window.csvBlobs=[];URL.createObjectURL=blob=>{csvBlobs.push(blob);return 'blob:order-original-test'};HTMLAnchorElement.prototype.click=function(){}`)
   await run(`(()=>{const buttons=[...document.querySelectorAll('#original-orders-test button')];buttons.find(button=>button.textContent.trim()==='复制').click();buttons.find(button=>button.textContent.trim()==='CSV').click()})()`)
@@ -126,14 +149,14 @@ try {
   // 新增4.80实际库存后，同价推荐被既有最低成本规则过滤；再明确调低未成交计划以核对剩余参考。
   await act(`await testApp.savePlans('buy',[{key:currentBuys().find(row=>row.sources.some(source=>source.row===buyRoot)).key,priceCents:470,qty:200}])`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="470"]')`)
-  check('部分回补后只保留调整计划的前后对照，不重复显示累计进度', value?.main === '买 4.70 × 200' && value.amount === undefined && value.progress === undefined && value.change.includes('→ 现 4.70 × 200 股'), value)
+  check('部分回补后只显示调整后的当前价量，不重复显示累计进度', value?.main === '买 4.70 × 200' && value.amount === undefined && value.progress === undefined && value.change === undefined && !/改单前|预计所需|累计尚欠/.test(value.text), value)
   await shotRow('original-buy-390', '[data-testid=buy-suggestion][data-price="470"]')
   await reset()
   await act(`window.rootA=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});window.rootB=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-22',price:'7.1',qty:'300',rebuyPrice:'5.5'})`)
   check('应该买入按价格降序', await run(`[...document.querySelectorAll('#original-orders-test [data-testid=must-buy-card] .pending-buy')].map(el=>el.dataset.price).join() === '550,500'`))
   await act(`await testApp.savePlans('buy',currentBuys().map(row=>({key:row.key,priceCents:480,qty:row.sources.some(source=>source.row===rootA)?200:100})))`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="480"]')`)
-  check('不同原价买单撞价合并后显示当前合计和原均价参考', value?.main === '买 4.80 × 300' && value.summary === '2 笔明细' && value.amount === undefined && value.progress === undefined && value.change.includes('原均价 5.19 × 800 股 / ¥4,150.00') && value.change.includes('现 4.80 × 300 股 / ¥1,440.00'), value)
+  check('不同原价买单撞价合并后显示当前合计，不含原均价参考', value?.main === '买 4.80 × 300' && value.summary === '2 笔明细' && value.amount === undefined && value.progress === undefined && value.change === undefined && !/改单前|原均价/.test(value.text), value)
   await click('[data-testid=buy-suggestion][data-price="480"] summary')
   check('买单展开后可从两笔来源分别跳转', await run(`document.querySelectorAll('[data-price="480"] details[open] button:enabled').length===2`))
   await reset()
@@ -147,6 +170,74 @@ try {
     const d = document.querySelector('[data-testid=sell-merge-members][open]')
     return d?.innerText.includes('买入 6.00 · 200 股') && d.innerText.includes('买入 6.10 · 100 股')
   })()`))
+  await editSell('7.25', '300')
+  check('不同原价的合并卖单再次改单仍保留两笔来源和各自数量', await run(`currentSells().length===1 && currentSells()[0].priceCents===725 && currentSells()[0].targets.map(target=>target.qty).join()==='200,100'`))
+  await clearMergedSell()
+  check('清除后恢复两档原卖价和数量', await run(`!testApp.plans.length && currentSells().map(row=>[row.priceCents,row.qty]).join()==='700,500,750,300'`))
+  await reset()
+  await act(`await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'6',qty:'500',targetPrice:'7'});await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-21',price:'6.1',qty:'300',targetPrice:'7'});await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-22',price:'6.2',qty:'100',targetPrice:'7.8'})`)
+  await editSell('7.20', '200')
+  check('同价合并卖单限量后只有一笔贡献，未影响其他档', await run(`currentSells().map(row=>[row.priceCents,row.qty,row.targets.length]).join()==='720,200,1,780,100,1'`))
+  await editSell('7.25', '350', '.pending-sell[data-price="720"]')
+  check('再次改单仍限量原组，不会从旧价释放另一笔', await run(`currentSells().map(row=>[row.priceCents,row.qty,row.targets.length]).join()==='725,350,1,780,100,1'`))
+  await editSell('7.30', '600', '.pending-sell[data-price="725"]')
+  check('同一合并档可以恢复更多组内数量，无需清除改单', await run(`currentSells().map(row=>[row.priceCents,row.qty,row.targets.length]).join()==='730,600,2,780,100,1'`))
+  await clearMergedSell()
+  check('清除同价组计划恢复800股，其他100股保持原价', await run(`!testApp.plans.length && currentSells().map(row=>[row.priceCents,row.qty]).join()==='700,800,780,100'`))
+  await reset()
+  await act(`
+    window.ordinaryA=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-19',price:'6',qty:'500',targetPrice:'7'})
+    window.ordinaryB=await testApp.addManualRecord({kind:'buy',stockName:'T',date:'2026-10-20',price:'6.1',qty:'500',targetPrice:'7'})
+    await testApp.addManualRecord({kind:'sell',sellFirstMode:'stepT',stockName:'T',date:'2026-10-21',price:'7.50',qty:'100',rebuyPrice:'6'})
+  `)
+  await act(`await testApp.recordRebuy(testApp.ledger.orders[0],100,600,0,undefined,undefined,undefined,'2026-10-22')`)
+  await editSell('7.50', '300')
+  await editSell('7.60', '400')
+  check('组限量与碎步T撞价后再次改单，原组保持300股且另一来源仍未出现在挂单', await run(`
+    currentSells().length === 1 && currentSells()[0].priceCents === 760 && currentSells()[0].qty === 400 &&
+    currentSells()[0].targets.some(target=>target.lotId==='lot:'+ordinaryA && target.qty===300) &&
+    currentSells()[0].targets.some(target=>target.strategyMode==='stepT' && target.qty===100) &&
+    testApp.plans.some(plan=>plan.refId==='sell:T:700' && plan.qty===300)
+  `))
+  await clearMergedSell()
+  check('清除撞价行改单后，两笔普通目标和碎步T分别恢复原价格和数量', await run(`
+    !testApp.plans.length && currentSells().map(row=>[row.priceCents,row.qty]).join()==='700,1000,750,100'
+  `))
+  await act(`await testApp.savePlans('sell', [
+    { key:'target:lot:'+ordinaryA, priceCents:700, qty:100 },
+    { key:'target:lot:'+ordinaryB, priceCents:700, qty:200 },
+    { key:'sell:T:700', priceCents:740, qty:300 },
+  ])`)
+  await editSell('7.45', '300')
+  check('普通组仅改价时保留原逐笔份额，依次使用100股和200股', await run(`
+    currentSells().map(row=>[row.priceCents,row.qty]).join()==='745,300,750,100' &&
+    currentSells()[0].targets.map(target=>[target.lotId,target.qty]).join()===['lot:'+ordinaryA,100,'lot:'+ordinaryB,200].join() &&
+    testApp.plans.length===3
+  `))
+  await clearMergedSell()
+  check('清除组计划同时清除该组逐笔限量', await run(`!testApp.plans.length && currentSells().map(row=>[row.priceCents,row.qty]).join()==='700,1000,750,100'`))
+  await reset()
+  await act(`await testApp.addManualRecord({kind:'sell',sellFirstMode:'stepT',stockName:'T',date:'2026-10-21',price:'8.08',qty:'200',rebuyPrice:'7.91'})`)
+  await act(`await testApp.recordRebuy(testApp.ledger.orders[0],100,791,0,undefined,undefined,undefined,'2026-10-22')`)
+  await act(`await testApp.recordRebuy(testApp.ledger.orders[0],100,790,0,undefined,undefined,undefined,'2026-10-23')`)
+  await editSell('8.09', '150')
+  check('碎步T两笔回补的合并卖单按来源改单，保持原始目标和成交不变', await run(`
+    readOrder('#original-orders-test .pending-sell[data-merge-group]')?.main === '卖 8.09 × 150' &&
+    testApp.plans.length === 2 && testApp.plans.every(plan=>plan.refId.startsWith('target:lot:exec:') && plan.qty===75) &&
+    testApp.ledger.targets.every(target=>target.priceCents===808 && target.qty===100) && testApp.bookingReceipts.length===3`))
+  await editSell('8.10', '175')
+  check('再次改单可在库存内增加合并股数', await run(`readOrder('#original-orders-test .pending-sell[data-merge-group]')?.main === '卖 8.10 × 175'`))
+  await clearMergedSell()
+  check('清除碎步T合并改单后恢复两笔回补的原目标', await run(`!testApp.plans.length && readOrder('#original-orders-test .pending-sell[data-merge-group]')?.main === '卖 8.08 × 200'`))
+  await editSell('8.11', '150')
+  await click('#original-orders-test .pending-sell[data-merge-group] [data-action=sell-execution]')
+  check('合并卖单成交默认带入最新价量', await run(`document.querySelector('[data-field=tradePrice]').placeholder==='8.11' && document.querySelector('[data-field=tradeQty]').placeholder==='150'`))
+  await click('[data-action=trade-save]')
+  await until('testApp.bookingReceipts.length===4')
+  check('确认成交按两笔回补各卖75股，保存一张150股回执并通过账务核对', await run(`
+    testApp.records.filter(row=>row.soldLotId && row.soldQty===75 && row.targetPriceCents===811).length===2 &&
+    testApp.bookingReceipts.some(receipt=>receipt.kind==='sell' && receipt.priceCents===811 && receipt.qty===150 && receipt.recordRows.length===2) &&
+    testApp.ledger.checks.every(check=>check.ok)`))
   await reset()
   await act(`window.splitRoot=await testApp.addManualRecord({kind:'sell',sellFirstMode:'repair',stockName:'T',date:'2026-10-21',price:'7',qty:'500',rebuyPrice:'5'});await testApp.addBuyTarget(splitRoot,450,200)`)
   await act(`await testApp.savePlans('buy',currentBuys().map(row=>({key:row.key,priceCents:440,qty:100})))`)

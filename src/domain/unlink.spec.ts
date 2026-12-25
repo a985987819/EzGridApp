@@ -3,7 +3,9 @@
  * 关键点：导入会复用 Excel 行号，旧关联不清就会被下一笔交易「继承」。
  */
 import { describe, expect, it } from 'vitest'
-import { cleanupRowLinks, type RowLinkTables } from './unlink'
+import { cleanupRowLinks, updatedHedgeMarkers, type RowLinkTables } from './unlink'
+import { baseTMarker } from './gridStrategy'
+import { buildManualRecord } from './manual'
 import type { ExtraBuyTarget, ExtraTarget, HedgeLink, LotMergeLink, RepairChainLink, TradePlan } from './types'
 
 const empty = (): RowLinkTables => ({
@@ -23,6 +25,35 @@ const hedge = (sellRow: number, items: { row: number; qty: number }[]): HedgeLin
 })
 
 describe('删行后的关联清理', () => {
+  it('导入回滚摘除旧卖单和已删高位，保留碎步T以及原本没有关联的卖单', () => {
+    const marker = baseTMarker('stepT', 8, 808, 791, 1)
+    marker.strategy!.preservedHedges = [hedge(9, [{ row: 2, qty: 100 }, { row: 3, qty: 200 }]),
+      hedge(10, [{ row: 3, qty: 100 }]), hedge(11, []), hedge(12, [{ row: 2, qty: 50 }])]
+    const tables = { ...empty(), extraTargets: [marker] }
+    const out = cleanupRowLinks(new Set([3, 12]), tables)
+    expect(out.changed.extraTargets).toBe(1)
+    expect(out.extraTargets).toHaveLength(1)
+    expect(out.extraTargets[0].strategy).toMatchObject({ variant: 'stepT', sellRow: 8, preservedHedges: [
+      hedge(9, [{ row: 2, qty: 100 }]), hedge(10, []), hedge(11, []),
+    ] })
+    expect(marker.strategy!.preservedHedges).toHaveLength(4)
+    expect(cleanupRowLinks(new Set([47]), tables).extraTargets[0]).toBe(marker)
+    expect(cleanupRowLinks(new Set([9, 10, 11, 12]), tables).extraTargets).toEqual([baseTMarker('stepT', 8, 808, 791, 1)])
+    expect(cleanupRowLinks(new Set([8]), tables).extraTargets).toEqual([])
+  })
+
+  it('仅更正旧卖单或高位的实际条件才重算该分配，调整回补计划不动分配', () => {
+    const marker = baseTMarker('stepT', 8, 808, 791, 1)
+    marker.strategy!.preservedHedges = [hedge(9, [{ row: 2, qty: 100 }]), hedge(10, [])]
+    const { record: from } = buildManualRecord({ kind: 'sell', stockName: '柳工', date: '2026-10-20', price: '8.08', qty: '100' }, 9)
+    const { record: high } = buildManualRecord({ kind: 'buy', stockName: '柳工', date: '2026-10-19', price: '9.08', qty: '100' }, 2)
+    expect(updatedHedgeMarkers([marker], [{ from, to: { ...from, earlyBuyPriceCents: 780 } }])).toEqual([])
+    expect(updatedHedgeMarkers([marker], [{ from: high, to: { ...high, targetPriceCents: 1000 } }])).toEqual([])
+    for (const edit of [{ from, to: { ...from, soldQty: 200 } }, { from: high, to: { ...high, buyPriceCents: 700 } }]) {
+      expect(updatedHedgeMarkers([marker], [edit])[0].strategy?.preservedHedges).toEqual([hedge(10, [])])
+    }
+  })
+
   it('卖出那笔没了 → 整条挂钩作废，并统计被清掉的股数', () => {
     const out = cleanupRowLinks(new Set([9]), {
       ...empty(),

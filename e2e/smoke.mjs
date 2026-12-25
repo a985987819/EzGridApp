@@ -1692,7 +1692,14 @@ try {
   console.log('\n[8.2] 挂单改单（计划价量）')
   check('点第一个「改单」', await clickByText('[data-action="sell-plan"]', '改单'))
   await sleep(500)
-  check('计划弹窗显示卖出方向和当前股数', await evaluate(`document.querySelector('[data-testid="plan-context"]')?.innerText.includes('卖出')`))
+  check('计划弹窗显示卖出价量字段且不含改单前对照', await evaluate(`(() => {
+    const dialog = document.querySelector('[role=dialog]')
+    const text = dialog?.innerText ?? ''
+    return dialog?.querySelector('input[data-field="planPrice"]') !== null
+      && dialog?.querySelector('input[data-field="planQty"]') !== null
+      && text.includes('卖出价（元）') && text.includes('数量（股）')
+      && !text.includes('改单前') && !text.includes('原价')
+  })()`))
   const planDefaults = await evaluate(`({
     price: document.querySelector('input[data-field="planPrice"]').placeholder,
     qty: document.querySelector('input[data-field="planQty"]').placeholder,
@@ -1708,10 +1715,15 @@ try {
   await setInput('input[data-field="planPrice"]', '7.95')
   await setInput('input[data-field="planQty"]', '300')
   await sleep(200)
+  check('保存前弹窗填写新价量', await evaluate(`document.querySelector('input[data-field="planPrice"]')?.value === '7.95' && document.querySelector('input[data-field="planQty"]')?.value === '300'`))
   check('保存计划', await clickByText('button', '保存'))
   await sleep(800)
   text = await bodyText()
-  check('列表直接显示改单后价量与已改单标记', text.includes('卖 7.95 × 300') && text.includes('已改单') && !text.includes('计划 7.95'))
+  check('列表直接显示改单后的价量且不显示已改单标记', text.includes('卖 7.95 × 300') && !text.includes('已改单') && !text.includes('改单前') && !text.includes('计划 7.95'))
+  check('主行不显示预计卖出、预计所需与本次计划等隐藏字段', await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.pending-sell')].find(r => r.querySelector('.t1')?.textContent.includes('卖 7.95 × 300'))
+    return !!row && !/预计卖出|预计所需|本次计划|批次累计/.test(row.innerText)
+  })()`))
   await sleep(600)
   const orderShot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(OUT, 'mobile-orders-confirmed.png'), Buffer.from(orderShot.data, 'base64'))

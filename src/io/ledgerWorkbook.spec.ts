@@ -38,6 +38,34 @@ describe('完整台账 Excel 往返', () => {
     const ledger = buildLedger(snapshot.records, snapshot.stocks, { ...snapshot, executions:snapshot.rebuyExecutions })
     expect(ledger.buySplits).toMatchObject([{ strategyMode:'stepT', qty:1600, priceCents:791, executedQty:400 }])
   })
+  it('完整Excel恢复碎步T保留的高位分配，其他卖单仍关联原批次', async () => {
+    const stockName = '柳工'
+    const high = buildManualRecord({ kind: 'buy', stockName, date: '2026-12-21', price: '12', qty: '100' }, 100000).record
+    const low = buildManualRecord({ kind: 'buy', stockName, date: '2026-12-21', price: '11', qty: '100' }, 100001).record
+    const switched = buildManualRecord({ kind: 'sell', stockName, date: '2026-12-22', price: '8.20', qty: '100', rebuyPrice: '7.63' }, 100002).record
+    const kept = buildManualRecord({ kind: 'sell', stockName, date: '2026-12-23', price: '8.30', qty: '100', rebuyPrice: '7.73' }, 100003).record
+    const records = [high, low, switched, kept]
+    const preserved = { id: 'hedge:100003', sellRow: kept.sourceRow, items: [{ row: low.sourceRow, qty: 100 }], at: 0 }
+    const marker = baseTMarker('stepT', switched.sourceRow, 820, 763, 1)
+    marker.strategy!.preservedHedges = [preserved]
+    const book = prepareBackup({ records, extraTargets: [marker] })
+
+    expect(buildLedger(records, book.stocks).effectiveHedges).toContainEqual(preserved)
+    expect(buildLedger(records, book.stocks, { extraTargets: [baseTMarker('stepT', switched.sourceRow, 820, 763, 1)] }).effectiveHedges)
+      .toEqual([{ ...preserved, items: [{ row: high.sourceRow, qty: 100 }] }])
+
+    const { snapshot, differences } = await parse(book)
+    expect(snapshot.extraTargets).toEqual([marker])
+    expect(snapshot.hedges).toEqual([])
+    expect(differences).toEqual([])
+    const ledger = buildLedger(snapshot.records, snapshot.stocks, { extraTargets: snapshot.extraTargets, hedges: snapshot.hedges })
+    expect(ledger.effectiveHedges).toEqual([preserved])
+    expect(ledger.targets).toMatchObject([{ lotId: 'lot:100000', priceCents: 1257, qty: 100 }])
+    expect(ledger.orders).toMatchObject([
+      { sourceRow: switched.sourceRow, strategyMode: 'stepT', remainingQty: 100 },
+      { sourceRow: kept.sourceRow, strategyMode: 'repair', remainingQty: 100 },
+    ])
+  })
   it('导出标识计算口径3，同时继续读取口径2的历史文件', async () => {
     const X = await loadXlsx()
     const workbook = X.read(await exportLedgerWorkbook(base()), { type: 'array' })

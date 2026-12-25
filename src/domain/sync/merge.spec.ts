@@ -193,6 +193,137 @@ describe('共同版本三方合并', () => {
     expect(choose(d,a,other,'both').document).toBeUndefined()
     expect(choose(d,a,other,'cloud').document?.snapshot.buyTargets).toEqual(other.snapshot.buyTargets)
   })
+  it('回本链切碎步T与另一端调整多批挂钩冲突，模式、挂钩、归属和审计必须整组取舍', () => {
+    const base = change(fixture(), snapshot => {
+      snapshot.records.push(sale(100002,150,'8.20'),buy(100003,'8.17'))
+      snapshot.hedges.push({ id:'hedge:100002', sellRow:100002, items:[{ row:100000, qty:100 },{ row:100001, qty:50 }], at:1 })
+      snapshot.chainLinks.push({ id:'chainlink:100002', anchorRow:100002, stockName:'柳工', memberRows:[100003], closedAt:null, at:1 })
+    })
+    const local = change(base, snapshot => {
+      snapshot.hedges = []
+      snapshot.chainLinks = []
+      snapshot.extraTargets.push(baseTMarker('stepT',100002,820,810,2))
+      snapshot.auditLogs.push({ id:1, entity:'order', entityId:'grid-mode:100002', field:'先卖后买模式', oldValue:'低位回本', newValue:'碎步T', source:'grid', at:2 })
+    })
+    const cloud = change(base, snapshot => {
+      snapshot.hedges[0].items = [{ row:100000, qty:50 },{ row:100001, qty:100 }]
+      snapshot.auditLogs.push({ id:2, entity:'record', entityId:'record:100002', field:'挂钩分配', oldValue:'100/50', newValue:'50/100', source:'hedge', at:3 })
+      snapshot.settings.deriveSellPrice = true
+    })
+    const pending = mergeDocuments(base,local,cloud)
+    expect(pending.conflicts).toHaveLength(1)
+    expect(pending.conflicts[0].allowBoth).toBe(false)
+    expect(choose(base,local,cloud,'both').document).toBeUndefined()
+    const step = choose(base,local,cloud,'local').document!.snapshot
+    expect(step).toMatchObject({ hedges:[], chainLinks:[], extraTargets:local.snapshot.extraTargets, auditLogs:local.snapshot.auditLogs })
+    expect(step.settings.deriveSellPrice).toBe(true)
+    expect(ledgerForSync(step).buySplits).toContainEqual(expect.objectContaining({ sourceRow:100002, strategyMode:'stepT', qty:150 }))
+    const repair = choose(base,local,cloud,'cloud').document!.snapshot
+    expect(content(repair)).toBe(content(cloud.snapshot))
+  })
+  it('碎步T切换与另一端把该卖单新归为链成员冲突，不能同时保留', () => {
+    const base = change(fixture(), snapshot => snapshot.records.push(sale(100002,100,'8.20'),sale(100003,100,'8.30')))
+    const local = change(base, snapshot => snapshot.extraTargets.push(baseTMarker('stepT',100003,830,810,2)))
+    const cloud = change(base, snapshot => snapshot.chainLinks.push({ id:'chainlink:100002', anchorRow:100002,
+      stockName:'柳工', memberRows:[100003], closedAt:null, at:3 }))
+    const pending = mergeDocuments(base,local,cloud)
+    expect(pending.document).toBeUndefined()
+    expect(pending.conflicts).toHaveLength(1)
+    expect(pending.conflicts[0].allowBoth).toBe(false)
+    expect(content(choose(base,local,cloud,'local').document!.snapshot)).toBe(content(local.snapshot))
+    expect(content(choose(base,local,cloud,'cloud').document!.snapshot)).toBe(content(cloud.snapshot))
+  })
+  it('切换碎步T与重开原链并新增成员冲突，新增成交、回执和链审计一起取舍', () => {
+    const base = change(fixture(), snapshot => {
+      snapshot.records.push(sale(100002,150,'8.20'),buy(100003,'8.17'))
+      snapshot.chainLinks.push({ id:'chainlink:100002', anchorRow:100002, stockName:'柳工', memberRows:[100003], closedAt:1, at:1 })
+    })
+    const local = change(base, snapshot => {
+      snapshot.chainLinks = []
+      snapshot.extraTargets.push(baseTMarker('stepT',100002,820,810,2))
+    })
+    const cloud = change(base, snapshot => {
+      snapshot.records.push(buy(100004,'8.11'))
+      snapshot.chainLinks[0] = { ...snapshot.chainLinks[0], memberRows:[100003,100004], closedAt:null, at:3 }
+      snapshot.bookingReceipts!.push({ id:'new-chain-buy', kind:'buy', stockName:'柳工', qty:100, priceCents:811,
+        date:'2026-12-22', at:3, payload:'{}', recordRows:[100004], executionIds:[] })
+      snapshot.auditLogs.push(
+        { id:1, entity:'chain', entityId:'chainlink:chainlink:100002', field:'重开回本链', source:'chain', oldValue:'已结束', newValue:'进行中', at:2 },
+        { id:2, entity:'chain', entityId:'chainlink:100002', field:'新增并归属', source:'booking', oldValue:'', newValue:'record:100004', at:3 },
+        { id:3, entity:'record', entityId:'record:100004', field:'新增买入', source:'create', oldValue:'', newValue:'柳工 811', at:3 },
+      )
+    })
+    const pending = mergeDocuments(base,local,cloud)
+    expect(pending.conflicts).toHaveLength(1)
+    expect(pending.conflicts[0].allowBoth).toBe(false)
+    expect(content(choose(base,local,cloud,'local').document!.snapshot)).toBe(content(local.snapshot))
+    expect(content(choose(base,local,cloud,'cloud').document!.snapshot)).toBe(content(cloud.snapshot))
+  })
+  it('同一卖单自动关联多批高位时，切碎步T和整链转底仓做T只能选一端', () => {
+    const base = change(fixture(), snapshot => {
+      snapshot.records.push(sale(100002,200,'8.20'))
+      snapshot.rebuyExecutions.push({ id:'exec:paired', orderId:'rb:sell:100002', sellExecId:'sell:100002', stockId:'stock:柳工',
+        stockName:'柳工', qty:200, priceCents:810, rewardQty:0, groupKeyAtExecution:'stock:柳工|810', at:Date.UTC(2026,11,24,4) })
+    })
+    const preview = ledgerForSync(base.snapshot).chainConversionPreviews.get('chain:100002')
+    if (!preview || 'reason' in preview) throw new Error(preview?.reason ?? '缺失回本链')
+    expect(preview.conversion.sellSlices).toHaveLength(2)
+    const local = change(base, snapshot => snapshot.extraTargets.push(baseTMarker('stepT',100002,820,810,2)))
+    const cloud = change(base, snapshot => snapshot.chainConversions!.push({ ...preview.conversion, at:3 }))
+    const pending = mergeDocuments(base,local,cloud)
+    expect(pending.conflicts).toHaveLength(1)
+    expect(pending.conflicts[0].allowBoth).toBe(false)
+    expect(content(choose(base,local,cloud,'local').document!.snapshot)).toBe(content(local.snapshot))
+    expect(content(choose(base,local,cloud,'cloud').document!.snapshot)).toBe(content(cloud.snapshot))
+  })
+  it('切换碎步T后保留其他卖单的旧分配，另一端手工挂钩仍独立保留并优先', () => {
+    const base = change(fixture(), snapshot => {
+      snapshot.records.push(sale(100002,100,'8.20'),sale(100003,100,'8.30'))
+    })
+    const preserved = { id:'hedge:100003', sellRow:100003, items:[{ row:100000, qty:100 }], at:0 }
+    expect(ledgerForSync(base.snapshot).effectiveHedges).toContainEqual(preserved)
+    const local = change(base, snapshot => {
+      const marker = baseTMarker('stepT',100002,820,810,2)
+      marker.strategy!.preservedHedges = [preserved]
+      snapshot.extraTargets.push(marker)
+    })
+    const manual = { ...preserved, items:[{ row:100001, qty:100 }], at:3 }
+    const cloud = change(base, snapshot => snapshot.hedges.push(manual))
+    const result = mergeDocuments(base,local,cloud)
+    expect(result.conflicts).toHaveLength(0)
+    expect(result.blocked).toBeUndefined()
+    const merged = result.document!.snapshot
+    expect(merged.extraTargets[0].strategy?.preservedHedges).toEqual([preserved])
+    expect(merged.hedges).toEqual([manual])
+    expect(ledgerForSync(merged).effectiveHedges).toEqual([manual])
+  })
+  it('保留分配的卖出或高位来源在另一端删除须确认，无关设置仍合并', () => {
+    const base = change(fixture(), snapshot => {
+      snapshot.records.push(sale(100002,100,'8.20'),sale(100003,100,'8.30'))
+    })
+    const local = change(base, snapshot => {
+      const marker = baseTMarker('stepT',100002,820,810,2)
+      marker.strategy!.preservedHedges = [{ id:'hedge:100003', sellRow:100003, items:[{ row:100000, qty:100 }], at:0 }]
+      snapshot.extraTargets.push(marker)
+    })
+    for (const removed of [100000,100003]) {
+      const cloud = change(base, snapshot => {
+        snapshot.records = snapshot.records.filter(row => row.sourceRow !== removed)
+        snapshot.settings.deriveSellPrice = true
+      })
+      const pending = mergeDocuments(base,local,cloud)
+      expect(pending.conflicts).toHaveLength(1)
+      expect(pending.conflicts[0].allowBoth).toBe(false)
+      expect(pending.conflicts[0].cloud.map(row => row.key)).toEqual([
+        'records:' + removed,
+      ])
+      const keep = choose(base,local,cloud,'local').document!.snapshot
+      expect(keep.extraTargets).toEqual(local.snapshot.extraTargets)
+      expect(keep.records).toEqual(local.snapshot.records)
+      expect(keep.settings.deriveSellPrice).toBe(true)
+      expect(content(choose(base,local,cloud,'cloud').document!.snapshot)).toBe(content(cloud.snapshot))
+    }
+  })
   it('碎步T同号新增时保留模式、目标和成交来源的对应关系', () => {
     const d = fixture()
     const a = change(d, s => {
@@ -210,6 +341,27 @@ describe('共同版本三方合并', () => {
     expect(merged.rebuyExecutions[0].buyTargetId).toBe('buytarget:100003:goal:a')
     expect(ledgerForSync(merged).buySplits).toMatchObject([{ sourceRow:100003, strategyMode:'stepT', qty:1600 }])
   })
+  it('撞号迁移时碎步T标记中的旧高位分配随卖单和买入来源移动', () => {
+    const base = fixture()
+    const local = change(base, snapshot => {
+      snapshot.records.push(sale(100002,100,'8.20'),sale(100003,100,'8.30'),buy(100004,'8.60'))
+      const marker = baseTMarker('stepT',100002,820,810,2)
+      marker.strategy!.preservedHedges = [{ id:'hedge:100003', sellRow:100003, items:[{ row:100004, qty:100 }], at:0 }]
+      snapshot.extraTargets.push(marker)
+    })
+    const cloud = change(base, snapshot => snapshot.records.push(buy(100002,'8.10'),buy(100003,'8.12'),buy(100004,'8.14')))
+    const result = mergeDocuments(base,local,cloud)
+    expect(result.blocked).toBeUndefined()
+    expect(result.conflicts).toHaveLength(0)
+    const merged = result.document!.snapshot
+    expect(merged.extraTargets).toMatchObject([{
+      id:'grid-mode:100005', lotId:'lot:100005', strategy:{ sellRow:100005, preservedHedges:[{
+        id:'hedge:100006', sellRow:100006, items:[{ row:100007, qty:100 }],
+      }] },
+    }])
+    expect(ledgerForSync(merged).effectiveHedges).toMatchObject([{ sellRow:100006, items:[{ row:100007, qty:100 }] }])
+    expect(result.document?.identities['records:100007']).toBe(local.identities['records:100004'])
+  })
   it('换行号后所有拆买、回补、挂钩、计划、合并与回本链引用仍指向原交易', () => {
     const d=fixture()
     const a=change(d,s=>{
@@ -220,6 +372,7 @@ describe('共同版本三方合并', () => {
       s.buyTargets.push({id:'buytarget:100002:1',sellRow:100002,priceCents:810,qty:100,at:1})
       s.plans.push({id:'plan:rb:sell:100002#buytarget:100002:1',refId:'rb:sell:100002#buytarget:100002:1',priceCents:820,qty:100,kind:'buy',at:1})
       s.rebuyExecutions.push({id:'exec:original',orderId:'rb:sell:100002',sellExecId:'sell:100002',buyTargetId:'buytarget:100002:1',stockId:'stock:柳工',stockName:'柳工',qty:50,priceCents:818,rewardQty:0,groupKeyAtExecution:'柳工',at:1})
+      s.auditLogs.push({id:1,entity:'chain',entityId:'chainlink:100002',field:'新增并归属',oldValue:'',newValue:'record:100003',source:'booking',at:1})
     })
     const b=change(d,s=>s.records.push(buy(100002,'8.12'),buy(100003,'8.11')))
     const s=disambiguate(d,a,b).local.snapshot
@@ -229,5 +382,6 @@ describe('共同版本三方合并', () => {
     expect(s.plans[0].id).toBe('plan:rb:sell:100004#buytarget:100004:1')
     expect(s.buyTargets[0].id).toBe('buytarget:100004:1')
     expect(s.rebuyExecutions[0]).toMatchObject({id:'exec:original',sellExecId:'sell:100004',orderId:'rb:sell:100004',buyTargetId:'buytarget:100004:1'})
+    expect(s.auditLogs[0].entityId).toBe('chainlink:100004')
   })
 })

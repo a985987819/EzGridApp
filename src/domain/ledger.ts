@@ -315,6 +315,8 @@ export function buildLedger(
     sells,
     [...converted.hedges.values(), ...(opts.hedges ?? []).filter((h) => !baseTRootRows.has(h.sellRow) && !converted.hedges.has(h.sellRow) && !modeHedges.some((x) => x.sellRow === h.sellRow)), ...modeHedges.filter(h => !converted.hedges.has(h.sellRow))],
     baseTRootRows,
+    // 这些是其他旧卖单的分配。软删除本次切换的卖单后，它们仍然有效。
+    extraTargets.flatMap(target => target.strategy?.preservedHedges ?? []),
   )
   const sellByRow = new Map(sells.map((s) => [s.sourceRow, s]))
   const lotByRow = new Map(lots.map((l) => [l.sourceRow, l]))

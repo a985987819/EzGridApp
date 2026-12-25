@@ -154,9 +154,14 @@ try {
       && box.innerText.includes('买入 柳工 8.00 × 100 股') && box.innerText.includes('7.71')
   })()`))
   await click('[data-action=excluded-buy-plan]')
-  check('调整弹窗说明买单来源、原价、当前计划和今日范围',await run(`(()=>{
-    const text=document.querySelector('[data-testid=plan-context]').textContent
-    return ['锦上添花','买入 8.00 × 100 股','原价 7.50','7.20～7.70'].every(s=>text.includes(s))
+  check('区间外调整弹窗显示区间外原因与今日买价范围，不含改单前对照',await run(`(()=>{
+    const dialog=document.querySelector('[role=dialog]')
+    const text=dialog.textContent
+    return !!document.querySelector('[data-testid=plan-excluded-reason]')
+      && ['未纳入推荐','7.20～7.70','买入价（元）','数量（股）'].every(s=>text.includes(s))
+      && document.querySelector('input[data-field=planPrice]').value==='8.00'
+      && document.querySelector('input[data-field=planQty]').value==='100'
+      && !text.includes('改单前') && !text.includes('原价')
   })()`))
   await input('[data-field=planPrice]','7.50')
   await run(`[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='保存').click()`)
