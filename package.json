@@ -14,6 +14,7 @@
     "lint": "eslint .",
     "refresh-valuation": "node scripts/fetchValuation.mjs",
     "subset-fonts": "node scripts/subsetFonts.mjs",
+    "check:exec": "node scripts/checkExecutionEnv.mjs",
     "e2e": "node e2e/smoke.mjs http://127.0.0.1:5173",
     "e2e:assets": "node e2e/assetPlanner.mjs http://127.0.0.1:5173",
     "test:sync:sql": "node e2e/gridSyncSql.mjs",

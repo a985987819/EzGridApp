@@ -49,10 +49,23 @@
 - 页面与面板切换统一调用 `ui/transitions.ts`；滚入展示与原生 details 展开由 `ui/pageMotion.ts` 管理。模块首次展示后不重新隐藏；尊重 `prefers-reduced-motion`，不支持 View Transition 时自动降级。
 - 规则、实测数据与维护说明见 `docs/界面动效与滚动.md`；回归：`node e2e/motion.mjs http://127.0.0.1:5173`。
 
-## 命令
+## 执行效率
 
-- 常规全量单测优先用 `npm run test:fast`（最多 4 个 worker，保留文件隔离）。排查时序或资源争用时用 `npm test` 串行复核，保留并行失败记录。改动期间先跑关联 spec，收尾由一个 Agent 统一跑全量验证。
-- 多行代码编辑优先用 `apply_patch`，避免 JavaScript、PowerShell、Python 多层嵌套转义。Windows 下用 `rg -g 'vite*.ts' 模式 .` 过滤文件名，字面量用 `rg -F`。命令已退出后若会话停顿，接续时先核对最后工具结果和工作区，避免重复跑已通过且输入未变的命令。
+1. **执行** 先确定要回答的问题。合并短小的只读命令，独立读取、搜索和检查优先并行，有前后依赖才串行。分工以减少重复工作为准，不为增加并发而增派 Agent。输入未变时复用已成功的结果。
+2. **读取** 先搜索定位，再读必要范围。大输出只提取摘要、错误和关键字段。避免全量扫描项目、日志或依赖目录，避免重复输入相同内容。Windows 下用 `rg -g 'vite*.ts' 模式 .` 过滤文件名，字面量用 `rg -F`。
+3. **修改** 明确涉及的模块、文件和验收标准，先局部实现核心需求。多行编辑优先用 `apply_patch`，避免多层脚本转义。跳过无关重构和美化。
+4. **验证** 先跑相关测试和项目明确要求的检查，再按风险决定是否全量验证。失败时定位原因，修复后只复测受影响部分。共享构建和全量测试由一个 Agent 负责。全量单测优先用 `npm run test:fast`（最多 4 个 worker，保留文件隔离）。排查时序或资源争用时用 `npm test` 串行复核，保留并行失败记录。
+5. **接续** 大任务按交付物分阶段，简记已完成项、在跑命令和待验证项。上下文压缩或中断后，先核对进度、工具结果和工作区变化，接着未完成项处理，避免重新探索或重复汇报。
+6. **收尾** 满足需求和验收标准并完成必要清理后即停止。最终只说明修改内容、验证结果和未解决问题。
+
+### Windows 命令故障处理
+
+- functions.exec 的 JavaScript 字符串中不要直接写 E:\\project\\EzGridApp 的单反斜杠形式。JavaScript 会吞掉未知转义，实际值可能变成 E:projectEzGridApp。需要显式工作目录时使用 String.raw 或 E:\\\\project\\\\EzGridApp。当前会话已经在项目根目录时省略 workdir 更稳。
+- CreateProcess、目录名称无效或工具结果没有 exit_code，表示进程还没启动。不要重复执行原命令，先检查 Get-Location，再省略 workdir 重试一次。命令已经有 exit_code 时，才按 PowerShell 或程序错误排查。
+- 结果带 session_id 表示命令仍在运行，只轮询该会话，不启动第二份。长任务先用短等待返回会话，再用 write_stdin 分段取结果。没有新的工具记录时，先区分工具已结束与 Agent 响应停滞，避免重复跑已成功命令。
+- 接续本项目任务可先运行 npm run check:exec。它只读检查项目根目录、Node/npm、Git 工作区、AGENTS.md 大小和 5173 端口，不替代业务测试。
+
+## 命令
 
 版本更新（2026-12-25，V10.4.0）由 `scripts/buildVersion.ts` 同时生成编译内版本、`version.json` 和带构建号的 SW 消息脚本。`ui/appUpdate.ts` 在启动、回到前台、恢复联网和前台每 5 分钟按完整构建号检查。保持 Workbox `skipWaiting: false`，由应用在目标资源就绪后按标签页决定何时接管。自动接管和刷新前都要通过 `ui/appUpdateSafety.ts` 检查。弹层沿用共用滚动锁，页内未保存草稿用 `useAutoUpdateHold`，跨页面异步任务用 `withAutoUpdateHold`。禁止后台强制重载所有标签，或用清空 IndexedDB、整站数据实现更新。我的 → 应用设置 → 版本与更新保留手动重试。说明见 `docs/版本检查与更新.md`，回归用 `node e2e/updates.mjs` 验证真实生产包多标签切换。
 
