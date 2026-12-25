@@ -568,6 +568,13 @@ button { font-family: inherit; }
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
+.split-modal-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-top: 8px;
+  background: var(--animal-bg-color, #f8f8f0);
+}
 
 /* 台账里逐笔回补成交的小列表（可逐笔编辑/删除） */
 .rebuy-exec-list { display: flex; flex-direction: column; gap: 2px; }

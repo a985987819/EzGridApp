@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { BookingOptions } from '../domain/booking'
 import { centsToYuan, type TradeAmount } from '../domain/money'
 import { splitAmount, splitPrice } from '../domain/splitAmount'
@@ -50,6 +50,12 @@ export function SplitModal({ side, stockName, targetKey, editing, initialPrice, 
   }, [targetKey, priceText, shares, reward, date])
   const remaining = limit - Number(shares)
 
+  useEffect(() => {
+    const input = document.querySelector<HTMLInputElement>('[data-field="target-' + side + '-price"]')
+    input?.focus()
+    input?.select()
+  }, [side])
+
   async function submit(action: 'plan' | 'execute' | 'reset') {
     if (busy) return
     setBusy(true)
@@ -76,7 +82,7 @@ export function SplitModal({ side, stockName, targetKey, editing, initialPrice, 
   }
 
   return <Modal open title={(editing ? '编辑' : '拆分') + label + ' · ' + stockName} typewriter={false}
-    onClose={() => { if (!busy) onClose() }} footer={<div className="row rebuy-actions">
+    onClose={() => { if (!busy) onClose() }} footer={<div className="row rebuy-actions split-modal-footer">
       {onSave && <Button data-action={'save-' + side + '-target'} disabled={busy} onClick={() => void submit('plan')}>{editing ? '保存' : '拆分'}</Button>}
       {onExecute && <Button type="primary" data-emphasis="true" data-action={buy ? 'split-exec' : 'sell-split-exec'} disabled={busy} onClick={() => void submit('execute')}>{editing ? '完成' : '成交'}</Button>}
       <Button data-action="cancel-split" disabled={busy} onClick={onClose}>取消</Button>
@@ -99,6 +105,8 @@ export function SplitModal({ side, stockName, targetKey, editing, initialPrice, 
       {(error || validation) && <div className="tiny up" role="alert">{error || validation}</div>}
       <div className="tiny muted" aria-live="polite">
         {amount && remaining > 0 && <>还可规划 {qty(remaining)} 股。 </>}
+        {amount && remaining === 0 && <>本批次已全部规划。 </>}
+        {amount && remaining < 0 && <>已超出可规划数量 {qty(Math.abs(remaining))} 股。 </>}
         {onSave && '拆分或保存只改计划。'}{onExecute && '完成或成交直接记账。'}
         {sellPrice != null && amount && amount.priceCents >= sellPrice && ' 目标买入价不低于原卖出价。'}
       </div>
