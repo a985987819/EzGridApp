@@ -183,6 +183,7 @@ try {
   const sold = await summaries()
   await click('[data-nav=trades]')
   await click(`.trade-item[data-row="${stepRow}"]`)
+  await click('[data-action=open-buy-split]')
   await input('[data-field=target-buy-price]', '5.15')
   await click('[data-action=save-buy-target]')
   await until(`document.querySelector('[data-action=edit-step-child]')`)

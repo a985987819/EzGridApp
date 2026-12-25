@@ -130,6 +130,8 @@ try {
       && rows.map(row => row.querySelector('.t1').textContent).join() === '买 7.50 × 100,买 7.00 × 100'
       && rows.every(row => ['view-sources','suggestion-plan','suggestion-buy'].every(action => row.querySelector('button[data-action="' + action + '"]:enabled')))
   })()`)
+  check('锦上添花默认折叠', await run("document.querySelector('[data-testid=bonus-section]')?.open === false"))
+  await click('[data-testid=bonus-section] > summary')
   await click('[data-testid=bonus-out] > summary')
   check('锦上添花只列买价和数量，区间外展开也没有来源明细，保留筛选、改单和记成交',await simpleBonus())
   await click('[data-testid=bonus-out] > summary')

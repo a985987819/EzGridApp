@@ -492,17 +492,6 @@ button { font-family: inherit; }
 .order-main .tag-row { justify-content: flex-end; }
 .order-profit { margin-left: auto; font-size: 15px; font-weight: 700; }
 .order-heading .sec-head { margin-bottom: 4px; }
-.order-head-total { margin-bottom: 8px; font-size: 13px; font-weight: 700; }
-.order-guidance {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  margin-bottom: 6px;
-  padding: 5px 8px;
-  border-left: 3px solid var(--buy, #2f6fd6);
-  border-radius: 0 6px 6px 0;
-  background: var(--head-bg);
-}
 .order-row .acts { float: right; display: flex; gap: 4px; }
 .order-row .acts button { min-height: 32px; padding-inline: 10px; }
 .order-row .acts [data-action="view-sources"] { padding-inline: 6px; }
@@ -568,6 +557,17 @@ button { font-family: inherit; }
   .order-profit { font-size: 14px; }
 }
 .orders-swipe-area .empty-box, .stats-page .empty-box { padding: 5px 0; }
+
+/* 应该卖出与应该买入连续展示，不重复绘制两张卡之间的分割带。 */
+.orders-primary-card + .orders-primary-card {
+  margin-top: -10px;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.orders-primary-card-sell {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
 
 /* 台账里逐笔回补成交的小列表（可逐笔编辑/删除） */
 .rebuy-exec-list { display: flex; flex-direction: column; gap: 2px; }

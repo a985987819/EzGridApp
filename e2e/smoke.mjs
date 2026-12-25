@@ -890,12 +890,15 @@ try {
   await evaluate(`document.querySelector('[data-row="16"]')?.click()`)
   await sleep(600)
   check('抽屉里有「卖出目标」', (await bodyText()).includes('卖出目标'))
+  await evaluate("document.querySelector('[data-action=open-sell-split]').click()")
+  await sleep(350)
   await setInput('input[aria-label="拆分目标价"]', '10.00')
   await setInput('input[aria-label="拆分股数"]', '100')
   await sleep(200)
   check('点拆分', await clickByText('button', '拆分'))
   await sleep(900)
   text = await bodyText()
+  await evaluate("document.querySelector('[data-action=cancel-split]').click()")
   check('出现手动拆分目标', text.includes('手动拆分') && text.includes('10.00'))
   check('自动目标缩到 100', text.includes('自动（E 列）'))
   // 清理：删掉刚拆的手动目标，回到 29 条待卖（按「卖出目标」行作用域，避开抽屉底部同名的删除按钮）
@@ -907,11 +910,13 @@ try {
   })()`))
   await sleep(700)
   check('拆分目标已移除', !(await bodyText()).includes('手动拆分'))
+  await evaluate("document.querySelector('[data-action=open-sell-split]').click()")
+  await sleep(350)
   const splitDefaults = await evaluate(`({
-    price: document.querySelector('input[aria-label="拆分目标价"]').placeholder,
-    qty: document.querySelector('input[aria-label="拆分股数"]').placeholder,
+    price: document.querySelector('input[aria-label="拆分目标价"]').value,
+    qty: document.querySelector('input[aria-label="拆分股数"]').value,
   })`)
-  check('拆分留空保存', await clickByText('button', '拆分'))
+  check('拆分默认值保存', await clickByText('button', '拆分'))
   await sleep(700)
   const defaultTarget = (await readTable('extraTargets')).find((t) => t.lotId === 'lot:16')
   check('拆分实际采用默认价量', defaultTarget?.priceCents === Math.round(Number(splitDefaults.price) * 100) && defaultTarget?.qty === Number(splitDefaults.qty), JSON.stringify(defaultTarget))
@@ -1361,6 +1366,7 @@ try {
     const bonus = document.querySelector('[data-testid="bonus-card"]')
     return Boolean(sell && bonus && (sell.compareDocumentPosition(bonus) & Node.DOCUMENT_POSITION_FOLLOWING))
   })()`))
+  await evaluate("document.querySelector('[data-testid=bonus-section] > summary').click()")
 
   // V9.99：常规买/卖行在各自区域内，不再加红蓝左边框（只有回本链加紫色边框）
   const rowEdge = await evaluate(`(() => {

@@ -107,16 +107,13 @@ try {
     value?.main === '买 5.00 × 500' && value.amount === undefined && value.progress === undefined && value.summary === '1 笔明细', value)
   value = await run(`readOrder('#original-orders-test .pending-sell[data-row="'+sellLot+'"]')`)
   check('卖单主行只显示价量，预期盈利留在点开明细中', value?.main === '卖 7.00 × 500' && value.amount === undefined && value.progress === undefined && !/预期|预计卖出|本次计划|批次累计/.test(value.text) && value.profit.includes('+¥500.00'), value)
-  check('应该卖出和应该买入卡头直接显示预计合计金额', await run(`
-    document.querySelector('[data-testid=sell-total]')?.textContent.trim() === '预计卖出总额 ¥3,500.00' &&
-    document.querySelector('[data-testid=must-buy-total]')?.textContent.trim() === '预计所需资金 ¥2,500.00'
+  check('买卖标题保留档数和股数，移除预计金额', await run(`
+    ['should-sell-card', 'must-buy-card'].every(id => {
+      const header = document.querySelector('[data-testid=' + id + '] .order-heading')
+      return header?.textContent.includes('档') && header.textContent.includes('股') && !header.textContent.includes('预计')
+    })
   `))
-  check('买入资格、成本限制和筛除数量常驻显示', await run(`
-    (() => {
-      const text = document.querySelector('[data-testid=buy-guidance]')?.innerText ?? ''
-      return text.includes('普通网格买价 4.00～5.99 元') && text.includes('最低持仓成本 6.00 元') && text.includes('本组当前可选 1 档')
-    })()
-  `))
+  check('买入组不再常驻显示网格说明', await run(`!document.querySelector('[data-testid=buy-guidance]')`))
   await act(`window.originalRecords=JSON.stringify(testApp.records);await testApp.savePlans('buy',[{key:currentBuys().find(row=>row.sources.some(source=>source.row===buyRoot)).key,priceCents:480,qty:200}]);await testApp.savePlans('sell',[{key:currentSells().find(row=>row.lotRows.includes(sellLot)).key,priceCents:720,qty:200}])`)
   value = await run(`readOrder('[data-testid=buy-suggestion][data-price="480"]')`)
   check('买单显示改单后的价量，不含已改单标记与改单前对照', value?.main === '买 4.80 × 200' && value.amount === undefined && value.progress === undefined && value.change === undefined && !/已改单|改单前|预计所需|本次计划/.test(value.text), value)
@@ -248,7 +245,7 @@ try {
   await run(`document.querySelector('[data-testid=must-out]').open=true`)
   value = await run(`readOrder('[data-testid=must-out] [data-testid=buy-suggestion]')`)
   check('区间外买档同样隐藏重复的预计金额和进度', value?.main === '买 5.00 × 500' && value.amount === undefined && value.progress === undefined, value)
-  check('区间外筛除档数直接显示在买入组', await run(`document.querySelector('[data-testid=buy-guidance]')?.innerText.includes('本组已筛除 1 档（不低于成本 0 档 · 区间外 1 档）')`))
+  check('区间外仍可展开，买入组没有额外说明栏', await run(`!!document.querySelector('[data-testid=must-out] summary') && !document.querySelector('[data-testid=buy-guidance]')`))
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 740, deviceScaleFactor: 1, mobile: true })
   await pause(250)
   check('320px明细入口和按钮同行且无横向溢出', await run(`(() => {
@@ -265,7 +262,7 @@ try {
   check('已完成底仓做T保留真实成交及再卖目标，锦上添花不再列历史买卖明细', await run(`
     testApp.executions.length === 1 && testApp.ledger.orders[0].remainingQty === 0 &&
     document.querySelector('#original-orders-test .pending-sell')?.textContent.includes('卖 7.00 × 100') &&
-    !document.querySelector('[data-testid=bonus-card] details') && !document.querySelector('[data-testid=bonus-card]').textContent.includes('已完成底仓做T')
+    !document.querySelector('[data-testid=bonus-card] details details') && !document.querySelector('[data-testid=bonus-card]').textContent.includes('已完成底仓做T')
   `))
   await act(`const buys=[]
     for(const qty of [100,200]) {
@@ -273,11 +270,12 @@ try {
       buys.push({lotId:'lot:'+row,qty})
     }
     await testApp.recordLotSales(buys,300,600,'2026-10-24')`)
+  await run("document.querySelector('[data-testid=bonus-section] > summary').click()")
   check('320px 锦上添花同价两笔合并只显示买价与总股数，来源仍可筛选，操作不越界', await run(`(() => {
     const card = document.querySelector('[data-testid=bonus-card]')
     const rows = card.querySelectorAll('.pending-buy')
     return rows.length === 1 && rows[0].querySelector('.t1')?.textContent === '买 5.50 × 300'
-      && card.querySelector('.sec-sub')?.textContent === '300 股' && !card.querySelector('details, .order-head-total')
+      && card.querySelector('.sec-sub')?.textContent === '300 股' && !card.querySelector('details details, .order-head-total')
       && rows[0].querySelector('[data-action=view-sources]')?.dataset.sourceCount === '2'
       && rows[0].scrollWidth <= rows[0].clientWidth && document.documentElement.scrollWidth <= innerWidth
   })()`), await run(`document.querySelector('[data-testid=bonus-card]').innerText`))

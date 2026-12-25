@@ -71,24 +71,19 @@ function SourceDetails({ link, goTrades, compact = false }: { link: TradeSourceL
   </Button>
 }
 
-function OrderHeading({ title, rows, summary }: {
+function OrderHeading({ title, rows, color }: {
   title: string
-  rows: readonly { qty: number; amountCents: number }[]
-  summary?: { color: 'app-orange' | 'app-red'; label: string; testId: string }
+  rows: readonly { qty: number }[]
+  color: 'app-orange' | 'app-red'
 }) {
   const shares = rows.reduce((sum, row) => sum + row.qty, 0)
   return (
     <div className="order-heading">
       <div className="sec-head">
         <strong>{title}</strong>
-        {summary && <Tag size="small" variant="soft" color={summary.color}>{rows.length} 档</Tag>}
+        <Tag size="small" variant="soft" color={color}>{rows.length} 档</Tag>
         {shares > 0 && <span className="sec-sub num">{qty(shares)} 股</span>}
       </div>
-      {summary && shares > 0 && (
-        <div className="order-head-total num" data-testid={summary.testId}>
-          {summary.label} {money(rows.reduce((sum, row) => sum + row.amountCents, 0))}
-        </div>
-      )}
     </div>
   )
 }
@@ -289,11 +284,6 @@ export function OrdersPage({
   const buyRangeText = buyWindow.todayRange
     ? `普通网格买价 ${price(buyWindow.todayRange.downCents)}～${price(buyWindow.todayRange.upCents)} 元`
     : range ? '普通网格暂无符合条件的买价' : mustToday.length ? '仅列自选目标，昨收区间待确认' : '获取或填写昨收后可查看今日范围'
-  const buyFilterText = range
-    ? mustExcluded.length + mustOut.length > 0
-      ? `本组已筛除 ${mustExcluded.length + mustOut.length} 档（不低于成本 ${mustExcluded.length} 档 · 区间外 ${mustOut.length} 档）`
-      : `本组当前可选 ${mustToday.length} 档`
-    : ''
   /**
    * V9.80（用户口径）：应该买入里同时「统计」回本链已完成部分的买入价与数量——
    * ① 先卖后买待买单已经记过的回补成交；② 归进链里的真实买入 / 回补批次。
@@ -861,8 +851,8 @@ export function OrdersPage({
       </div>
       </div>
 
-      <Card data-testid="should-sell-card">
-        <OrderHeading title="应该卖出" rows={sellShown} summary={{ color: 'app-orange', label: '预计卖出总额', testId: 'sell-total' }} />
+      <Card className="orders-primary-card orders-primary-card-sell" data-testid="should-sell-card">
+        <OrderHeading title="应该卖出" rows={sellShown} color="app-orange" />
         {sellShown.length === 0 ? (
           <div className="empty-box">
             今日没有可挂的卖单
@@ -880,13 +870,8 @@ export function OrdersPage({
       </Card>
 
       {/* 3. 应该买入：普通网格受成本限制，用户的买回目标单独判断。 */}
-      <Card data-testid="must-buy-card">
-        <OrderHeading title="应该买入" rows={mustToday} summary={{ color: 'app-red', label: '预计所需资金', testId: 'must-buy-total' }} />
-        <div className="order-guidance tiny muted" data-testid="buy-guidance">
-          <span>{buyRangeText}</span>
-          {buyWindow.referenceCents !== null && <span>最低持仓成本 {price(buyWindow.referenceCents)} 元</span>}
-          {buyFilterText && <span>{buyFilterText}</span>}
-        </div>
+      <Card className="orders-primary-card orders-primary-card-buy" data-testid="must-buy-card">
+        <OrderHeading title="应该买入" rows={mustToday} color="app-red" />
         {mustToday.length === 0 ? (
           <div className="empty-box">{buyEmptyText('must')}</div>
         ) : (
@@ -917,18 +902,20 @@ export function OrdersPage({
 
       {/* 4. 锦上添花：已完成批次的下一轮 + P 列再买——拿这一轮的钱再投一轮（V9.58；用户口径：移到最下面） */}
       <Card data-testid="bonus-card">
-        <OrderHeading title="锦上添花" rows={bonusToday} />
-        {bonusToday.length === 0 ? (
-          <div className="empty-box">{buyEmptyText('bonus')}</div>
-        ) : (
-          <div className="data-block">{bonusToday.map(buySuggestionLine('bonus'))}</div>
-        )}
-        {bonusOut.length > 0 && (
-          <details className="divider-top" data-testid="bonus-out" data-order-disclosure="bonus-out">
-            <summary className="tiny muted">区间外</summary>
-            <div className="data-block">{bonusOut.map(buySuggestionLine('bonus'))}</div>
-          </details>
-        )}
+        <details data-testid="bonus-section" data-order-disclosure="bonus">
+          <summary><strong>锦上添花</strong> <span className="sec-sub num">{qty(bonusToday.reduce((sum, row) => sum + row.qty, 0))} 股</span></summary>
+          {bonusToday.length === 0 ? (
+            <div className="empty-box">{buyEmptyText('bonus')}</div>
+          ) : (
+            <div className="data-block">{bonusToday.map(buySuggestionLine('bonus'))}</div>
+          )}
+          {bonusOut.length > 0 && (
+            <details className="divider-top" data-testid="bonus-out" data-order-disclosure="bonus-out">
+              <summary className="tiny muted">区间外</summary>
+              <div className="data-block">{bonusOut.map(buySuggestionLine('bonus'))}</div>
+            </details>
+          )}
+        </details>
       </Card>
 
       {excludedBuyPlans.length > 0 && (
